@@ -1,0 +1,7 @@
+name soup
+about Случайные команды процессора в режиме программы
+kind program
+version 0.1.0
+memory 64K
+stack 4K
+needs echo 1.0

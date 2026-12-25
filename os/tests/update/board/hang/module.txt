@@ -1,0 +1,6 @@
+name hang
+about Проверка обновления: драйвер, который вешает ОС
+kind driver
+version 0.1.0
+provides hang 1.0
+start boot

@@ -1,0 +1,6 @@
+name orphan
+about Требует интерфейс, которого нет
+kind service
+version 0.1.0
+provides orphan 1.0
+needs absent 1.0

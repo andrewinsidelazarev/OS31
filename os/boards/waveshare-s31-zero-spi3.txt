@@ -1,0 +1,15 @@
+Waveshare ESP32-S31-Zero, test wiring
+# Другой контроллер и другие контакты, чем в waveshare-s31-zero.txt: этой разводкой проверяется, что драйвер от
+# них не зависит. Все контакты выведены на правый край платы.
+evo.spi 3
+evo.cs gpio6
+evo.mosi gpio51
+evo.sck gpio46
+evo.miso gpio47
+# Светодиод WS2812 на самой плате. Наружу этот вывод не выведен.
+led.ws2812 gpio60
+# Звук: тоже другой контроллер и другие выводы.
+dac.i2s 1
+dac.bck gpio48
+dac.lrck gpio49
+dac.data gpio50

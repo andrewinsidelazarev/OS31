@@ -1,0 +1,10 @@
+name bigfolder
+about Замер: папка на тысячи файлов
+kind program
+version 0.1.0
+needs files 2.0
+right files
+right files.write
+memory 1M
+stack 16K
+start boot

@@ -1,0 +1,13 @@
+name rusty
+about Проверка библиотеки os для Rust
+kind program
+version 0.1.0
+needs echo 1.0
+needs echo.rust 1.0
+needs files 2.0
+needs settings 1.0
+wants nothing 1.0
+right spawn
+right files.write
+memory 4M
+stack 32K

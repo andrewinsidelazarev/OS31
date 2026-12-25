@@ -1,0 +1,21 @@
+name bluetooth
+about Устройства Bluetooth: мыши, клавиатуры, датчики, звук
+kind service
+version 0.2.0
+provides bluetooth 1.1
+needs settings 1.0
+needs files 2.2
+needs input 1.1
+needs crypto 1.0
+wants hci.chip 1.0
+wants audio 1.0
+wants wifi 1.0
+wants net 1.0
+right input.source
+right audio.device
+right system.write
+memory 2M
+stack 32K
+priority 8
+start boot
+restart always

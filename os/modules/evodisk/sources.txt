@@ -1,0 +1,4 @@
+source ../common/env_os.cpp
+source ../common/orders.cpp
+source ../common/remote.cpp
+include ../common

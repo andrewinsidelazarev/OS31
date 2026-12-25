@@ -1,0 +1,5 @@
+name led
+about Цветной светодиод платы
+kind driver
+version 0.1.0
+provides led 1.0

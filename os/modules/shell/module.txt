@@ -1,0 +1,43 @@
+name shell
+about Рабочий стол: виджеты, «Пуск», меню, значки папки
+kind service
+version 0.4.0
+provides shell 1.1
+needs screen 1.1
+needs settings 1.0
+wants files 2.2
+wants picture 1.0
+wants clock 1.1
+wants wifi 1.0
+wants net 1.1
+wants share.ftp 1.0
+wants share.smb 1.0
+wants programs 1.2
+wants wc 1.0
+wants evorun 1.0
+wants app.console 1.0
+wants app.files 1.0
+wants app.settings 1.0
+wants input 1.3
+wants audio 1.0
+wants bluetooth 1.1
+wants update 1.0
+wants evo 1.1
+right screen.shell
+right settings.write
+right files
+right files.write
+right programs
+right programs.allow
+right wc
+right evorun
+right wifi
+right net
+right input.language
+right audio
+right bluetooth
+memory 10M
+stack 48K
+priority 5
+start boot
+restart always

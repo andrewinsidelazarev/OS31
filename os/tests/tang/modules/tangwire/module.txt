@@ -1,0 +1,5 @@
+name tangwire
+about Проверка линии LINK: ведомый вместо Tang
+kind driver
+version 0.1.0
+provides tangwire 1.0

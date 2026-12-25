@@ -1,0 +1,12 @@
+name appcheck
+about Проверка приложений с дисков: их запускает служба programs
+kind program
+version 0.1.0
+needs programs 1.0
+needs files 2.2
+right programs
+right programs.allow
+right files
+right files.write
+memory 4M
+stack 32K

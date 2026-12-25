@@ -1,0 +1,73 @@
+# English: the spare language. A line is a key, a space and the words.
+files Files
+disks Disks
+disk.sys OS disk
+disk.evo Evo card
+disk.part partition
+two Two panels
+one One panel
+name Name
+size Size
+time Changed
+point .
+b B
+kb KB
+mb MB
+gb GB
+folder folder
+reading Reading…
+empty Nothing here
+count items:
+marked marked:
+free free
+key.open open
+key.up up
+key.other other panel
+key.name rename
+key.copy copy
+key.paste paste
+key.move move
+key.new new folder
+key.delete delete
+key.wall use as wallpaper
+open Open
+start Start
+shelf Add to programs
+rename Rename
+copy Copy
+cut Cut
+paste Paste here
+copy.over Copy to the other panel
+move.over Move to the other panel
+delete Delete
+new New folder
+desktop Use as the desktop
+wall Use as wallpaper
+refresh Refresh
+all Mark all
+new.title New folder
+new.name New folder
+rename.title Rename
+delete.title Delete?
+delete.text This cannot be undone.
+exists.title Already there
+exists.text items with the same names are already in this folder:
+replace Replace
+skip Keep the old ones
+cancel Cancel
+yes OK
+no Cancel
+copying Copying
+moving Moving
+deleting Deleting
+error.title It did not work
+error.space The disk is full
+error.readonly This disk is only for reading
+error.denied Not permitted
+error.media The disk is not in place
+error.lost It is no longer there
+error.exists This name is already taken
+error.name Such a name is not possible
+error.busy The file is in use
+error.inside A folder cannot be put inside itself
+error.io The disk did not cope

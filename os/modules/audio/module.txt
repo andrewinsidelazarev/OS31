@@ -1,0 +1,14 @@
+name audio
+about Звук: смешивает программы и отдаёт в ЦАП или наушники
+kind service
+version 0.1.0
+provides audio 1.0
+needs settings 1.0
+wants pcm.dac 1.0
+wants input 1.1
+right input
+memory 6M
+stack 16K
+priority 10
+start boot
+restart always

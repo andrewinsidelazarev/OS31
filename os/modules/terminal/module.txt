@@ -1,0 +1,17 @@
+name terminal
+about Консоль ОС: окно на экране и клавиатура
+kind service
+version 0.5.0
+provides serial.screen 1.0
+provides app.console 1.0
+needs evo 1.0
+needs input 1.0
+wants screen 1.1
+wants shell 1.0
+right evo
+right input
+memory 320K
+stack 8K
+priority 5
+start boot
+restart always

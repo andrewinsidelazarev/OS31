@@ -1,0 +1,5 @@
+name journal
+about Журнал ОС: последние строки и то, что было перед сбоем
+kind driver
+version 0.1.0
+provides journal 1.0

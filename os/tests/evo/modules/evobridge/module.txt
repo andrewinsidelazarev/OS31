@@ -1,0 +1,6 @@
+name evobridge
+about Мост для проверки: Evo из эмулятора на ПК
+kind driver
+version 0.1.0
+provides evo.bridge 1.0 programs
+needs evo.spi 1.0

@@ -1,0 +1,23 @@
+name enemy
+about Враждебная программа: делает всё, чтобы остановить ОС
+kind program
+version 0.1.0
+memory 24M
+stack 8K
+priority 10
+needs echo 1.0
+wants block.system 1.0
+wants led 1.0
+wants files 2.0
+wants settings 1.0
+wants net 1.0
+wants wifi 1.0
+wants update 1.0
+wants tls 1.0
+wants input 1.0
+wants clock 1.0
+right files
+right net
+right net.listen
+right spawn
+right system.update

@@ -1,0 +1,5 @@
+name flash
+about Раздел system во flash платы: диск самой ОС
+kind driver
+version 0.1.0
+provides block.system 1.0

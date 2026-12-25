@@ -1,0 +1,40 @@
+name console
+about Команды: по кабелю USB, по домашней сети и прямо на Evo
+kind service
+version 0.11.0
+needs serial.usb 1.0
+wants serial.net 1.0
+wants serial.screen 1.0
+needs settings 1.0
+wants wifi 1.0
+wants net 1.0
+wants clock 1.1
+wants nettime 1.0
+wants tls 1.0
+wants files 2.2
+wants programs 1.0
+wants evorun 1.0
+wants update 1.0
+wants share.ftp 1.0
+wants share.smb 1.0
+wants bluetooth 1.1
+wants audio 1.0
+wants lastlog 1.0
+right wifi
+right bluetooth
+right audio
+right net
+right tls.trust
+right files
+right files.write
+right programs
+right programs.allow
+right evorun
+right settings.write
+right clock
+right system.update
+memory 512K
+stack 16K
+priority 4
+start boot
+restart always

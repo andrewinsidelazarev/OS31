@@ -1,0 +1,13 @@
+name feed
+about Проверка обновления: приём файлов на диск ОС
+kind program
+version 0.1.0
+needs net 1.1
+needs files 2.0
+right net
+right net.listen
+right files
+right system.write
+memory 1M
+stack 16K
+start boot

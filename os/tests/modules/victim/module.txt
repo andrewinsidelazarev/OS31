@@ -1,0 +1,7 @@
+name victim
+about Программа, которая нарочно нарушает правила
+kind program
+version 0.1.0
+memory 256K
+needs echo 1.0
+wants echo.rust 1.0

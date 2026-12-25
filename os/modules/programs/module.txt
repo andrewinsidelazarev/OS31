@@ -1,0 +1,24 @@
+name programs
+about Приложения с дисков: запуск, права, системный кэш
+kind service
+version 0.2.0
+provides programs 1.2
+needs files 2.2
+wants clock 1.0
+right spawn
+right system.write
+right files
+right files.write
+right net
+right net.listen
+right input
+right bluetooth.listen
+right bluetooth.data
+right clock
+right wc
+right programs
+memory 12M
+stack 16K
+priority 4
+start boot
+restart always

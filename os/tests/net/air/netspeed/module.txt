@@ -1,0 +1,10 @@
+name netspeed
+about Проверка сети Wi-Fi: скорость и точность TCP
+kind program
+version 0.1.0
+needs net 1.0
+right net
+right net.listen
+memory 2M
+stack 16K
+start boot

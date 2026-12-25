@@ -1,0 +1,6 @@
+name membus
+about Проверка чтения памяти ядром под нагрузкой
+kind driver
+version 0.1.0
+provides membus 1.0 programs
+place internal

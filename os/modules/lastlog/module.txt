@@ -1,0 +1,15 @@
+name lastlog
+about Журнал ОС в файле: на случай, когда прочитать его некому
+kind service
+version 0.1.0
+provides lastlog 1.0
+needs files 2.2
+wants journal 1.0
+wants evo 1.0
+wants net 1.0
+right system.write
+memory 128K
+stack 8K
+priority 5
+start boot
+restart always

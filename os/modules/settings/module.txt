@@ -1,0 +1,10 @@
+name settings
+about Настройки ОС и программ
+kind service
+version 0.1.0
+provides settings 1.0
+needs files 2.0
+right system.write
+memory 512K
+stack 16K
+restart always

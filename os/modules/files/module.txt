@@ -1,0 +1,12 @@
+name files
+about Файлы всех дисков ОС
+kind service
+version 0.4.0
+provides files 2.2
+needs block.system 1.0
+wants clock 1.0
+wants light 1.0
+memory 10M
+stack 16K
+priority 6
+restart always

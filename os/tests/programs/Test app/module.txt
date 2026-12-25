@@ -1,0 +1,7 @@
+name testapp
+about Собирается сценарием app.ps1 и лежит на карте Evo в проверке evoboard.py
+theme tools
+kind program
+version 1.2.3
+memory 512K
+needs files 2.2

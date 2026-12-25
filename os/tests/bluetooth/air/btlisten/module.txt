@@ -1,0 +1,13 @@
+name btlisten
+about Проверка объявлений Bluetooth на плате: приказы по сети
+kind service
+version 0.1.0
+needs bluetooth 1.0
+needs net 1.0
+right net
+right net.listen
+right bluetooth.listen
+memory 1M
+stack 32K
+priority 4
+start boot

@@ -1,0 +1,11 @@
+name evo
+about Связь с ZX Evolution: приказы программе OS.SPG
+kind service
+version 0.2.0
+provides evo 1.1
+needs evo.spi 1.0
+memory 512K
+stack 8K
+priority 9
+start boot
+restart always

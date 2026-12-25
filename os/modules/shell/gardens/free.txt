@@ -1,0 +1,12 @@
+# Без панелей: виджеты стоят прямо на обоях.
+clock place=top-right date=long size=big floor=-1
+panel place=top-right floor=-1 look=none
+  language
+  bluetooth
+  sound
+  wifi
+panel place=bottom-left margin=16 look=dock
+  start size=big
+  app name=files size=big
+  groups size=big
+folder side=left

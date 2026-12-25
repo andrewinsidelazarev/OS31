@@ -1,0 +1,515 @@
+# The «Settings» window and the search in «Start». A line is a key, a space and the words. A key with «?» is the explanation under the row.
+settings Settings
+search Search
+search.found Found
+search.none Nothing found
+usual Back to normal
+key.next Next
+key.press Press
+key.change Change
+choose Choose…
+file Choose a file…
+remove Remove
+forget Forget
+save Save…
+reset Back to normal
+restart Restart
+stop Close
+revoke Take back
+unfold Show
+fold Hide
+yes Yes
+no No
+ok OK
+cancel Cancel
+wait One moment…
+reading Reading…
+up up
+this.folder Choose this folder
+kb KB
+mb MB
+gb GB
+point .
+minutes min
+hours h
+days d
+disk.sys OS disk
+disk.evo Evo card
+disk.part partition
+keep Keep it this way?
+keep? If the picture or the network is gone, just wait.
+keep.left Goes back by itself in
+seconds s
+keep.yes Keep
+keep.no Go back
+
+tab.desk Desktop
+tab.screen Display
+tab.sound Sound
+tab.language Language and keys
+tab.mouse Mouse
+tab.bluetooth Bluetooth
+tab.network Network
+tab.time Date and time
+tab.disks Disks
+tab.apps Applications
+tab.trust Security
+tab.update Update
+tab.about About
+
+desk.garden Layout
+desk.garden? Where the taskbar, Start and the clock are. Your own layout can come from a file.
+garden.windows Like Windows
+garden.macos Like macOS
+garden.free No bars
+desk.theme Theme
+desk.theme? «By time» is light in the daytime and dark in the evening.
+theme.dark Dark
+theme.light Light
+theme.auto By time
+desk.wall.head Wallpaper and icons
+desk.wall Wallpaper
+desk.wall? A picture under everything else: JPG, PNG, WebP, GIF, BMP or SVG.
+desk.fit How the picture lies
+desk.fit? «Fill» leaves no bars, but the edges may be cut off. «Whole» shows all of it.
+fit.fill Fill
+fit.inside Whole
+desk.folder What is on the desktop
+desk.folder? The desktop shows what is in this folder.
+folder.disks Disks
+folder.other Folder…
+desk.widgets Widgets
+desk.widgets? What to show, and what stays in sight when a program takes the whole screen.
+widget.over Above all
+w.start Start
+w.groups Groups of programs
+w.groups? A button of a group. Right-click the name of a group in Start to put it on the panel.
+w.windows Open windows
+w.language Input language
+w.bluetooth Bluetooth
+w.sound Sound
+w.wifi Network
+w.clock Clock
+w.title Window title
+w.folder Desktop icons
+
+screen.size Picture size
+screen.size? If the TV cuts off the edges, make it smaller.
+screen.hz Refresh rate
+screen.hz? 60 Hz suits almost everyone. 50 Hz is for TVs where the picture jerks at 60 Hz.
+hz.60 60 Hz
+hz.50 50 Hz
+screen.idle Turn the picture off
+screen.idle? When neither the mouse nor the keyboard is touched for this long. Any movement brings it back.
+idle.never Never
+light The light on the board
+light? How bright it is. Zero is off.
+
+sound.where Where the sound goes
+sound.none Nowhere to send the sound
+sound.none? There is no sound board and no headphones are connected.
+output.dac Socket on the board
+output.ears Headphones
+output.speaker Speaker
+sound.here The sound is here
+sound.use Send here
+sound.auto Let the OS choose
+sound.auto? The sound goes to whatever was connected last.
+sound.level Volume
+sound.volume Volume
+sound.mute Mute
+sound.test Sound check
+sound.test? A short sound on the left, then on the right.
+sound.try Test
+sound.testing Playing…
+sound.programs Volume of programs
+sound.quiet Nothing is playing now
+sound.quiet? When a program plays, its volume appears here.
+
+lang.system System language
+lang.system? Everything in the OS is written in it. It changes at once.
+lang.input Input languages
+lang.input? The languages the keyboard types in. They switch in this order.
+lang.first It starts with this one
+lang.add Add a language
+lang.keys Switch with
+keys.gui Win + Space
+keys.own Other…
+key.left left
+key.right right
+key.space Space
+keys.catch Your own keys
+keys.catch? Hold down together the keys that should switch the language, then let them go. For example: Ctrl and Space, or just the right Ctrl.
+keys.bad These keys are needed for typing. Add Ctrl, Alt or Win.
+keys.wait Press the keys
+lang.each Input language
+lang.each? One for everything, or each window remembers its own.
+each.one One for all
+each.window Each window its own
+lang.own Your own layout
+lang.own? A text file that says where your letters are.
+keyboard Keyboard
+keyboard.delay Delay before repeating
+keyboard.delay? How long to hold a key before the letter repeats.
+keyboard.rate Repeat speed
+keyboard.rate? Letters per second.
+keyboard.num Num Lock on at start
+keyboard.try Try it
+keyboard.type Type here
+keyboard.list Connected
+devices.none None can be seen now.
+
+mouse.speed Pointer speed
+mouse.accel Acceleration
+mouse.accel? The faster the movement, the farther the pointer goes.
+mouse.main Main button
+mouse.main? For the left hand the buttons change places.
+hand.right Left
+hand.left Right
+mouse.double Double-click speed
+mouse.double? How much time may pass between the two clicks.
+mouse.try Try a double click
+mouse.here Click twice
+mouse.good It works
+mouse.wheel Wheel
+wheel.way Scrolling direction
+wheel.way? «Usual»: the wheel towards you goes down. «Reversed»: like a finger on a phone.
+way.usual Usual
+way.reverse Reversed
+wheel.lines Lines per step
+mouse.look Pointer
+pointer.color Colour
+color.white White
+color.black Black
+color.color Coloured
+pointer.size Size
+size.usual Normal
+size.large Large
+size.huge Huge
+mouse.list Connected
+
+air.absent Bluetooth does not work
+air.absent? Its service does not answer.
+air.on Bluetooth
+air.on? For headphones, speakers, mice, keyboards, gamepads and sensors.
+air.broken The Bluetooth radio did not start.
+air.name Name of the board
+air.name? Phones and computers see the board under this name.
+air.known Known devices
+air.nobody None yet.
+air.new New device
+air.new? Put it into pairing mode: usually you hold a button until a light blinks.
+air.search Look nearby
+air.find Search
+air.stop Stop
+air.visible Show the board to others
+air.visible? For two minutes phones and computers can see it and connect from their side.
+air.pair Pair
+air.join Connect
+air.part Disconnect
+air.here connected
+air.away not connected
+air.battery battery
+air.unknown Device
+air.keyboard Keyboard
+air.mouse Mouse
+air.gamepad Gamepad
+air.combo Keyboard with a mouse
+air.sound Headphones or a speaker
+air.phone Phone
+air.computer Computer
+air.sensor Sensor
+air.failed Could not connect
+air.why.silent does not answer
+air.why.refused refused
+air.why.code the code was wrong
+air.why.person you said no
+air.why.lost the connection was lost
+air.why.full no room for more devices
+air.why.forgotten it forgot us: forget it and pair again
+air.why.off Bluetooth is off
+air.why.strange did not work
+air.ask.show Type this code on the device and press Enter
+air.ask.same Is the code on the device the same?
+air.ask.allow Pair with this device?
+air.ask.allow? It asks for permission.
+air.ask.enter Code from the device
+air.code Code
+
+wifi.absent Wi-Fi does not work
+wifi.absent? Its service does not answer.
+wifi.on Wi-Fi
+wifi.is.off Off.
+wifi.joined In the network
+wifi.joining Joining
+wifi.searching Looking for known networks…
+wifi.alone Not in a network.
+wifi.list Networks
+wifi.here Connected
+wifi.join Connect
+wifi.open no password
+wifi.locked with a password
+wifi.company office network with a user name: not supported here
+wifi.known known
+wifi.far Known, cannot be heard now
+wifi.scan Listening…
+wifi.again Search again
+wifi.hidden Hidden network…
+wifi.name Network name
+wifi.password Password
+signal.good strong signal
+signal.middle fair signal
+signal.weak weak signal
+channel channel
+net.address Address
+net.way How to get the address
+net.way? Usually the router gives it.
+net.auto Automatic
+net.hand By hand
+net.mine Address
+net.router Router
+net.dns DNS
+net.address.field Address of the board and mask length
+net.name Name in the network
+net.name? Computers find the board by it.
+share Access to the disks
+share? Computers in the home network can see the disks of the board.
+share.smb Windows shared folder
+share.smb? SMB: open the address of the board in Windows Explorer.
+share.ftp FTP
+share.ftp? For programs that speak FTP.
+share.waits Not ready yet: no name and password.
+share.nonet It will work when there is a network.
+share.user name
+share.password Password
+guest.asked Being asked for a name and password
+proxy Proxy server
+proxy? A computer the board goes to the internet through. Needed when there is no other way out.
+proxy.on Use a proxy
+proxy.kind Kind
+proxy.address Address and port
+proxy.user Name
+proxy.user? If the proxy asks for it.
+proxy.password Password
+proxy.nobody not needed
+proxy.except Directly
+proxy.except? Addresses to reach without the proxy, separated by spaces. The home network is direct anyway.
+secret.set set
+
+time.now Now
+time.none The time is not known.
+time.hand Set by hand…
+time.from.none source unknown
+time.from.evo from the Evo clock
+time.from.net from the internet
+time.from.user set by hand
+time.field Time, hours and minutes
+date.field Day, month and year
+zone Where you are
+zone.city City
+zone.city? It tells the OS the time zone and the summer time.
+zone.summer Summer time
+zone.summer? The clock changes by itself in spring and autumn.
+internet Time from the internet
+internet.on Check with the internet
+internet.on? Every few hours.
+internet.sync Check
+sync.do Check now
+sync.busy Asking…
+sync.last Last time:
+internet.server Server
+internet.server? Whom to ask for the time.
+server.own Another…
+server.field Name of the server
+time.nonet No network
+time.nonet? The OS takes the time from the internet by itself as soon as there is a network.
+time.silent The time server did not answer
+time.silent? Try another one.
+evoclock Evo clock
+evoclock.read Take the time from it
+evoclock.read? Until there is internet.
+evoclock.write Set it
+evoclock.write? When the OS learns the exact time, it corrects the Evo clock too.
+time.look How to show it
+time.hours Hours
+hours.24 24 hours
+hours.12 12 hours
+time.week The week starts
+day1 on Monday
+day6 on Saturday
+day7 on Sunday
+
+disks.all Disks
+disk.free free
+disk.of of
+evodisk.write Writing to the Evo disks
+evodisk.write? Let the OS change files on the Evo disks. Off means reading only: new settings do not reach zifi.ini either.
+files «Files»
+files.two Panels
+files.two? Two are handy for copying from disk to disk.
+files.one One
+files.pair Two
+files.hidden Show hidden files
+files.hidden? Files whose names start with a dot and those marked as hidden.
+files.system Show the OS disk
+files.system? The files of the system itself. They can be looked at, but not changed.
+cache System cache
+cache.clean Free up space
+cache.clean? Copies of applications that make them start faster. The OS makes them again when they are needed.
+cache.do Clean
+cache.busy Cleaning…
+cache.done The cache is clean
+cache.freed Freed
+
+apps.new New program
+apps.new? What to do when you start an application or an Evo game for the first time. Programs from the APPS folders are always in Start.
+apps.ask Ask
+apps.add Add to Start
+apps.skip Do not add
+apps.running Running now
+apps.none No applications from disks.
+apps.rights Permissions
+apps.rights? What you allowed applications to do. After you take it back, the application asks again.
+rights.none Nothing allowed yet.
+right.files read files
+right.files.write change files
+right.net use the network
+right.net.listen accept connections from the network
+right.input hear the keyboard and mouse in all programs
+right.programs start applications
+right.clock set the clock
+right.wc hand files to WC
+right.bluetooth.listen hear Bluetooth sensors
+right.bluetooth.data talk to Bluetooth devices
+
+lan Home network
+lan.absent Updating does not work
+lan.absent? Its service does not answer.
+lan.on Console and updates from computers
+lan.on? Only from those where the code of this board was typed.
+lan.code Code of the board
+lan.code? Type it on the computer once.
+code.show Show
+code.hide Hide
+code.new Change
+cert.own Your certificates
+cert.own? Servers you decided to trust yourself.
+cert.add Add
+cert.add? A certificate file, or the server itself if it is yours.
+cert.server Take from a server…
+cert.server? Make sure it is the right server.
+cert.meet Take from a server
+cert.meet? Type the name of the server. The OS shows who it says it is and asks whether to trust it.
+cert.built Built in
+cert.built? With these the OS recognises genuine sites.
+cert.all List
+cert.count total
+cert.off off
+cert.back Turn all on
+cert.yes Trusted
+cert.no Not trusted
+cert.until until
+cert.for for
+cert.forever no end date
+
+update.absent Updating does not work
+update.absent? Its service does not answer.
+update.now Installed now
+update.build build
+update.check Check
+update.offer On the server
+update.fresh newer than yours
+update.same the same as yours
+update.install Install
+update.file Install from a file
+update.file? A .bin file from a memory card or another disk.
+update.back Previous version
+update.return Go back
+update.last Last update
+last.kept works
+last.returned did not settle in, the previous version came back.
+last.stopped was interrupted.
+last.never There have been no updates yet.
+update.asking Asking the server…
+update.loading Loaded
+update.checking Checking…
+update.restarting Restarting…
+update.trial Trying the new version out…
+update.daily Check once a day
+update.daily? The OS only says that a new version is out. It installs nothing by itself.
+update.source From
+source.usual the usual server
+
+about.os OS31
+about.board ESP32-S31: two cores, 32 MB flash, 32 MB of memory
+about.memory Memory
+about.time Running for
+about.settings All settings together
+settings.save Save to a file
+settings.save? For another board, or in case you want them back. The file has no passwords.
+settings.restore Take from a file
+settings.reset Start afresh
+settings.reset? Known networks, passwords, Bluetooth devices and program shortcuts stay.
+about.more Details
+about.journal Journal
+about.journal? What the OS has been doing.
+journal.last Last lines
+about.modules Parts of the OS
+modules.count Total:
+module.idle not started
+module.waits waits for another
+module.works works
+module.broken does not start
+
+form.join? The password of this network.
+form.hidden? The name exactly as in the router, capital and small letters differ.
+form.share? With this name and password a computer can open the disks of the board.
+form.address? The address must not be in use by another device. It goes back by itself in 15 seconds unless you say «Keep».
+form.time? Local time.
+form.server? The name of a time server or its address.
+form.short A password has at least eight characters
+form.empty Fill in all the fields
+form.address An address is four numbers with dots, then a slash and the mask: 192.168.1.50/24
+form.time Time looks like 14:30, date like 25.12.2026
+
+ask.wifi Forget this network?
+ask.wifi? You will have to type the password again.
+ask.air Forget this device?
+ask.air? You will have to pair it again.
+ask.stop Close the application?
+ask.stop? What is not saved will be lost.
+ask.revoke Take the permissions back?
+ask.code Change the code?
+ask.code? Computers with the old one will no longer get in.
+ask.cert Stop trusting it?
+ask.trust Trust this server?
+ask.trust? Say yes only if it is your server.
+ask.install Install this version?
+ask.install? The OS restarts. If it does not work out, the previous one comes back.
+ask.back Go back to the previous version?
+ask.back? The OS restarts.
+ask.restart Restart the OS?
+ask.restart? What is not saved will be lost.
+ask.reset Put all settings back to normal?
+ask.reset? Known networks, passwords, Bluetooth devices and program shortcuts stay.
+
+wifi.why.password The password is wrong
+wifi.why.absent The network cannot be heard
+wifi.why.security The OS does not know this kind of protection
+wifi.why.other The router did not let us in
+error.absent This part of the OS does not work
+error.denied Not allowed
+error.media There is no card in the device
+error.readonly The disk is read-only
+error.space Not enough space
+error.lost It is no longer there
+error.setting The setting was not saved
+error.other It did not work
+update.failed Could not ask about updates
+trust.silent The server did not answer
+trust.bad This is not a certificate
+layout.bad This is not a keyboard layout
+layout.bad? A text file is needed: each line is a key and its letters.
+save.done Settings saved
+restore.bad This is not a settings file
+restore.done Settings taken from the file

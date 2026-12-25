@@ -1,0 +1,19 @@
+name update
+about Обновление ОС: с сервера, из файла и по домашней сети
+kind service
+version 0.1.0
+provides update 1.0
+needs slots 1.0
+needs settings 1.0
+wants net 1.1
+wants tls 1.0
+wants files 2.0
+wants light 1.0
+right net
+right net.listen
+right files
+memory 1M
+stack 16K
+priority 4
+start boot
+restart always

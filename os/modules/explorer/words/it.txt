@@ -1,0 +1,73 @@
+# Italiano. Ogni riga: chiave, spazio, parole. Ciò che manca si prende da en.txt.
+files File
+disks Dischi
+disk.sys Disco dell’OS
+disk.evo Scheda Evo
+disk.part part.
+two Due pannelli
+one Un pannello
+name Nome
+size Dimensione
+time Modificato
+point ,
+b B
+kb KB
+mb MB
+gb GB
+folder cartella
+reading Lettura…
+empty Qui non c’è niente
+count elementi:
+marked selezionati:
+free liberi
+key.open apri
+key.up su
+key.other altro pannello
+key.name rinomina
+key.copy copia
+key.paste incolla
+key.move sposta
+key.new nuova cartella
+key.delete elimina
+key.wall usa come sfondo
+open Apri
+start Avvia
+shelf Aggiungi ai programmi
+rename Rinomina
+copy Copia
+cut Taglia
+paste Incolla qui
+copy.over Copia nell’altro pannello
+move.over Sposta nell’altro pannello
+delete Elimina
+new Nuova cartella
+desktop Usa come desktop
+wall Usa come sfondo
+refresh Aggiorna
+all Seleziona tutto
+new.title Nuova cartella
+new.name Nuova cartella
+rename.title Nuovo nome
+delete.title Eliminare?
+delete.text Non si potrà annullare.
+exists.title Esiste già
+exists.text nomi già presenti in questa cartella:
+replace Sostituisci
+skip Lascia i vecchi
+cancel Annulla
+yes OK
+no Annulla
+copying Copia
+moving Spostamento
+deleting Eliminazione
+error.title Non è riuscito
+error.space Il disco è pieno
+error.readonly Da questo disco si può solo leggere
+error.denied Non consentito
+error.media Il disco non c’è
+error.lost Non c’è più
+error.exists Il nome è già usato
+error.name Un nome così non è possibile
+error.busy Il file è in uso
+error.inside Una cartella non può stare in sé stessa
+error.io Il disco non ce l’ha fatta

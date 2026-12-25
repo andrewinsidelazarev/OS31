@@ -1,0 +1,7 @@
+name echo
+about Служба для проверки обмена: отвечает, молчит и падает по просьбе
+kind service
+version 0.1.0
+provides echo 1.2
+right spawn
+restart always

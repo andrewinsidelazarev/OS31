@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+target/
+
+# Коды плат, которые запомнил os/tools/send.ps1
+os/tools/send.codes
+
+# evo/build: в репозитории только готовые файлы для карты
+evo/build/*
+!evo/build/boot.$C
+!evo/build/OS.SPG

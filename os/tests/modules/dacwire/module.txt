@@ -1,0 +1,5 @@
+name dacwire
+about Проверка звука: послушать провода, которые идут к ЦАП
+kind driver
+version 0.1.0
+provides dacwire 1.0 programs

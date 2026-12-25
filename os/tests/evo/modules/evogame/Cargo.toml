@@ -1,0 +1,9 @@
+[package]
+name = "evogame"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+os = { path = "../../../../sdk/rust" }

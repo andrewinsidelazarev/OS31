@@ -1,0 +1,11 @@
+name ramdisk
+about Два диска в памяти: том /ram16 (FAT16) и том /ram32 (FAT32)
+kind service
+version 0.1.0
+needs files 2.0
+right disk.source
+memory 17M
+stack 8K
+priority 6
+restart always
+start boot

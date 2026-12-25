@@ -1,0 +1,5 @@
+name evospi
+about Линия SPI, по которой Evo говорит с ESP
+kind driver
+version 0.1.0
+provides evo.spi 1.0

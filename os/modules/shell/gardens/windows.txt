@@ -1,0 +1,16 @@
+# Панель внизу во всю ширину, как в Windows.
+panel place=bottom long=yes room=yes size=52
+  start
+  gap size=4
+  app name=files
+  app name=console
+  groups
+  gap size=4
+  windows
+  stretch
+  language
+  bluetooth
+  sound
+  wifi
+  clock date=yes
+folder side=left

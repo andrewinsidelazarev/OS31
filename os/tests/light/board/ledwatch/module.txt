@@ -1,0 +1,7 @@
+name ledwatch
+about Проверка светодиода: что на его проводе
+kind driver
+version 0.1.0
+needs led 1.0
+start boot
+place internal

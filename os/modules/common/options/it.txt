@@ -1,0 +1,515 @@
+# La finestra «Impostazioni» e la ricerca in «Start». Una riga: chiave, spazio, parole. La chiave con «?» è la spiegazione sotto la riga.
+settings Impostazioni
+search Cerca
+search.found Trovato
+search.none Non è stato trovato nulla
+usual Torna al normale
+key.next Avanti
+key.press Premi
+key.change Cambia
+choose Scegli…
+file Scegli un file…
+remove Togli
+forget Dimentica
+save Salva…
+reset Tutto normale
+restart Riavvia
+stop Chiudi
+revoke Revoca
+unfold Mostra
+fold Nascondi
+yes Sì
+no No
+ok OK
+cancel Annulla
+wait Un momento…
+reading Leggo…
+up su
+this.folder Scegli questa cartella
+kb KB
+mb MB
+gb GB
+point ,
+minutes min
+hours h
+days g
+disk.sys Disco dell'OS
+disk.evo Scheda Evo
+disk.part part.
+keep Lasciare così?
+keep? Se l'immagine o la rete è sparita, basta aspettare.
+keep.left Torna da solo tra
+seconds s
+keep.yes Lascia
+keep.no Annulla
+
+tab.desk Desktop
+tab.screen Schermo
+tab.sound Suono
+tab.language Lingua e tastiera
+tab.mouse Mouse
+tab.bluetooth Bluetooth
+tab.network Rete
+tab.time Data e ora
+tab.disks Dischi
+tab.apps Applicazioni
+tab.trust Sicurezza
+tab.update Aggiornamento
+tab.about Informazioni
+
+desk.garden Disposizione
+desk.garden? Dove stanno la barra, Start e l'orologio. La propria disposizione si può prendere da un file.
+garden.windows Come Windows
+garden.macos Come macOS
+garden.free Senza barre
+desk.theme Tema
+desk.theme? «Secondo l'ora»: chiaro di giorno e scuro di sera.
+theme.dark Scuro
+theme.light Chiaro
+theme.auto Secondo l'ora
+desk.wall.head Sfondo e icone
+desk.wall Sfondo
+desk.wall? Un'immagine sotto tutto il resto: JPG, PNG, WebP, GIF, BMP o SVG.
+desk.fit Come mettere l'immagine
+desk.fit? «Riempi»: senza bordi, ma i margini possono essere tagliati. «Intera»: si vede tutta.
+fit.fill Riempi
+fit.inside Intera
+desk.folder Che cosa c'è sul desktop
+desk.folder? Il desktop mostra il contenuto di questa cartella.
+folder.disks Dischi
+folder.other Cartella…
+desk.widgets Widget
+desk.widgets? Che cosa mostrare e che cosa resta in vista quando un programma occupa tutto lo schermo.
+widget.over Sopra tutto
+w.start Start
+w.groups Gruppi di programmi
+w.groups? Il pulsante di un gruppo. Clic destro sul nome del gruppo in Start per metterlo sulla barra.
+w.windows Finestre aperte
+w.language Lingua di immissione
+w.bluetooth Bluetooth
+w.sound Suono
+w.wifi Rete
+w.clock Orologio
+w.title Titolo della finestra
+w.folder Icone sul desktop
+
+screen.size Dimensione dell'immagine
+screen.size? Se il televisore taglia i bordi, riducila.
+screen.hz Frequenza
+screen.hz? 60 Hz va bene quasi per tutti. 50 Hz è per i televisori dove a 60 Hz l'immagine va a scatti.
+hz.60 60 Hz
+hz.50 50 Hz
+screen.idle Spegni l'immagine
+screen.idle? Se per questo tempo non si toccano né mouse né tastiera. Qualsiasi movimento la riporta.
+idle.never Mai
+light La luce sulla scheda
+light? Quanto è forte. Zero: spenta.
+
+sound.where Dove va il suono
+sound.none Il suono non ha dove andare
+sound.none? Non c'è una scheda audio e non ci sono cuffie collegate.
+output.dac Presa sulla scheda
+output.ears Cuffie
+output.speaker Altoparlante
+sound.here Il suono è qui
+sound.use Manda qui
+sound.auto Sceglie l'OS
+sound.auto? Il suono va all'ultimo dispositivo collegato.
+sound.level Volume
+sound.volume Volume
+sound.mute Muto
+sound.test Prova del suono
+sound.test? Un breve suono a sinistra, poi a destra.
+sound.try Prova
+sound.testing Suona…
+sound.programs Volume dei programmi
+sound.quiet Ora non suona nulla
+sound.quiet? Quando un programma suona, qui appare il suo volume.
+
+lang.system Lingua del sistema
+lang.system? Tutto nell'OS è scritto in questa lingua. Cambia subito.
+lang.input Lingue di immissione
+lang.input? Le lingue in cui scrive la tastiera. Cambiano in quest'ordine.
+lang.first Si comincia da questa
+lang.add Aggiungi una lingua
+lang.keys Cambiare con
+keys.gui Win + Spazio
+keys.own Altra…
+key.left sinistro
+key.right destro
+key.space Spazio
+keys.catch La tua combinazione
+keys.catch? Premi insieme i tasti che devono cambiare lingua, poi rilasciali. Per esempio Ctrl e Spazio, o solo il Ctrl destro.
+keys.bad Questi tasti servono per scrivere. Aggiungi Ctrl, Alt o Win.
+keys.wait Premi i tasti
+lang.each Lingua di immissione
+lang.each? Una per tutto, oppure ogni finestra ricorda la sua.
+each.one Una per tutto
+each.window Una per finestra
+lang.own Disposizione propria
+lang.own? Un file di testo con la posizione delle lettere.
+keyboard Tastiera
+keyboard.delay Attesa prima della ripetizione
+keyboard.delay? Quanto tenere premuto un tasto perché la lettera si ripeta.
+keyboard.rate Velocità di ripetizione
+keyboard.rate? Lettere al secondo.
+keyboard.num Num Lock all'accensione
+keyboard.try Prova
+keyboard.type Scrivi qui
+keyboard.list Collegate
+devices.none Ora non se ne vede nessuna.
+
+mouse.speed Velocità del puntatore
+mouse.accel Accelerazione
+mouse.accel? Più veloce è il movimento, più lontano va il puntatore.
+mouse.main Pulsante principale
+mouse.main? Per la mano sinistra i pulsanti si scambiano.
+hand.right Sinistro
+hand.left Destro
+mouse.double Velocità del doppio clic
+mouse.double? Quanto tempo può passare tra i due clic.
+mouse.try Prova il doppio clic
+mouse.here Fai doppio clic
+mouse.good Riuscito
+mouse.wheel Rotella
+wheel.way Direzione dello scorrimento
+wheel.way? «Normale»: la rotella verso di sé va in giù. «Inversa»: come il dito sul telefono.
+way.usual Normale
+way.reverse Inversa
+wheel.lines Righe per scatto
+mouse.look Puntatore
+pointer.color Colore
+color.white Bianco
+color.black Nero
+color.color Colorato
+pointer.size Dimensione
+size.usual Normale
+size.large Grande
+size.huge Enorme
+mouse.list Collegati
+
+air.absent Il Bluetooth non funziona
+air.absent? Il suo servizio non risponde.
+air.on Bluetooth
+air.on? Per cuffie, altoparlanti, mouse, tastiere, joystick e sensori.
+air.broken La radio Bluetooth non si è accesa.
+air.name Nome della scheda
+air.name? Telefoni e computer vedono la scheda con questo nome.
+air.known Dispositivi noti
+air.nobody Ancora nessuno.
+air.new Nuovo dispositivo
+air.new? Mettilo in modalità di accoppiamento: di solito si tiene premuto un pulsante finché una luce lampeggia.
+air.search Cerca vicino
+air.find Cerca
+air.stop Ferma
+air.visible Mostra la scheda agli altri
+air.visible? Per due minuti telefoni e computer la vedono e possono collegarsi da parte loro.
+air.pair Accoppia
+air.join Collega
+air.part Scollega
+air.here collegato
+air.away non collegato
+air.battery carica
+air.unknown Dispositivo
+air.keyboard Tastiera
+air.mouse Mouse
+air.gamepad Joystick
+air.combo Tastiera con mouse
+air.sound Cuffie o altoparlante
+air.phone Telefono
+air.computer Computer
+air.sensor Sensore
+air.failed Non si è collegato
+air.why.silent non risponde
+air.why.refused ha rifiutato
+air.why.code il codice non era giusto
+air.why.person hai detto di no
+air.why.lost il collegamento è caduto
+air.why.full non c'è posto per altri dispositivi
+air.why.forgotten ci ha dimenticati: dimenticalo e accoppialo di nuovo
+air.why.off il Bluetooth è spento
+air.why.strange non è riuscito
+air.ask.show Scrivi questo codice sul dispositivo e premi Invio
+air.ask.same Il codice sul dispositivo è lo stesso?
+air.ask.allow Accoppiare questo dispositivo?
+air.ask.allow? Chiede il permesso.
+air.ask.enter Codice dal dispositivo
+air.code Codice
+
+wifi.absent Il Wi-Fi non funziona
+wifi.absent? Il suo servizio non risponde.
+wifi.on Wi-Fi
+wifi.is.off Spento.
+wifi.joined Nella rete
+wifi.joining Entro nella rete
+wifi.searching Cerco le reti note…
+wifi.alone Fuori dalla rete.
+wifi.list Reti
+wifi.here Collegato
+wifi.join Collega
+wifi.open senza password
+wifi.locked con password
+wifi.company rete aziendale con nome utente: qui non è supportata
+wifi.known nota
+wifi.far Nota, ora non si sente
+wifi.scan Ascolto…
+wifi.again Cerca ancora
+wifi.hidden Rete nascosta…
+wifi.name Nome della rete
+wifi.password Password
+signal.good segnale forte
+signal.middle segnale medio
+signal.weak segnale debole
+channel canale
+net.address Indirizzo
+net.way Come ottenere l'indirizzo
+net.way? Di solito lo assegna il router.
+net.auto Automatico
+net.hand A mano
+net.mine Indirizzo
+net.router Router
+net.dns DNS
+net.address.field Indirizzo della scheda e lunghezza della maschera
+net.name Nome nella rete
+net.name? Con questo nome i computer trovano la scheda.
+share Accesso ai dischi
+share? I computer della rete di casa vedono i dischi della scheda.
+share.smb Cartella condivisa di Windows
+share.smb? SMB: in Esplora file di Windows apri l'indirizzo della scheda.
+share.ftp FTP
+share.ftp? Per i programmi che usano l'FTP.
+share.waits Non è ancora pronto: mancano nome e password.
+share.nonet Funzionerà quando ci sarà la rete.
+share.user nome
+share.password Password
+guest.asked Si chiedono nome e password
+proxy Server proxy
+proxy? Un computer attraverso il quale la scheda va in internet. Serve se non c'è altra via.
+proxy.on Usa il proxy
+proxy.kind Tipo
+proxy.address Indirizzo e porta
+proxy.user Nome
+proxy.user? Se il proxy lo chiede.
+proxy.password Password
+proxy.nobody non serve
+proxy.except Direttamente
+proxy.except? Indirizzi da raggiungere senza proxy, separati da spazi. La rete di casa è comunque diretta.
+secret.set impostata
+
+time.now Adesso
+time.none L'ora non è nota.
+time.hand Imposta a mano…
+time.from.none origine sconosciuta
+time.from.evo dall'orologio dell'Evo
+time.from.net da internet
+time.from.user impostata a mano
+time.field Ora e minuti
+date.field Giorno, mese e anno
+zone Dove sei
+zone.city Città
+zone.city? Dice all'OS il fuso orario e l'ora legale.
+zone.summer Ora legale
+zone.summer? In primavera e in autunno l'orologio cambia da solo.
+internet Ora da internet
+internet.on Controlla con internet
+internet.on? Ogni qualche ora.
+internet.sync Controlla
+sync.do Controlla ora
+sync.busy Chiedo…
+sync.last L'ultima volta:
+internet.server Server
+internet.server? A chi chiedere l'ora.
+server.own Altro…
+server.field Nome del server
+time.nonet Non c'è rete
+time.nonet? L'OS prenderà l'ora da internet da solo, appena ci sarà la rete.
+time.silent Il server dell'ora non ha risposto
+time.silent? Provane un altro.
+evoclock Orologio dell'Evo
+evoclock.read Prendi l'ora da lì
+evoclock.read? Finché non c'è internet.
+evoclock.write Regolalo
+evoclock.write? Quando l'OS conosce l'ora esatta, corregge anche l'orologio dell'Evo.
+time.look Come mostrarla
+time.hours Ore
+hours.24 24 ore
+hours.12 12 ore
+time.week La settimana comincia
+day1 di lunedì
+day6 di sabato
+day7 di domenica
+
+disks.all Dischi
+disk.free liberi
+disk.of di
+evodisk.write Scrittura sui dischi dell'Evo
+evodisk.write? Permette all'OS di cambiare i file sui dischi dell'Evo. Spento: solo lettura, e le impostazioni nuove non arrivano in zifi.ini.
+files «File»
+files.two Pannelli
+files.two? Con due è comodo copiare da un disco all'altro.
+files.one Uno
+files.pair Due
+files.hidden Mostra i file nascosti
+files.hidden? I file il cui nome comincia con un punto e quelli segnati come nascosti.
+files.system Mostra il disco dell'OS
+files.system? I file del sistema stesso. Si possono guardare, ma non cambiare.
+cache Cache di sistema
+cache.clean Libera spazio
+cache.clean? Copie delle applicazioni che le fanno partire prima. L'OS le rifà quando servono.
+cache.do Pulisci
+cache.busy Pulisco…
+cache.done La cache è pulita
+cache.freed Liberati
+
+apps.new Nuovo programma
+apps.new? Che cosa fare quando avvii per la prima volta un’applicazione o un gioco Evo. I programmi delle cartelle APPS sono sempre in Start.
+apps.ask Chiedi
+apps.add Aggiungi a Start
+apps.skip Non aggiungere
+apps.running In funzione
+apps.none Nessuna applicazione dai dischi.
+apps.rights Permessi
+apps.rights? Che cosa hai permesso alle applicazioni. Dopo la revoca l'applicazione chiederà di nuovo.
+rights.none Ancora nessun permesso.
+right.files leggere i file
+right.files.write cambiare i file
+right.net usare la rete
+right.net.listen accettare collegamenti dalla rete
+right.input sentire tastiera e mouse in tutti i programmi
+right.programs avviare applicazioni
+right.clock regolare l'orologio
+right.wc passare i file a WC
+right.bluetooth.listen sentire i sensori Bluetooth
+right.bluetooth.data parlare con i dispositivi Bluetooth
+
+lan Rete di casa
+lan.absent L'aggiornamento non funziona
+lan.absent? Il suo servizio non risponde.
+lan.on Console e aggiornamenti dai computer
+lan.on? Solo da quelli dove è stato scritto il codice di questa scheda.
+lan.code Codice della scheda
+lan.code? Scrivilo una volta sul computer.
+code.show Mostra
+code.hide Nascondi
+code.new Cambia
+cert.own I tuoi certificati
+cert.own? I server di cui hai deciso di fidarti.
+cert.add Aggiungi
+cert.add? Un file di certificato, oppure il server stesso, se è tuo.
+cert.server Prendi da un server…
+cert.server? Assicurati che sia il server giusto.
+cert.meet Prendi da un server
+cert.meet? Scrivi il nome del server. L'OS mostra chi dice di essere e chiede se fidarsi.
+cert.built Già presenti
+cert.built? Con questi l'OS riconosce i siti autentici.
+cert.all Elenco
+cert.count in tutto
+cert.off spenti
+cert.back Accendi tutti
+cert.yes Mi fido
+cert.no Non mi fido
+cert.until fino al
+cert.for per
+cert.forever senza scadenza
+
+update.absent L'aggiornamento non funziona
+update.absent? Il suo servizio non risponde.
+update.now Installata ora
+update.build build
+update.check Controlla
+update.offer Sul server
+update.fresh più nuova della tua
+update.same la stessa che hai
+update.install Installa
+update.file Installa da un file
+update.file? Un file .bin dalla scheda di memoria o da un altro disco.
+update.back Versione precedente
+update.return Torna indietro
+update.last Ultimo aggiornamento
+last.kept funziona
+last.returned non è andata bene, è tornata la versione precedente.
+last.stopped si è interrotto.
+last.never Non ci sono ancora stati aggiornamenti.
+update.asking Chiedo al server…
+update.loading Caricati
+update.checking Controllo…
+update.restarting Riavvio…
+update.trial Provo la nuova versione…
+update.daily Controlla una volta al giorno
+update.daily? L'OS dice soltanto che è uscita una nuova versione. Da solo non installa nulla.
+update.source Da dove
+source.usual il solito server
+
+about.os OS31
+about.board ESP32-S31: due core, 32 MB di flash, 32 MB di memoria
+about.memory Memoria
+about.time In funzione da
+about.settings Tutte le impostazioni insieme
+settings.save Salva in un file
+settings.save? Per un'altra scheda, o nel caso le rivolessi. Nel file non ci sono password.
+settings.restore Prendi da un file
+settings.reset Ricomincia da capo
+settings.reset? Le reti note, le password, i dispositivi Bluetooth e i collegamenti ai programmi restano.
+about.more Dettagli
+about.journal Diario
+about.journal? Che cosa ha fatto l'OS. È scritto in inglese.
+journal.last Ultime righe
+about.modules Parti dell'OS
+modules.count In tutto:
+module.idle non avviata
+module.waits aspetta un'altra
+module.works funziona
+module.broken non si avvia
+
+form.join? La password di questa rete.
+form.hidden? Il nome esattamente come nel router: maiuscole e minuscole sono diverse.
+form.share? Con questo nome e questa password un computer apre i dischi della scheda.
+form.address? L'indirizzo non deve essere già usato. Dopo 15 secondi torna quello di prima, se non dici «Lascia».
+form.time? Ora locale.
+form.server? Il nome di un server dell'ora o il suo indirizzo.
+form.short La password ha almeno otto caratteri
+form.empty Riempi tutti i campi
+form.address L'indirizzo è di quattro numeri con i punti, poi la barra e la maschera: 192.168.1.50/24
+form.time L'ora è come 14:30, la data come 25.12.2026
+
+ask.wifi Dimenticare questa rete?
+ask.wifi? Bisognerà scrivere di nuovo la password.
+ask.air Dimenticare questo dispositivo?
+ask.air? Bisognerà accoppiarlo di nuovo.
+ask.stop Chiudere l'applicazione?
+ask.stop? Ciò che non è salvato andrà perso.
+ask.revoke Revocare i permessi?
+ask.code Cambiare il codice?
+ask.code? I computer con il codice vecchio non entreranno più.
+ask.cert Non fidarsi più?
+ask.trust Fidarsi di questo server?
+ask.trust? Accetta solo se il server è tuo.
+ask.install Installare questa versione?
+ask.install? L'OS si riavvia. Se qualcosa non va, torna la versione precedente.
+ask.back Tornare alla versione precedente?
+ask.back? L'OS si riavvia.
+ask.restart Riavviare l'OS?
+ask.restart? Ciò che non è salvato andrà perso.
+ask.reset Riportare tutte le impostazioni al normale?
+ask.reset? Le reti note, le password, i dispositivi Bluetooth e i collegamenti ai programmi restano.
+
+wifi.why.password La password non è giusta
+wifi.why.absent La rete non si sente
+wifi.why.security L'OS non conosce questa protezione
+wifi.why.other Il router non ci ha fatti entrare
+error.absent Questa parte dell'OS non funziona
+error.denied Non è permesso
+error.media Nel dispositivo non c'è una scheda
+error.readonly Il disco è di sola lettura
+error.space Non c'è abbastanza spazio
+error.lost Non c'è più
+error.setting L'impostazione non è stata salvata
+error.other Non è riuscito
+update.failed Non è stato possibile chiedere degli aggiornamenti
+trust.silent Il server non ha risposto
+trust.bad Questo non è un certificato
+layout.bad Questa non è una disposizione di tastiera
+layout.bad? Serve un file di testo: in ogni riga un tasto e le sue lettere.
+save.done Impostazioni salvate
+restore.bad Questo non è un file di impostazioni
+restore.done Impostazioni prese dal file

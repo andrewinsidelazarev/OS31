@@ -1,0 +1,12 @@
+name hcitest
+about Проверка адаптера Bluetooth на плате: приказы по сети
+kind service
+version 0.1.0
+needs hci.chip 1.0
+needs net 1.0
+right net
+right net.listen
+memory 1M
+stack 32K
+priority 5
+start boot

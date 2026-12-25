@@ -1,0 +1,12 @@
+name light
+about Светодиод: чем занята ОС
+kind service
+version 0.1.0
+provides light 1.0
+needs led 1.0
+needs settings 1.0
+memory 64K
+stack 8K
+priority 5
+start boot
+restart always

@@ -1,0 +1,5 @@
+name tangfake
+about Проверка: модель ПЛИС вместо Tang
+kind driver
+version 0.1.0
+provides tang.link 1.1

@@ -1,0 +1,9 @@
+[package]
+name = "evolink"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+os = { path = "os" }

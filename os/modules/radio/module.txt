@@ -1,0 +1,6 @@
+name radio
+about Радио Wi-Fi: библиотека Espressif
+kind driver
+version 0.1.0
+provides radio 1.0
+provides link.wifi 1.0

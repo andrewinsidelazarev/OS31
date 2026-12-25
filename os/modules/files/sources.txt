@@ -1,0 +1,11 @@
+# Исходники сверх файлов этой папки и ключи компилятора
+source ../common/env_os.cpp
+source ../../third_party/fatfs/ffunicode.c
+source ../../third_party/littlefs/lfs.c
+source ../../third_party/littlefs/lfs_util.c
+include ../common
+include ../../third_party/fatfs
+include ../../third_party/littlefs
+flag -DLFS_NO_DEBUG
+flag -DLFS_NO_WARN
+flag -DLFS_NO_ERROR

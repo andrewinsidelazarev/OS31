@@ -1,0 +1,9 @@
+name clock
+about Который час
+kind service
+version 0.3.0
+provides clock 1.2
+needs settings 1.0
+memory 512K
+stack 16K
+restart always

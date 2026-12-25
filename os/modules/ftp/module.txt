@@ -1,0 +1,18 @@
+name ftp
+about Файлы ОС по местной сети: сервер FTP
+kind service
+version 0.1.0
+provides share.ftp 1.0
+needs files 2.2
+needs settings 1.0
+needs net 1.1
+wants clock 1.0
+right net
+right net.listen
+right files
+right files.write
+memory 4M
+stack 16K
+priority 4
+start boot
+restart always

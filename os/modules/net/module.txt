@@ -1,0 +1,14 @@
+name net
+about Сеть TCP/IP: адреса, имена и соединения
+kind service
+version 0.2.0
+provides net 1.2
+needs settings 1.0
+wants link.wifi 1.0
+wants link.wire 1.0
+wants light 1.0
+memory 8M
+stack 16K
+priority 6
+start boot
+restart always

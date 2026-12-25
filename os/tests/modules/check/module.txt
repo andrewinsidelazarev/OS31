@@ -1,0 +1,28 @@
+name check
+about Проверка ядра и служб на плате
+kind program
+version 0.1.0
+needs echo 1.0
+needs echo.rust 1.0
+needs files 2.0
+needs settings 1.0
+needs membus 1.0
+needs cryptocheck 1.0
+wants net 1.0
+wants fragile 1.0
+wants orphan 1.0
+wants old 1.0
+wants ring1 1.0
+wants nothing 1.0
+wants audio 1.0
+wants dacwire 1.0
+right net
+right net.listen
+right spawn
+right files
+right files.write
+right programs
+right programs.allow
+memory 4M
+stack 32K
+start boot

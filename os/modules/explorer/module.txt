@@ -1,0 +1,18 @@
+name explorer
+about Файлы: проводник, а со второй панелью — коммандер
+kind service
+version 0.1.0
+provides app.files 1.0
+needs screen 1.1
+needs settings 1.0
+needs files 2.2
+wants shell 1.1
+wants clock 1.1
+wants evo 1.1
+right files
+right files.write
+right programs
+right settings.write
+memory 6M
+stack 48K
+priority 5

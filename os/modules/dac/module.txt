@@ -1,0 +1,5 @@
+name dac
+about ЦАП платы: звук по линии I2S
+kind driver
+version 0.1.0
+provides pcm.dac 1.0

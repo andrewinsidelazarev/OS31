@@ -1,0 +1,17 @@
+name zifi
+about Перемены настроек — в zifi.ini на карте Evo
+kind service
+version 0.1.0
+needs settings 1.0
+needs files 2.2
+wants wifi 1.1
+wants clock 1.2
+right settings.write
+right wifi.password
+right files
+right files.write
+memory 256K
+stack 16K
+priority 3
+start boot
+restart always

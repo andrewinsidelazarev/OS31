@@ -1,0 +1,11 @@
+# Часть ядра, которая работает при каждом вызове, лежит во внутренней памяти: кэш команд маленький
+# (16 КБ), и промах мимо него дороже самой работы. Загрузка модулей (elf, module) остаётся в PSRAM.
+[mapping:kernel]
+archive: libmain.a
+entries:
+    syscalls (noflash)
+    port (noflash)
+    process (noflash)
+    memory (noflash)
+    sync (noflash)
+    trap (noflash)

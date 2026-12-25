@@ -1,0 +1,222 @@
+# Русский. В строке — ключ, пробел и слова. Чего здесь нет, берётся из en.txt.
+start Пуск
+files Файлы
+console Консоль
+wc Wild Commander
+settings Настройки
+apps Программы
+search Начните печатать, чтобы найти
+search.none Ничего не нашлось
+hint.open открыть
+hint.close закрыть
+kind.app приложение
+kind.window открытое окно
+kind.disk диск
+kind.desk на рабочем столе
+kind.set настройка
+disk.sys Диск ОС
+disk.evo Карта Evo
+disk.part раздел
+menu.open Открыть
+menu.files Открыть в «Файлах»
+menu.refresh Обновить
+menu.show Показать
+menu.hide Свернуть
+menu.close Закрыть
+menu.desk Рабочий стол
+menu.desk.set Настройки стола
+menu.calendar Календарь
+menu.wifi.off Выключить Wi-Fi
+menu.wifi.on Включить Wi-Fi
+menu.here Сделать рабочим столом
+menu.wall Сделать обоями
+menu.loud Включить звук
+menu.air.off Выключить Bluetooth
+input Язык ввода
+sound Громкость
+sound.mute Без звука
+sound.none Звук вывести некуда
+update.title Вышла новая версия OS31
+update.text Можно поставить версию
+update.show Посмотреть
+back Назад
+cancel Отмена
+ok Понятно
+no Нет
+yes Да
+wifi.off Выключен
+wifi.turn Включите Wi-Fi, чтобы увидеть сети
+wifi.joined Подключено:
+wifi.joining Подключаюсь:
+wifi.searching Ищу знакомую сеть
+wifi.alone Выберите свою сеть
+wifi.scan Слушаю эфир…
+wifi.none Сетей не слышно
+wifi.password Пароль сети
+wifi.join Подключить
+wifi.wait Подключаюсь, это до полуминуты…
+wifi.why.password Пароль не подошёл
+wifi.why.absent Этой сети не слышно
+wifi.why.security Такую защиту радио не умеет
+wifi.why.other Сеть не пустила
+wc.title Отдать Evo коммандеру Wild Commander?
+wc.text Диски, клавиатура и мышь Evo из ОС уйдут. Вернёт их RESET на Evo.
+ask.title «%» просит разрешения
+ask.text Просит разрешить:
+first.title «%» запускается в первый раз
+first.add Добавить в программы
+first.theme В какую группу:
+first.start Запустить
+disk.title Как запустить «%»
+disk.keep Запомнить
+way.title Начать с
+way.0 Диск (boot)
+way.1 TR-DOS
+way.2 Бейсик 128
+clock.title Частота
+clock.0 3,5 МГц
+clock.1 7 МГц
+clock.2 14 МГц
+clock.3 14+ МГц
+memory.title Память
+memory.0 512 КБ
+memory.1 128 КБ
+memory.2 Авто
+memory.3 1024 КБ
+cache.title Кэш
+cache.0 Выключен
+cache.1 Включён
+evo.back Evo займёт игра. В ОС вернёт RESET на Evo.
+evo.lost Что игра сохранит, при RESET пропадёт: этот диск живёт в памяти Evo.
+evo.loading Загружается «%»
+evo.e.kind Это не программа для Evo:
+evo.e.old Такой старый SPG не запускает и Wild Commander:
+evo.e.new SPG неизвестной версии:
+evo.e.broken Файл испорчен или обрезан:
+evo.e.long Программа не помещается в память Evo:
+evo.e.low Программа ложится на место экрана Evo:
+evo.e.none Evo не отвечает:
+evo.e.agent На диске Evo старая OS.SPG, нужна 0.3 или новее. Не запущено:
+evo.e.order Evo не справилась с загрузкой:
+evo.e.busy Сейчас грузится другая игра. Не запущено:
+add.title Добавить «%» в программы
+add.yes Добавить
+move.title Группа для «%»
+rename.title Новое имя группы «%»
+group.new Новая группа…
+group.name Имя группы
+group.done Готово
+theme.games Игры
+theme.media Музыка и видео
+theme.pictures Картинки
+theme.internet Интернет
+theme.documents Документы
+theme.tools Инструменты
+theme.demo Демо
+theme.other Остальное
+theme.last Последние
+note.disk нет диска
+note.gone не найдено
+lost.title «%» здесь больше нет
+lost.was Было здесь:
+lost.disk Диска с «%» нет на месте
+lost.insert Вставьте диск «%», и программа запустится сама.
+lost.find Найти на дисках
+lost.forget Удалить ярлык
+hunt.title Поиск программы «%»
+hunt.now Смотрю:
+hunt.pick Вот что нашлось. Что запустить?
+hunt.none Ни на одном диске её нет.
+hunt.same та же самая
+hunt.file другой файл
+hunt.other другая версия:
+records.title Записи «%» остались на прежнем месте
+records.text Это то, что программа сохранила: настройки, рекорды, игры. Перенести к ней?
+records.move Перенести
+records.leave Не переносить
+error.records Записи перенести не удалось:
+menu.start Запустить
+menu.tune Параметры запуска…
+menu.where Показать в «Файлах»
+menu.hunt Найти на дисках
+menu.regroup Перенести в группу…
+menu.away Убрать из «Пуска»
+menu.shelve Добавить в программы
+menu.fold Свернуть группу
+menu.unfold Развернуть группу
+menu.pin Поставить на панель
+menu.unpin Убрать с панели
+menu.rename Переименовать…
+menu.disband Распустить группу
+menu.group Показать программы
+menu.all Все программы…
+error.title Не получилось
+error.start Не запускается:
+error.program Нет программы, которая открывает такой файл:
+error.picture Эта картинка не открывается:
+error.media Диска нет на месте:
+error.lost Этого здесь больше нет:
+error.module Это не приложение для этой ОС:
+error.newer Приложению нужна ОС поновее:
+error.memory Не хватает памяти:
+error.denied Нет разрешения:
+error.wc.evo Evo не отвечает, или у неё нет загрузочного диска
+error.wc.file На загрузочном диске нет файла /wc/boot.$C
+error.folder Папка рабочего стола не читается
+net Сеть
+share Файлы этой ОС на ваших компьютерах
+share.smb Папки Windows (SMB)
+share.ftp FTP
+share.off Закрыто
+share.waits Открывается…
+share.nonet Открыто, но сети нет
+share.guests подключено:
+share.why Придумайте имя и пароль.
+share.why2 Их спросит другой компьютер.
+share.open По FTP пароль идёт по сети открыто.
+share.user Имя
+share.password Пароль
+share.on Открыть доступ
+menu.net Сеть
+time.none ОС ещё не знает, который час
+date.short %d.%n.%y
+date.middle %W, %d %m
+date.long %w, %d %m %y
+day1 понедельник
+day2 вторник
+day3 среда
+day4 четверг
+day5 пятница
+day6 суббота
+day7 воскресенье
+d1 пн
+d2 вт
+d3 ср
+d4 чт
+d5 пт
+d6 сб
+d7 вс
+month1 Январь
+month2 Февраль
+month3 Март
+month4 Апрель
+month5 Май
+month6 Июнь
+month7 Июль
+month8 Август
+month9 Сентябрь
+month10 Октябрь
+month11 Ноябрь
+month12 Декабрь
+of1 января
+of2 февраля
+of3 марта
+of4 апреля
+of5 мая
+of6 июня
+of7 июля
+of8 августа
+of9 сентября
+of10 октября
+of11 ноября
+of12 декабря

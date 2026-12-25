@@ -1,0 +1,5 @@
+name crypto
+about Блоки шифрования микросхемы: эллиптические кривые, RSA и AES-GCM
+kind driver
+version 0.1.0
+provides crypto 1.0

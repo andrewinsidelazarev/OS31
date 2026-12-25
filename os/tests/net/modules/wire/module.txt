@@ -1,0 +1,11 @@
+name wire
+about Мост для проверки: сеть с ПК по кабелю USB
+kind service
+version 0.1.0
+provides link.wire 1.0
+needs serial.usb 1.0
+memory 2M
+stack 8K
+priority 7
+start boot
+restart always

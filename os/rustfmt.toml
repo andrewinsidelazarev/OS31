@@ -1,0 +1,4 @@
+# Оформление кода на Rust: строки шире обычного, как и в коде на C++ рядом.
+max_width = 160
+use_small_heuristics = "Max"
+newline_style = "Unix"

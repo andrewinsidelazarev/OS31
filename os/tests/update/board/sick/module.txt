@@ -1,0 +1,10 @@
+name clock
+about Проверка обновления: служба clock, которая падает
+kind service
+version 0.1.0
+provides clock 1.0
+memory 64K
+stack 8K
+priority 4
+start boot
+restart always

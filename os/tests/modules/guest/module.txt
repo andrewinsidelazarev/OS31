@@ -1,0 +1,6 @@
+name guest
+about Приложение для проверки: пробует своё и чужое                                    .
+kind program
+version 1.2.3
+memory 512K
+needs files 2.2

@@ -1,0 +1,6 @@
+name old
+about Требует более новую версию echo, чем есть
+kind service
+version 0.1.0
+provides old 1.0
+needs echo 1.3

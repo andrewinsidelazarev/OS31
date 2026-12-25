@@ -1,0 +1,222 @@
+# Italiano. Ogni riga: chiave, spazio, parole. Ciò che manca si prende da en.txt.
+start Start
+files File
+console Console
+wc Wild Commander
+settings Impostazioni
+apps Programmi
+search Scrivi per cercare
+search.none Nessun risultato
+hint.open apri
+hint.close chiudi
+kind.app applicazione
+kind.window finestra aperta
+kind.disk disco
+kind.desk sul desktop
+kind.set impostazione
+disk.sys Disco dell’OS
+disk.evo Scheda Evo
+disk.part part.
+menu.open Apri
+menu.files Apri in File
+menu.refresh Aggiorna
+menu.show Mostra
+menu.hide Riduci a icona
+menu.close Chiudi
+menu.desk Desktop
+menu.desk.set Impostazioni del desktop
+menu.calendar Calendario
+menu.wifi.off Disattiva Wi-Fi
+menu.wifi.on Attiva Wi-Fi
+menu.here Usa come desktop
+menu.wall Usa come sfondo
+menu.loud Riattiva l’audio
+menu.air.off Disattiva Bluetooth
+input Lingua di scrittura
+sound Volume
+sound.mute Senza audio
+sound.none Non c’è un’uscita audio
+update.title È uscita una nuova versione di OS31
+update.text Puoi installare la versione
+update.show Mostra
+back Indietro
+cancel Annulla
+ok OK
+no No
+yes Sì
+wifi.off Disattivato
+wifi.turn Attiva il Wi-Fi per vedere le reti
+wifi.joined Connesso:
+wifi.joining Connessione:
+wifi.searching Cerco una rete conosciuta
+wifi.alone Scegli la tua rete
+wifi.scan Ricerca delle reti…
+wifi.none Nessuna rete
+wifi.password Password della rete
+wifi.join Connetti
+wifi.wait Connessione, fino a mezzo minuto…
+wifi.why.password La password non è corretta
+wifi.why.absent La rete non si sente
+wifi.why.security Protezione non supportata
+wifi.why.other La rete non ha accettato
+wc.title Passare l’Evo a Wild Commander?
+wc.text I dischi, la tastiera e il mouse dell’Evo lasceranno l’OS. RESET sull’Evo li riporta.
+ask.title «%» chiede un permesso
+ask.text Chiede di:
+first.title «%» si avvia per la prima volta
+first.add Aggiungi ai programmi
+first.theme In quale gruppo:
+first.start Avvia
+disk.title Come avviare «%»
+disk.keep Ricorda
+way.title Inizia da
+way.0 Disco (boot)
+way.1 TR-DOS
+way.2 Basic 128
+clock.title Frequenza
+clock.0 3,5 MHz
+clock.1 7 MHz
+clock.2 14 MHz
+clock.3 14+ MHz
+memory.title Memoria
+memory.0 512 KB
+memory.1 128 KB
+memory.2 Auto
+memory.3 1024 KB
+cache.title Cache
+cache.0 Spenta
+cache.1 Accesa
+evo.back Il gioco occupa l’Evo. RESET sull’Evo riporta l’OS.
+evo.lost Ciò che il gioco salva si perde al RESET: il disco vive nella memoria Evo.
+evo.loading Caricamento di «%»
+evo.e.kind Non è un programma per l’Evo:
+evo.e.old Un SPG così vecchio non lo avvia neanche Wild Commander:
+evo.e.new SPG di versione sconosciuta:
+evo.e.broken Il file è rovinato o incompleto:
+evo.e.long Il programma non entra nella memoria dell’Evo:
+evo.e.low Il programma si carica sopra lo schermo dell’Evo:
+evo.e.none L’Evo non risponde:
+evo.e.agent OS.SPG sul disco Evo è vecchio, serve 0.3 o successivo. Non avviato:
+evo.e.order L’Evo non è riuscita a caricarlo:
+evo.e.busy Si sta già caricando un altro gioco. Non avviato:
+add.title Aggiungi «%» ai programmi
+add.yes Aggiungi
+move.title Gruppo per «%»
+rename.title Nuovo nome del gruppo «%»
+group.new Nuovo gruppo…
+group.name Nome del gruppo
+group.done Fatto
+theme.games Giochi
+theme.media Musica e video
+theme.pictures Immagini
+theme.internet Internet
+theme.documents Documenti
+theme.tools Strumenti
+theme.demo Demo
+theme.other Altri
+theme.last Recenti
+note.disk manca il disco
+note.gone non trovato
+lost.title «%» non è più qui
+lost.was Era qui:
+lost.disk Il disco con «%» non c’è
+lost.insert Inserisci il disco «%» e il programma si avvierà da solo.
+lost.find Cerca sui dischi
+lost.forget Togli il collegamento
+hunt.title Ricerca di «%»
+hunt.now Guardo in:
+hunt.pick Ecco che cosa c’è. Quale avviare?
+hunt.none Non è su nessun disco.
+hunt.same lo stesso
+hunt.file un altro file
+hunt.other un’altra versione:
+records.title I dati di «%» sono rimasti al vecchio posto
+records.text È ciò che il programma ha salvato: impostazioni, punteggi, partite. Spostarli?
+records.move Sposta
+records.leave Non spostare
+error.records Impossibile spostare i dati:
+menu.start Avvia
+menu.tune Opzioni di avvio…
+menu.where Mostra in File
+menu.hunt Cerca sui dischi
+menu.regroup Sposta in un gruppo…
+menu.away Togli da Start
+menu.shelve Aggiungi ai programmi
+menu.fold Chiudi il gruppo
+menu.unfold Apri il gruppo
+menu.pin Metti sulla barra
+menu.unpin Togli dalla barra
+menu.rename Rinomina…
+menu.disband Sciogli il gruppo
+menu.group Mostra i programmi
+menu.all Tutti i programmi…
+error.title Non è riuscito
+error.start Non si avvia:
+error.program Non c’è un programma che apre questo file:
+error.picture Questa immagine non si apre:
+error.media Il disco non c’è:
+error.lost Non c’è più:
+error.module Non è un’applicazione di questo OS:
+error.newer Serve un OS più recente:
+error.memory Memoria insufficiente:
+error.denied Non consentito:
+error.wc.evo L’Evo non risponde o non ha un disco di avvio
+error.wc.file Sul disco di avvio non c’è /wc/boot.$C
+error.folder La cartella del desktop non si legge
+net Rete
+share I file di questo OS sui tuoi computer
+share.smb Cartelle Windows (SMB)
+share.ftp FTP
+share.off Chiuso
+share.waits Apertura…
+share.nonet Aperto, ma non c’è rete
+share.guests connessi:
+share.why Scegli un nome e una password.
+share.why2 Li chiederà l’altro computer.
+share.open FTP invia la password in chiaro.
+share.user Nome
+share.password Password
+share.on Apri
+menu.net Rete
+time.none L’OS non conosce ancora l’ora
+date.short %d.%n.%y
+date.middle %W %d %m
+date.long %w %d %m %y
+day1 lunedì
+day2 martedì
+day3 mercoledì
+day4 giovedì
+day5 venerdì
+day6 sabato
+day7 domenica
+d1 lun
+d2 mar
+d3 mer
+d4 gio
+d5 ven
+d6 sab
+d7 dom
+month1 Gennaio
+month2 Febbraio
+month3 Marzo
+month4 Aprile
+month5 Maggio
+month6 Giugno
+month7 Luglio
+month8 Agosto
+month9 Settembre
+month10 Ottobre
+month11 Novembre
+month12 Dicembre
+of1 gennaio
+of2 febbraio
+of3 marzo
+of4 aprile
+of5 maggio
+of6 giugno
+of7 luglio
+of8 agosto
+of9 settembre
+of10 ottobre
+of11 novembre
+of12 dicembre

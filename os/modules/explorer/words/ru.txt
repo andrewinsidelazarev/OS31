@@ -1,0 +1,73 @@
+# Русский. В строке — ключ, пробел и слова. Чего здесь нет, берётся из en.txt.
+files Файлы
+disks Диски
+disk.sys Диск ОС
+disk.evo Карта Evo
+disk.part раздел
+two Две панели
+one Одна панель
+name Имя
+size Размер
+time Изменён
+point ,
+b Б
+kb КБ
+mb МБ
+gb ГБ
+folder папка
+reading Читаю…
+empty Здесь пусто
+count всего:
+marked отмечено:
+free свободно
+key.open открыть
+key.up выше
+key.other другая панель
+key.name имя
+key.copy копировать
+key.paste вставить
+key.move перенести
+key.new новая папка
+key.delete удалить
+key.wall сделать обоями
+open Открыть
+start Запустить
+shelf Добавить в программы
+rename Переименовать
+copy Копировать
+cut Вырезать
+paste Вставить сюда
+copy.over Копировать в другую панель
+move.over Перенести в другую панель
+delete Удалить
+new Новая папка
+desktop Сделать рабочим столом
+wall Сделать обоями
+refresh Обновить
+all Отметить всё
+new.title Новая папка
+new.name Новая папка
+rename.title Новое имя
+delete.title Удалить?
+delete.text Вернуть будет нельзя.
+exists.title Такое уже есть
+exists.text совпало имён в этой папке:
+replace Заменить
+skip Оставить прежнее
+cancel Отмена
+yes Готово
+no Отмена
+copying Копирую
+moving Переношу
+deleting Удаляю
+error.title Не получилось
+error.space На диске не хватает места
+error.readonly С этого диска можно только читать
+error.denied Нет разрешения
+error.media Диска нет на месте
+error.lost Этого здесь больше нет
+error.exists Такое имя уже занято
+error.name Такого имени быть не может
+error.busy Файл сейчас занят
+error.inside Папку нельзя положить в неё саму
+error.io Диск не справился

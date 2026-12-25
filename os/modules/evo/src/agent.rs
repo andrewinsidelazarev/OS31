@@ -1,0 +1,361 @@
+//! OS.SPG на том конце канала: сеанс и приказы. Кадры описаны в evo/PROTOCOL.md.
+//!
+//! Приказ — кадр и один ответ на него; приказы идут строго по одному. Кадр может потеряться, поэтому приказ, на который не ответили,
+//! посылается снова с тем же номером: чтение и запись Evo исполнит ещё раз (это безвредно), а на остальное вернёт прежний ответ.
+//!
+//! Диск IDE после включения раскручивается до 40 секунд, и всё это время Evo молчит, поэтому приказы дискам ждут долго, прочие —
+//! недолго. Сброс Evo прерывает ожидание сразу: она поздоровается заново.
+use alloc::vec::Vec;
+use core::{fmt, mem};
+use os::{Level, Mutex, abi::*};
+
+const PROTOCOL: u8 = 1;
+// Кадры Evo.
+const HELLO: u8 = 0x47;
+const ALIVE: u8 = 0x48;
+const PULL: u8 = 0x49;
+const INPUT: u8 = 0x4A;
+const SECTORS: u8 = 0x4B;
+const DONE: u8 = 0x4C;
+// Ответы ESP.
+const HELLO_ANSWER: u8 = 0xC7;
+const ALIVE_ANSWER: u8 = 0xC8;
+const PULL_ANSWER: u8 = 0xC9;
+
+/// Через сколько миллисекунд повторить приказ и сколько ждать ответа всего.
+const REPEAT: u32 = 2000;
+const PATIENCE: u32 = 7000;
+const DISK_PATIENCE: u32 = 45000;
+const SECTOR: usize = EVO_SECTOR as usize;
+
+/// Всё, что вокруг: время, канал и те, кому интересен Evo. В ОС это сама служба, на ПК — стенд.
+pub trait World {
+    fn millis(&self) -> u32;
+    /// Кадр для Evo; `false` — очередь полна.
+    fn send(&self, code: u8, data: &[u8]) -> bool;
+    /// `[джойстик][кнопки мыши][X][Y][байты PS/2…]`.
+    fn input(&self, data: &[u8]);
+    /// Сеанс начался или кончился (номер 0).
+    fn session(&self, number: u32, boot_device: u8);
+    /// Поток обмена: «есть ответ».
+    fn ring(&self);
+    /// Поток приказов: ждать звонка, но не дольше десятой доли секунды. Звонок, который был до этого, не теряется.
+    fn wait(&self);
+    fn print(&self, level: Level, text: fmt::Arguments);
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Session {
+    pub number: u32,
+    pub boot_device: u8,
+    pub version: u16,
+    /// Миллисекунд с его начала.
+    pub age: u32,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Stats {
+    pub orders: u32,
+    pub repeats: u32,
+    pub timeouts: u32,
+    pub bad_sums: u32,
+    pub stale: u32,
+}
+
+/// Чего ждёт приказ от Evo и что для неё держит.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Plain,
+    Read { sector: u32, count: usize },
+    Write,
+}
+/// Приказ, который ждёт ответа.
+struct Pending {
+    active: bool,
+    result: Option<u8>,
+    number: u8,
+    kind: Kind,
+    /// Ответ, прочитанные секторы с их суммами или секторы для записи.
+    data: Vec<u8>,
+    /// Когда Evo в последний раз подала знак, что исполняет его.
+    moved: u32,
+}
+struct State {
+    session: Session,
+    sessions: u32,
+    started: u32,
+    number: u8,
+    pending: Pending,
+    stats: Stats,
+}
+
+pub struct Agent<W> {
+    pub world: W,
+    state: Mutex<State>,
+}
+
+impl<W: World> Agent<W> {
+    pub fn new(world: W) -> Agent<W> {
+        let pending = Pending { active: false, result: None, number: 0, kind: Kind::Plain, data: Vec::new(), moved: 0 };
+        let state = State { session: Session::default(), sessions: 0, started: 0, number: 0, pending, stats: Stats::default() };
+        Agent { world, state: Mutex::new(state) }
+    }
+    pub fn session(&self) -> Session {
+        let now = self.world.millis();
+        let state = self.state.lock();
+        Session { age: if state.session.number == 0 { 0 } else { now.wrapping_sub(state.started) }, ..state.session }
+    }
+    #[allow(dead_code)] // нужны только проверкам
+    pub fn stats(&self) -> Stats {
+        self.state.lock().stats
+    }
+
+    // ---- Кадры Evo: поток обмена ----
+
+    pub fn frame(&self, code: u8, data: &[u8]) {
+        match code {
+            HELLO => self.hello(data),
+            // 1 — «ESP тебя не знает»: служба перезапустилась, Evo поздоровается заново.
+            ALIVE => {
+                let unknown = self.session().number == 0;
+                self.world.send(ALIVE_ANSWER, &[unknown.into()]);
+            }
+            PULL => self.pull(data),
+            INPUT if data.len() >= 4 && self.session().number != 0 => self.world.input(data),
+            SECTORS => self.sectors(data),
+            DONE => self.done(data),
+            _ => {}
+        }
+    }
+
+    /// `[версия протокола][версия OS.SPG: 2 байта][загрузочное устройство][возможности]`.
+    fn hello(&self, data: &[u8]) {
+        let now = self.world.millis();
+        let known = match *data {
+            [PROTOCOL, high, low, boot_device, _, ..] => Some((u16::from_be_bytes([high, low]), boot_device)),
+            _ => None,
+        };
+        let mut state = self.state.lock();
+        if state.pending.active {
+            self.finish(&mut state.pending, EVO_E_SESSION as u8); // на прежний приказ ответа уже не будет
+        }
+        state.session.number = 0;
+        if let Some((version, boot_device)) = known {
+            state.sessions = state.sessions.wrapping_add(1).max(1);
+            state.session = Session { number: state.sessions, boot_device, version, age: 0 };
+            state.started = now;
+        }
+        let session = state.session;
+        drop(state);
+        self.world.send(HELLO_ANSWER, &[known.is_none().into()]);
+        match known {
+            Some((version, boot)) => self.world.print(Level::Info, format_args!("OS.SPG {}.{} connected, boot device {boot}", version >> 8, version & 255)),
+            None => {
+                let theirs = data.first().copied().unwrap_or(0);
+                self.world.print(Level::Error, format_args!("OS.SPG uses protocol {theirs}, this side {PROTOCOL}: refused"));
+            }
+        }
+        self.world.session(session.number, session.boot_device);
+    }
+
+    /// `[2][первый сектор LE16][номер приказа]` — Evo просит два сектора для записи; последний нечётный — один. Просьба опоздала — ответ
+    /// пустой: Evo закончит тот приказ отказом и ничего не запишет.
+    fn pull(&self, data: &[u8]) {
+        let now = self.world.millis();
+        let mut part = [0; 2 * SECTOR];
+        let mut size = 0;
+        let mut state = self.state.lock();
+        let pending = &mut state.pending;
+        if let [2, low, high, number] = *data
+            && pending.active
+            && pending.kind == Kind::Write
+            && number == pending.number
+            && let Some(rest) = pending.data.get(usize::from(u16::from_le_bytes([low, high])) * SECTOR..)
+            && !rest.is_empty()
+        {
+            size = rest.len().min(part.len());
+            part[..size].copy_from_slice(&rest[..size]);
+            pending.moved = now;
+        } else {
+            state.stats.stale += 1;
+        }
+        drop(state);
+        self.world.send(PULL_ANSWER, &part[..size]);
+    }
+
+    /// `[номер приказа][первый сектор LE32][секторы][по два байта суммы на сектор]`. Суммы сверит поток, который ждёт: канал на это время
+    /// занимать незачем.
+    fn sectors(&self, data: &[u8]) {
+        let mut state = self.state.lock();
+        let pending = &mut state.pending;
+        if let [number, a, b, c, d, ref body @ ..] = *data
+            && pending.active
+            && number == pending.number
+            && let Kind::Read { sector, count } = pending.kind
+            && sector == u32::from_le_bytes([a, b, c, d])
+            && body.len() == count * (SECTOR + 2)
+        {
+            pending.data.clear();
+            pending.data.extend_from_slice(body);
+            self.finish(pending, EVO_OK as u8);
+        } else {
+            state.stats.stale += 1;
+        }
+    }
+
+    /// `[номер приказа][итог][ответ…]`.
+    fn done(&self, data: &[u8]) {
+        let mut state = self.state.lock();
+        let pending = &mut state.pending;
+        if let [number, result, ref answer @ ..] = *data
+            && pending.active
+            && number == pending.number
+        {
+            if pending.kind == Kind::Plain {
+                pending.data.clear();
+                pending.data.extend_from_slice(answer);
+            }
+            // Удачное чтение отвечает секторами. «Получилось» без них — сбой: данных нет.
+            let empty = result == EVO_OK as u8 && matches!(pending.kind, Kind::Read { .. });
+            self.finish(pending, if empty { EVO_E_SUM as u8 } else { result });
+        } else {
+            state.stats.stale += 1;
+        }
+    }
+
+    fn finish(&self, pending: &mut Pending, result: u8) {
+        pending.result = Some(result);
+        pending.active = false;
+        self.world.ring();
+    }
+
+    // ---- Приказы: их отдаёт один поток ----
+
+    /// Отдать приказ и дождаться ответа. `body` — его данные после номера; `data` — то, что держит [`Kind`], и туда же придёт ответ.
+    fn execute(&self, code: u8, body: &[u8], kind: Kind, data: &mut Vec<u8>, session: u32, limit: u32) -> u8 {
+        if body.len() >= crate::channel::FRAME {
+            return EVO_E_PARAM as u8;
+        }
+        let mut order = Vec::with_capacity(body.len() + 1);
+        let mut now = self.world.millis();
+        {
+            // Сеанс сверяется под тем же замком, под которым приказ становится нынешним: запись, начатая для одной карты, не уйдёт на другую.
+            let mut state = self.state.lock();
+            if state.session.number == 0 || session != 0 && session != state.session.number {
+                return EVO_E_SESSION as u8;
+            }
+            state.number = state.number % 255 + 1;
+            order.push(state.number);
+            state.pending = Pending { active: true, result: None, number: state.number, kind, data: mem::take(data), moved: now };
+            state.stats.orders += 1;
+        }
+        order.extend_from_slice(body);
+        let mut sent = now;
+        self.world.send(code, &order); // не вошёл в очередь — пошлёт повтор
+        loop {
+            self.world.wait();
+            now = self.world.millis();
+            let mut state = self.state.lock();
+            let pending = &mut state.pending;
+            if let Some(result) = pending.result.take() {
+                *data = mem::take(&mut pending.data);
+                return result;
+            }
+            if now.wrapping_sub(pending.moved) as i32 >= limit as i32 {
+                pending.active = false; // опоздавший ответ уже не примется
+                *data = mem::take(&mut pending.data);
+                state.stats.timeouts += 1;
+                break;
+            }
+            if pending.moved.wrapping_sub(sent) as i32 > 0 {
+                sent = pending.moved; // Evo берёт данные: повторять рано
+            }
+            if (now.wrapping_sub(sent) as i32) < REPEAT as i32 {
+                continue;
+            }
+            state.stats.repeats += 1;
+            drop(state);
+            sent = now;
+            self.world.send(code, &order);
+        }
+        self.world.print(Level::Warning, format_args!("order {code:02X}: no answer for {limit} ms"));
+        EVO_E_TIMEOUT as u8
+    }
+
+    /// Приказ и ответ на него. `session` — в каком сеансе он имеет смысл, 0 — в любом.
+    pub fn order(&self, code: u8, body: &[u8], session: u32, answer: &mut Vec<u8>) -> u8 {
+        let disk = matches!(u32::from(code), EVO_ORDER_SYNC | EVO_ORDER_INFO | EVO_ORDER_RUN_WC | EVO_ORDER_FETCH);
+        answer.clear();
+        let result = self.execute(code, body, Kind::Plain, answer, session, if disk { DISK_PATIENCE } else { PATIENCE });
+        if matches!(u32::from(code), EVO_ORDER_RUN_WC | EVO_ORDER_START) && matches!(u32::from(result), EVO_OK | EVO_E_TIMEOUT) {
+            // На Evo теперь другая программа, вернёт нас её сброс. Ответа нет — он мог пропасть, тоже считаем, что ушла. Если OS.SPG
+            // всё-таки жива, она услышит «ESP тебя не знает» и поздоровается.
+            let mut state = self.state.lock();
+            state.session.number = 0;
+            let boot_device = state.session.boot_device;
+            drop(state);
+            self.world.session(0, boot_device);
+        }
+        result
+    }
+    /// Секторы, до `EVO_SECTORS`. Суммы прочитанных уже сверены; повторов при ошибке нет — это решает тот, кто просит.
+    pub fn read(&self, device: u8, sector: u32, count: u32, session: u32, data: &mut Vec<u8>) -> u8 {
+        if !(1..=EVO_SECTORS).contains(&count) {
+            return EVO_E_PARAM as u8;
+        }
+        let count_of = count as usize;
+        let result =
+            self.execute(EVO_ORDER_READ as u8, &disk_order(device, sector, count), Kind::Read { sector, count: count_of }, data, session, DISK_PATIENCE);
+        if result != EVO_OK as u8 {
+            return result;
+        }
+        let (sectors, sums) = data.split_at(count_of * SECTOR);
+        let good = sectors.chunks_exact(SECTOR).zip(sums.chunks_exact(2)).all(|(sector, sum)| match u32::from(device) {
+            EVO_SD | EVO_SD2 => sd_sum(sector) == u16::from_be_bytes([sum[0], sum[1]]),
+            _ => ide_sum(sector) == u16::from_le_bytes([sum[0], sum[1]]),
+        });
+        if !good {
+            self.state.lock().stats.bad_sums += 1;
+            return EVO_E_SUM as u8;
+        }
+        data.truncate(count_of * SECTOR);
+        result
+    }
+    /// Записать секторы: столько, сколько в `data`.
+    pub fn write(&self, device: u8, sector: u32, data: &mut Vec<u8>, session: u32) -> u8 {
+        let count = (data.len() / SECTOR) as u32;
+        if !(1..=EVO_SECTORS).contains(&count) || !data.len().is_multiple_of(SECTOR) {
+            return EVO_E_PARAM as u8;
+        }
+        self.execute(EVO_ORDER_WRITE as u8, &disk_order(device, sector, count), Kind::Write, data, session, DISK_PATIENCE)
+    }
+}
+
+fn disk_order(device: u8, sector: u32, count: u32) -> [u8; 6] {
+    let [a, b, c, d] = sector.to_le_bytes();
+    [device, a, b, c, d, count as u8]
+}
+
+/// CRC16, многочлен 1021, начало 0 — её считает сама карта SD.
+fn sd_sum(sector: &[u8]) -> u16 {
+    static TABLE: [u16; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut c = (i as u16) << 8;
+            let mut bit = 0;
+            while bit < 8 {
+                c = if c & 0x8000 != 0 { c << 1 ^ 0x1021 } else { c << 1 };
+                bit += 1;
+            }
+            table[i] = c;
+            i += 1;
+        }
+        table
+    };
+    sector.iter().fold(0, |crc: u16, &byte| crc << 8 ^ TABLE[usize::from((crc >> 8) as u8 ^ byte)])
+}
+/// Сумма 256 слов и A55A — её считает Z80: у диска IDE своей нет.
+fn ide_sum(sector: &[u8]) -> u16 {
+    sector.chunks_exact(2).fold(0xA55A, |sum: u16, word| sum.wrapping_add(u16::from_le_bytes([word[0], word[1]])))
+}

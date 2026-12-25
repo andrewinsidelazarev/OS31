@@ -1,0 +1,22 @@
+# Как Cargo собирает службы и программы ОС. Запускает его tools/build.py.
+
+[build]
+target = "sdk/rust/esp32s31.json"
+
+# Готовой библиотеки Rust для нашего чипа нет: в готовых есть атомарные команды, а они в программах теряют
+# данные. Поэтому core и alloc собираются из исходников, которые идут вместе с Rust.
+[unstable]
+json-target-spec = true
+build-std = ["core", "alloc"]
+
+# Сборка не скачивает ничего из сети.
+[net]
+offline = true
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = true
+overflow-checks = true

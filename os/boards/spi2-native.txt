@@ -1,0 +1,7 @@
+Board with the Evo line on the native SPI2 pins
+# Для своей платы с ESP32-S31 без Zero: сигналы идут мимо матрицы GPIO. Что значат строки — в waveshare-s31-zero.txt.
+evo.spi 2
+evo.cs gpio23
+evo.mosi gpio21
+evo.sck gpio20
+evo.miso gpio22

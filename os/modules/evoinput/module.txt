@@ -1,0 +1,13 @@
+name evoinput
+about Клавиатура, мышь и джойстик ZX Evolution
+kind service
+version 0.1.0
+needs evo 1.0
+needs input 1.0
+right evo
+right input.source
+memory 128K
+stack 8K
+priority 8
+start boot
+restart always

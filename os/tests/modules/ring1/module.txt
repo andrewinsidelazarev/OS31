@@ -1,0 +1,6 @@
+name ring1
+about Ждёт ring2, а тот ждёт ring1
+kind service
+version 0.1.0
+provides ring1 1.0
+needs ring2 1.0

@@ -1,0 +1,13 @@
+name wc
+about Запуск Wild Commander на ZX Evolution
+kind service
+version 0.1.0
+provides wc 1.0
+needs evo 1.0
+needs files 2.0
+right evo
+right files
+right disk
+memory 128K
+stack 8K
+restart always

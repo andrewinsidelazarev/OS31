@@ -1,0 +1,12 @@
+name wifi
+about Сети Wi-Fi: известные сети, пароли и связь
+kind service
+version 0.2.0
+provides wifi 1.1
+needs radio 1.0
+needs settings 1.0
+memory 512K
+stack 16K
+priority 5
+start boot
+restart always

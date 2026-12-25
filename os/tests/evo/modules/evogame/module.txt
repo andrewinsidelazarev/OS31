@@ -1,0 +1,14 @@
+name evogame
+about Проверка на плате: отдать Evo игру, которую назвал ПК
+kind program
+version 0.1.0
+needs evo 1.1
+needs files 2.2
+needs evorun 1.0
+needs evo.bridge 1.0
+right evo
+right files
+right evorun
+memory 512K
+stack 16K
+start boot

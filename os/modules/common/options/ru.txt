@@ -1,0 +1,515 @@
+# Окно «Настройки» и поиск в «Пуске». В строке — ключ, пробел и слова. Ключ со знаком «?» — пояснение под строкой.
+settings Настройки
+search Искать
+search.found Найдено
+search.none Ничего не нашлось
+usual Вернуть обычное
+key.next Дальше
+key.press Нажать
+key.change Изменить
+choose Выбрать…
+file Выбрать файл…
+remove Убрать
+forget Забыть
+save Сохранить…
+reset Вернуть всё обычное
+restart Перезагрузить
+stop Закрыть
+revoke Отозвать
+unfold Показать
+fold Скрыть
+yes Да
+no Нет
+ok Хорошо
+cancel Отмена
+wait Подождите…
+reading Читаю…
+up вверх
+this.folder Выбрать эту папку
+kb КБ
+mb МБ
+gb ГБ
+point ,
+minutes мин
+hours ч
+days д
+disk.sys Диск ОС
+disk.evo Карта Evo
+disk.part раздел
+keep Оставить так?
+keep? Если картинка или сеть пропала, просто подождите.
+keep.left Вернётся само через
+seconds с
+keep.yes Оставить
+keep.no Вернуть
+
+tab.desk Рабочий стол
+tab.screen Экран
+tab.sound Звук
+tab.language Язык и клавиатура
+tab.mouse Мышь
+tab.bluetooth Bluetooth
+tab.network Сеть
+tab.time Дата и время
+tab.disks Диски
+tab.apps Приложения
+tab.trust Защита
+tab.update Обновление
+tab.about О системе
+
+desk.garden Расположение
+desk.garden? Где панель, «Пуск» и часы. Свою схему можно взять из файла.
+garden.windows Как в Windows
+garden.macos Как в macOS
+garden.free Без панелей
+desk.theme Тема
+desk.theme? «По времени» — светлая днём и тёмная вечером.
+theme.dark Тёмная
+theme.light Светлая
+theme.auto По времени
+desk.wall.head Обои и значки
+desk.wall Обои
+desk.wall? Картинка под всем остальным: JPG, PNG, WebP, GIF, BMP или SVG.
+desk.fit Как положить картинку
+desk.fit? «Заполнить» — без полей, но края могут не поместиться. «Целиком» — видна вся.
+fit.fill Заполнить
+fit.inside Целиком
+desk.folder Что лежит на столе
+desk.folder? На рабочем столе видно содержимое этой папки.
+folder.disks Диски
+folder.other Папка…
+desk.widgets Виджеты
+desk.widgets? Что показывать и что оставлять на виду, когда программа занимает весь экран.
+widget.over Поверх всего
+w.start «Пуск»
+w.groups Группы программ
+w.groups? Кнопка группы. На панель её ставит правая кнопка по названию группы в «Пуске».
+w.windows Открытые окна
+w.language Язык ввода
+w.bluetooth Bluetooth
+w.sound Звук
+w.wifi Сеть
+w.clock Часы
+w.title Имя окна
+w.folder Значки на столе
+
+screen.size Размер картинки
+screen.size? Если телевизор обрезает края, уменьшите.
+screen.hz Частота
+screen.hz? 60 Гц подходит почти всем. 50 Гц — для телевизоров, на которых при 60 Гц картинка дёргается.
+hz.60 60 Гц
+hz.50 50 Гц
+screen.idle Гасить картинку
+screen.idle? Если столько времени не трогать ни мышь, ни клавиатуру. Любое движение вернёт её.
+idle.never Никогда
+light Светодиод на плате
+light? Насколько ярко он светит. Ноль — выключен.
+
+sound.where Куда идёт звук
+sound.none Звук вывести некуда
+sound.none? Нет ни платы звука, ни подключённых наушников.
+output.dac Разъём на плате
+output.ears Наушники
+output.speaker Колонка
+sound.here Звук здесь
+sound.use Сюда
+sound.auto Выбирать самой ОС
+sound.auto? Звук идёт туда, что подключили последним.
+sound.level Громкость
+sound.volume Громкость
+sound.mute Без звука
+sound.test Проверка звука
+sound.test? Короткий звук слева, потом справа.
+sound.try Проверить
+sound.testing Звучит…
+sound.programs Громкость программ
+sound.quiet Сейчас ничего не играет
+sound.quiet? Когда программа заиграет, здесь появится её громкость.
+
+lang.system Язык системы
+lang.system? На нём написано всё в ОС. Меняется сразу.
+lang.input Языки ввода
+lang.input? На каких языках печатает клавиатура. Переключаются по порядку.
+lang.first С него начинаем после включения
+lang.add Добавить язык
+lang.keys Чем переключать
+keys.gui Win + пробел
+keys.own Своё…
+key.left левый
+key.right правый
+key.space пробел
+keys.catch Своё сочетание клавиш
+keys.catch? Нажмите вместе клавиши, которыми хотите переключать язык, и отпустите. Например, Ctrl и пробел или один правый Ctrl.
+keys.bad Этими клавишами печатают. Добавьте к ним Ctrl, Alt или Win.
+keys.wait Нажмите клавиши
+lang.each Язык ввода
+lang.each? Один на всё — или каждое окно помнит свой.
+each.one Один на всё
+each.window У каждого окна свой
+lang.own Своя раскладка
+lang.own? Текстовый файл с вашим расположением букв.
+keyboard Клавиатура
+keyboard.delay Задержка перед повтором
+keyboard.delay? Сколько держать клавишу, чтобы буква начала повторяться.
+keyboard.rate Скорость повтора
+keyboard.rate? Сколько букв в секунду.
+keyboard.num Num Lock при включении
+keyboard.try Попробовать
+keyboard.type Печатайте здесь
+keyboard.list Подключены
+devices.none Сейчас ни одной не видно.
+
+mouse.speed Скорость указателя
+mouse.accel Ускорение
+mouse.accel? Чем быстрее движение, тем дальше уходит указатель.
+mouse.main Основная кнопка
+mouse.main? Для левой руки кнопки меняются местами.
+hand.right Левая
+hand.left Правая
+mouse.double Скорость двойного щелчка
+mouse.double? Сколько времени может пройти между двумя нажатиями.
+mouse.try Попробовать двойной щелчок
+mouse.here Щёлкните дважды
+mouse.good Получилось
+mouse.wheel Колесо
+wheel.way Куда прокручивать
+wheel.way? «Обычно» — колесо на себя листает вниз. «Наоборот» — как палец по экрану телефона.
+way.usual Обычно
+way.reverse Наоборот
+wheel.lines Строк за один щелчок
+mouse.look Указатель
+pointer.color Цвет
+color.white Белый
+color.black Чёрный
+color.color Цветной
+pointer.size Размер
+size.usual Обычный
+size.large Большой
+size.huge Огромный
+mouse.list Подключены
+
+air.absent Bluetooth не работает
+air.absent? Его служба не отвечает.
+air.on Bluetooth
+air.on? Для наушников, колонок, мышей, клавиатур, джойстиков и датчиков.
+air.broken Радио Bluetooth не включилось.
+air.name Имя платы
+air.name? Под ним плату видят телефоны и компьютеры.
+air.known Знакомые устройства
+air.nobody Ни одного ещё нет.
+air.new Новое устройство
+air.new? Переведите его в режим подключения: обычно нужно подержать кнопку, пока не замигает огонёк.
+air.search Найти рядом
+air.find Искать
+air.stop Остановить
+air.visible Показать плату другим
+air.visible? Две минуты её видят телефоны и компьютеры — чтобы подключиться с их стороны.
+air.pair Подключить
+air.join Соединить
+air.part Отключить
+air.here на связи
+air.away не на связи
+air.battery заряд
+air.unknown Устройство
+air.keyboard Клавиатура
+air.mouse Мышь
+air.gamepad Джойстик
+air.combo Клавиатура с мышью
+air.sound Наушники или колонка
+air.phone Телефон
+air.computer Компьютер
+air.sensor Датчик
+air.failed Не подключилось
+air.why.silent не отвечает
+air.why.refused отказало
+air.why.code код не подошёл
+air.why.person вы отказались
+air.why.lost связь пропала
+air.why.full больше устройств не поместится
+air.why.forgotten оно нас забыло: забудьте его и подключите снова
+air.why.off Bluetooth выключен
+air.why.strange не вышло
+air.ask.show Наберите этот код на устройстве и нажмите Enter
+air.ask.same Тот же код на устройстве?
+air.ask.allow Подключить это устройство?
+air.ask.allow? Оно просит разрешения.
+air.ask.enter Код с устройства
+air.code Код
+
+wifi.absent Wi-Fi не работает
+wifi.absent? Его служба не отвечает.
+wifi.on Wi-Fi
+wifi.is.off Выключен.
+wifi.joined В сети
+wifi.joining Вхожу в сеть
+wifi.searching Ищу знакомые сети…
+wifi.alone Не в сети.
+wifi.list Сети
+wifi.here Подключено
+wifi.join Подключиться
+wifi.open без пароля
+wifi.locked с паролем
+wifi.company рабочая сеть, вход по имени: такой вход здесь не поддерживается
+wifi.known знакомая
+wifi.far Знакомая, сейчас не слышно
+wifi.scan Слушаю…
+wifi.again Искать ещё раз
+wifi.hidden Скрытая сеть…
+wifi.name Имя сети
+wifi.password Пароль
+signal.good сильный сигнал
+signal.middle средний сигнал
+signal.weak слабый сигнал
+channel канал
+net.address Адрес
+net.way Как получать адрес
+net.way? Обычно его выдаёт роутер.
+net.auto Сам
+net.hand Вручную
+net.mine Адрес
+net.router Роутер
+net.dns DNS
+net.address.field Адрес платы и длина маски
+net.name Имя в сети
+net.name? По нему плату находят компьютеры.
+share Доступ к дискам
+share? Диски платы видны компьютерам домашней сети.
+share.smb Папка в сети Windows
+share.smb? Доступ по SMB: в Проводнике Windows откройте адрес платы.
+share.ftp FTP
+share.ftp? Для программ, которые умеют FTP.
+share.waits Ещё не готово: нет имени и пароля.
+share.nonet Будет работать, когда появится сеть.
+share.user имя
+share.password Пароль
+guest.asked Спрашивают имя и пароль
+proxy Прокси-сервер
+proxy? Компьютер, через который плата ходит в интернет. Нужен, если без него не пускают.
+proxy.on Ходить через прокси
+proxy.kind Вид
+proxy.address Адрес и порт
+proxy.user Имя
+proxy.user? Если прокси его спрашивает.
+proxy.password Пароль
+proxy.nobody не нужен
+proxy.except Напрямую
+proxy.except? Адреса, к которым ходить без прокси, через пробел. Домашняя сеть и так напрямую.
+secret.set задан
+
+time.now Сейчас
+time.none Время неизвестно.
+time.hand Поставить вручную…
+time.from.none откуда — неизвестно
+time.from.evo из часов Evo
+time.from.net из интернета
+time.from.user поставлено вручную
+time.field Время, часы и минуты
+date.field День, месяц и год
+zone Где вы
+zone.city Город
+zone.city? По нему ОС знает пояс и летнее время.
+zone.summer Летнее время
+zone.summer? Весной и осенью стрелки переводятся сами.
+internet Время из интернета
+internet.on Сверять с интернетом
+internet.on? Раз в несколько часов.
+internet.sync Сверить
+sync.do Сверить сейчас
+sync.busy Спрашиваю…
+sync.last Последний раз:
+internet.server Сервер
+internet.server? У кого спрашивать время.
+server.own Другой…
+server.field Имя сервера
+time.nonet Нет сети
+time.nonet? Время из интернета ОС возьмёт сама, как только сеть появится.
+time.silent Сервер времени не ответил
+time.silent? Попробуйте другой.
+evoclock Часы Evo
+evoclock.read Брать время из них
+evoclock.read? Пока нет интернета.
+evoclock.write Ставить их
+evoclock.write? Узнав точное время, ОС поправит и часы Evo.
+time.look Как показывать
+time.hours Часы
+hours.24 24 часа
+hours.12 12 часов
+time.week Неделя начинается
+day1 с понедельника
+day6 с субботы
+day7 с воскресенья
+
+disks.all Диски
+disk.free свободно
+disk.of из
+evodisk.write Запись на диски Evo
+evodisk.write? Разрешить ОС менять файлы на дисках Evo. Выключено — только чтение: и перемены настроек в zifi.ini не попадут.
+files «Файлы»
+files.two Панелей
+files.two? Две — удобно копировать с диска на диск.
+files.one Одна
+files.pair Две
+files.hidden Показывать скрытое
+files.hidden? Файлы, имена которых начинаются с точки, и помеченные скрытыми.
+files.system Показывать диск ОС
+files.system? Файлы самой системы. Их можно смотреть, но не менять.
+cache Системный кэш
+cache.clean Освободить место
+cache.clean? Копии приложений, с которыми они запускаются быстрее. ОС сделает их снова, когда понадобятся.
+cache.do Очистить
+cache.busy Чищу…
+cache.done Кэш очищен
+cache.freed Освободилось
+
+apps.new Новая программа
+apps.new? Что делать, когда вы запускаете в первый раз приложение или игру Evo. Программы из папок APPS видны в «Пуске» всегда.
+apps.ask Спросить
+apps.add Добавить в «Пуск»
+apps.skip Не добавлять
+apps.running Работают сейчас
+apps.none Ни одного приложения с дисков.
+apps.rights Разрешения
+apps.rights? Что вы разрешили приложениям. Отозванное приложение спросит снова.
+rights.none Ещё ничего не разрешали.
+right.files читать файлы
+right.files.write менять файлы
+right.net выходить в сеть
+right.net.listen принимать соединения из сети
+right.input слышать клавиатуру и мышь во всех программах
+right.programs запускать приложения
+right.clock ставить часы
+right.wc передавать файлы в WC
+right.bluetooth.listen слушать датчики Bluetooth
+right.bluetooth.data говорить с устройствами Bluetooth
+
+lan Домашняя сеть
+lan.absent Обновление не работает
+lan.absent? Его служба не отвечает.
+lan.on Консоль и обновления с компьютеров
+lan.on? Только с тех, где набран код этой платы.
+lan.code Код платы
+lan.code? Наберите его на компьютере один раз.
+code.show Показать
+code.hide Скрыть
+code.new Сменить
+cert.own Ваши сертификаты
+cert.own? Серверы, которым вы решили верить сами.
+cert.add Добавить
+cert.add? Файл сертификата — или сам сервер, если он ваш.
+cert.server Взять у сервера…
+cert.server? Проверьте, что это тот самый сервер.
+cert.meet Взять у сервера
+cert.meet? Наберите имя сервера. ОС покажет, кем он себя называет, и спросит, верить ли.
+cert.built Встроенные
+cert.built? По ним ОС узнаёт настоящие сайты.
+cert.all Список
+cert.count всего
+cert.off выключено
+cert.back Включить все
+cert.yes Верю
+cert.no Не верю
+cert.until до
+cert.for для
+cert.forever без срока
+
+update.absent Обновление не работает
+update.absent? Его служба не отвечает.
+update.now Сейчас стоит
+update.build сборка
+update.check Проверить
+update.offer На сервере
+update.fresh новее вашей
+update.same та же, что у вас
+update.install Поставить
+update.file Поставить из файла
+update.file? Файл .bin с карты памяти или с другого диска.
+update.back Прежняя версия
+update.return Вернуть
+update.last Последнее обновление
+last.kept работает
+last.returned не прижилось, вернулась прежняя версия.
+last.stopped прервалось.
+last.never Обновлений ещё не было.
+update.asking Спрашиваю сервер…
+update.loading Загружено
+update.checking Проверяю…
+update.restarting Перезагружаюсь…
+update.trial Проверяю новую версию в деле…
+update.daily Проверять раз в день
+update.daily? ОС только скажет, что вышла новая версия. Сама ничего не поставит.
+update.source Откуда
+source.usual обычный сервер
+
+about.os OS31
+about.board ESP32-S31: два ядра, 32 МБ flash, 32 МБ памяти
+about.memory Память
+about.time Работает
+about.settings Настройки целиком
+settings.save Сохранить в файл
+settings.save? Для другой платы или на случай, если захотите вернуть. Паролей в файле нет.
+settings.restore Взять из файла
+settings.reset Начать с чистого листа
+settings.reset? Знакомые сети, пароли, устройства Bluetooth и ярлыки программ останутся.
+about.more Подробности
+about.journal Журнал
+about.journal? Что ОС делала. Записи — по-английски.
+journal.last Последние строки
+about.modules Части ОС
+modules.count Их
+module.idle не запускалась
+module.waits ждёт другую
+module.works работает
+module.broken не запускается
+
+form.join? Пароль этой сети.
+form.hidden? Имя — точно как у роутера, большие и маленькие буквы разные.
+form.share? С этим именем и паролем компьютер войдёт на диски платы.
+form.address? Адрес не должен совпадать с чужим. Через 15 секунд он вернётся сам, если вы не скажете «Оставить».
+form.time? Местное время.
+form.server? Имя сервера времени или его адрес.
+form.short В пароле не меньше восьми знаков
+form.empty Заполните все поля
+form.address Адрес — четыре числа через точку, маска — после черты: 192.168.1.50/24
+form.time Время — 14:30, дата — 25.12.2026
+
+ask.wifi Забыть эту сеть?
+ask.wifi? Пароль придётся набрать снова.
+ask.air Забыть это устройство?
+ask.air? Подключать придётся заново.
+ask.stop Закрыть приложение?
+ask.stop? Несохранённое пропадёт.
+ask.revoke Отозвать разрешения?
+ask.code Сменить код?
+ask.code? Компьютеры, где набран прежний, больше не войдут.
+ask.cert Больше не верить?
+ask.trust Верить этому серверу?
+ask.trust? Соглашайтесь, только если это ваш сервер.
+ask.install Поставить эту версию?
+ask.install? ОС перезагрузится. Не понравится — вернётся прежняя.
+ask.back Вернуть прежнюю версию?
+ask.back? ОС перезагрузится.
+ask.restart Перезагрузить ОС?
+ask.restart? Несохранённое пропадёт.
+ask.reset Вернуть все настройки к обычным?
+ask.reset? Знакомые сети, пароли, устройства Bluetooth и ярлыки программ останутся.
+
+wifi.why.password Пароль не подошёл
+wifi.why.absent Сети не слышно
+wifi.why.security Такой защиты ОС не знает
+wifi.why.other Роутер не пустил
+error.absent Эта часть ОС не работает
+error.denied Нельзя
+error.media В устройстве нет носителя
+error.readonly Диск только для чтения
+error.space Не хватает места
+error.lost Этого уже нет
+error.setting Настройка не записалась
+error.other Не вышло
+update.failed Не вышло спросить об обновлении
+trust.silent Сервер не ответил
+trust.bad Это не сертификат
+layout.bad Это не раскладка
+layout.bad? Нужен текстовый файл: в строке — клавиша и её буквы.
+save.done Настройки сохранены
+restore.bad Это не файл настроек
+restore.done Настройки взяты из файла

@@ -1,0 +1,6 @@
+name crash
+about Проверка обновления: драйвер, от которого падает ядро
+kind driver
+version 0.1.0
+provides crash 1.0
+start boot

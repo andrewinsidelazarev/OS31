@@ -1,0 +1,26 @@
+name evocheck
+about Проверка служб Evo на плате: диски, файлы, ввод, часы, звук, запуск WC
+kind program
+version 0.1.0
+needs evo 1.0
+needs block.evo.sd 1.2
+needs block.evo.nemo1 1.2
+needs input 1.0
+needs clock 1.0
+needs evo.sound 1.0
+needs settings 1.0
+needs files 2.2
+needs programs 1.0
+needs wc 1.0
+needs evo.bridge 1.0
+right input
+right evo
+right disk
+right files
+right files.write
+right programs
+right wc
+right settings.write
+memory 2M
+stack 32K
+start boot

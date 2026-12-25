@@ -1,0 +1,15 @@
+name nettime
+about Точное время из сети
+kind service
+version 0.2.0
+provides nettime 1.0
+needs net 1.1
+needs clock 1.2
+needs settings 1.0
+right net
+right clock
+memory 512K
+stack 16K
+priority 4
+start boot
+restart always

@@ -1,0 +1,8 @@
+name rustecho
+about Та же служба echo, но на Rust
+kind service
+version 0.1.0
+provides echo.rust 1.0
+needs files 2.0
+right system.write
+restart always

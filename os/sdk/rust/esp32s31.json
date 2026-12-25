@@ -1,0 +1,18 @@
+{
+  "metadata": { "description": "Службы и программы ОС на ESP32-S31: RV32IMFC без атомарных команд — в режиме User они теряют данные, см. sdk/atomic.c" },
+  "arch": "riscv32",
+  "cpu": "generic-rv32",
+  "llvm-target": "riscv32",
+  "llvm-abiname": "ilp32f",
+  "data-layout": "e-m:e-p:32:32-i64:64-n32-S128",
+  "target-pointer-width": 32,
+  "features": "+m,+f,+c,+zicsr,+zifencei,+relax",
+  "max-atomic-width": 64,
+  "crt-objects-fallback": "false",
+  "linker": "rust-lld",
+  "linker-flavor": "gnu-lld",
+  "panic-strategy": "abort",
+  "relocation-model": "static",
+  "eh-frame-header": false,
+  "emit-debug-gdb-scripts": false
+}

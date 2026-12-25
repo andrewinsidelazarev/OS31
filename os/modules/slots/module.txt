@@ -1,0 +1,5 @@
+name slots
+about Две копии ОС во flash платы
+kind driver
+version 0.1.0
+provides slots 1.0

@@ -1,0 +1,222 @@
+# English: the spare language. A line is a key, a space and the words.
+start Start
+files Files
+console Console
+wc Wild Commander
+settings Settings
+apps Programs
+search Type to search
+search.none Nothing found
+hint.open open
+hint.close close
+kind.app application
+kind.window open window
+kind.disk disk
+kind.desk on the desktop
+kind.set setting
+disk.sys OS disk
+disk.evo Evo card
+disk.part partition
+menu.open Open
+menu.files Open in Files
+menu.refresh Refresh
+menu.show Show
+menu.hide Minimize
+menu.close Close
+menu.desk Desktop
+menu.desk.set Desktop settings
+menu.calendar Calendar
+menu.wifi.off Turn Wi-Fi off
+menu.wifi.on Turn Wi-Fi on
+menu.here Use as the desktop
+menu.wall Use as wallpaper
+menu.loud Unmute
+menu.air.off Turn Bluetooth off
+input Typing language
+sound Volume
+sound.mute Mute
+sound.none There is nowhere to play sound
+update.title A new version of OS31 is out
+update.text You can install version
+update.show Show
+back Back
+cancel Cancel
+ok OK
+no No
+yes Yes
+wifi.off Turned off
+wifi.turn Turn Wi-Fi on to see the networks
+wifi.joined Connected:
+wifi.joining Connecting:
+wifi.searching Looking for a known network
+wifi.alone Choose your network
+wifi.scan Listening to the air…
+wifi.none No networks around
+wifi.password Network password
+wifi.join Connect
+wifi.wait Connecting, up to half a minute…
+wifi.why.password The password does not fit
+wifi.why.absent The network is not heard
+wifi.why.security The radio cannot do this protection
+wifi.why.other The network did not let us in
+wc.title Give the Evo to Wild Commander?
+wc.text The Evo disks, keyboard and mouse will leave the OS. RESET on the Evo brings them back.
+ask.title “%” asks for permission
+ask.text It asks to:
+first.title “%” is starting for the first time
+first.add Add to programs
+first.theme In this group:
+first.start Start
+disk.title How to start “%”
+disk.keep Remember
+way.title Begin with
+way.0 Disk (boot)
+way.1 TR-DOS
+way.2 Basic 128
+clock.title Clock
+clock.0 3.5 MHz
+clock.1 7 MHz
+clock.2 14 MHz
+clock.3 14+ MHz
+memory.title Memory
+memory.0 512 KB
+memory.1 128 KB
+memory.2 Auto
+memory.3 1024 KB
+cache.title Cache
+cache.0 Off
+cache.1 On
+evo.back The game takes the Evo. RESET on the Evo brings the OS back.
+evo.lost What the game saves is lost at RESET: this disk lives in the Evo memory.
+evo.loading Loading “%”
+evo.e.kind This is not a program for the Evo:
+evo.e.old Wild Commander does not start such an old SPG either:
+evo.e.new An SPG of an unknown version:
+evo.e.broken The file is damaged or cut short:
+evo.e.long The program does not fit in the Evo memory:
+evo.e.low The program loads over the Evo screen:
+evo.e.none The Evo does not answer:
+evo.e.agent OS.SPG on the Evo disk is old, 0.3 or newer is needed. Not started:
+evo.e.order The Evo could not load it:
+evo.e.busy Another game is loading now. Not started:
+add.title Add “%” to programs
+add.yes Add
+move.title Group for “%”
+rename.title New name of the group “%”
+group.new New group…
+group.name Name of the group
+group.done Done
+theme.games Games
+theme.media Music and video
+theme.pictures Pictures
+theme.internet Internet
+theme.documents Documents
+theme.tools Tools
+theme.demo Demos
+theme.other Others
+theme.last Recent
+note.disk no disk
+note.gone not found
+lost.title “%” is no longer here
+lost.was It was here:
+lost.disk The disk with “%” is not in place
+lost.insert Insert the disk “%” and the program will start by itself.
+lost.find Search the disks
+lost.forget Remove the shortcut
+hunt.title Looking for “%”
+hunt.now Looking in:
+hunt.pick Here is what was found. Which one to start?
+hunt.none It is not on any disk.
+hunt.same the same one
+hunt.file another file
+hunt.other another version:
+records.title The records of “%” stayed in the old place
+records.text This is what the program saved: settings, scores, games. Move them to it?
+records.move Move
+records.leave Do not move
+error.records The records cannot be moved:
+menu.start Start
+menu.tune Start options…
+menu.where Show in Files
+menu.hunt Search the disks
+menu.regroup Move to a group…
+menu.away Remove from Start
+menu.shelve Add to programs
+menu.fold Fold the group
+menu.unfold Unfold the group
+menu.pin Put on the panel
+menu.unpin Take off the panel
+menu.rename Rename…
+menu.disband Dissolve the group
+menu.group Show the programs
+menu.all All programs…
+error.title It did not work
+error.start This cannot be started:
+error.program There is no program that opens this file:
+error.picture This picture cannot be opened:
+error.media The disk is not in place:
+error.lost It is no longer there:
+error.module This is not an application of this OS:
+error.newer This application needs a newer OS:
+error.memory Not enough memory for:
+error.denied Not permitted:
+error.wc.evo The Evo does not answer, or it has no boot disk
+error.wc.file There is no /wc/boot.$C on the boot disk
+error.folder The desktop folder cannot be read
+net Network
+share Files of this OS on your computers
+share.smb Windows folders (SMB)
+share.ftp FTP
+share.off Closed
+share.waits Opening…
+share.nonet Open, but there is no network
+share.guests connected:
+share.why Choose a name and a password.
+share.why2 The other computer will ask for them.
+share.open FTP sends the password unprotected.
+share.user Name
+share.password Password
+share.on Open
+menu.net Network
+time.none The OS does not know the time yet
+date.short %d.%n.%y
+date.middle %W %d %m
+date.long %w, %d %m %y
+day1 Monday
+day2 Tuesday
+day3 Wednesday
+day4 Thursday
+day5 Friday
+day6 Saturday
+day7 Sunday
+d1 Mon
+d2 Tue
+d3 Wed
+d4 Thu
+d5 Fri
+d6 Sat
+d7 Sun
+month1 January
+month2 February
+month3 March
+month4 April
+month5 May
+month6 June
+month7 July
+month8 August
+month9 September
+month10 October
+month11 November
+month12 December
+of1 January
+of2 February
+of3 March
+of4 April
+of5 May
+of6 June
+of7 July
+of8 August
+of9 September
+of10 October
+of11 November
+of12 December

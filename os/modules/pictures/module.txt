@@ -1,0 +1,10 @@
+name pictures
+about Картинки JPEG, PNG, WebP, GIF, BMP, SVG: готовыми точками
+kind service
+version 0.1.0
+provides picture 1.0
+needs files 2.2
+right files
+memory 24M
+stack 32K
+priority 3

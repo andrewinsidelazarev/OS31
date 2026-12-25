@@ -1,0 +1,5 @@
+name usbserial
+about Линия USB к компьютеру
+kind driver
+version 0.1.0
+provides serial.usb 1.0

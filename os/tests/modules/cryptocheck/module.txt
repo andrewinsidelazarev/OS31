@@ -1,0 +1,10 @@
+name cryptocheck
+about Проверка драйвера crypto: ответы и время
+kind service
+version 0.1.0
+provides cryptocheck 1.0
+needs crypto 1.0
+memory 1M
+stack 16K
+restart always
+start boot

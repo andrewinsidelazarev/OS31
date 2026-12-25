@@ -1,0 +1,40 @@
+name preferences
+about Настройки: всё, что можно выбрать в ОС, по вкладкам
+kind service
+version 0.1.0
+provides app.settings 1.0
+needs screen 1.2
+needs settings 1.0
+wants shell 1.0
+wants input 1.3
+wants audio 1.0
+wants bluetooth 1.1
+wants wifi 1.0
+wants net 1.2
+wants share.smb 1.0
+wants share.ftp 1.0
+wants clock 1.2
+wants nettime 1.0
+wants files 2.2
+wants programs 1.1
+wants tls 1.0
+wants update 1.0
+wants slots 1.0
+wants lastlog 1.0
+wants journal 1.0
+wants evo 1.1
+right settings.write
+right wifi
+right bluetooth
+right audio
+right net
+right clock
+right files
+right files.write
+right programs
+right programs.allow
+right tls.trust
+right system.update
+memory 6M
+stack 48K
+priority 5

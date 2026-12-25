@@ -1,0 +1,6 @@
+name fragile
+about Падает сразу после каждого запуска
+kind service
+version 0.1.0
+provides fragile 1.0
+restart always

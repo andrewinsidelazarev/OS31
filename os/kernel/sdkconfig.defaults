@@ -1,0 +1,58 @@
+CONFIG_IDF_TARGET="esp32s31"
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_SPIRAM=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# При старте ядро целиком копируется из flash в PSRAM и исполняется оттуда. Так быстрее, и, главное,
+# запись во flash (настройки, обновление) не останавливает процессор: программы и звук идут дальше.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+# Переключение задач и замки нужны при каждом вызове, поэтому они — во внутренней памяти.
+CONFIG_FREERTOS_IN_IRAM=y
+# Второй счётчик уведомлений у каждой задачи: им ядро будит потоки (sync.cpp)
+CONFIG_FREERTOS_TASK_NOTIFICATION_ARRAY_ENTRIES=2
+# ячейка 0 — у pthread из ESP-IDF, ячейка 1 — указатель на поток ОС (process.cpp)
+CONFIG_FREERTOS_THREAD_LOCAL_STORAGE_POINTERS=2
+
+# Охрана стека следит за sp в любом режиме и приняла бы стек программы за ошибку. Вместо неё
+# FreeRTOS проверяет метку в конце стека при каждом переключении задач.
+CONFIG_ESP_SYSTEM_HW_STACK_GUARD=n
+CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY=y
+
+# Страницы программ лежат в PSRAM, и код из них исполняется. Защита памяти ESP-IDF это запрещает.
+# Программы ограждает таблица страниц, а шину — APM (memory.cpp).
+CONFIG_ESP_SYSTEM_MEMPROT=n
+
+# Программа имеет право считать сколько хочет, поэтому простой задачи idle — не ошибка. Сторож
+# прерываний остаётся: он ловит зависание самого ядра.
+CONFIG_ESP_TASK_WDT_INIT=n
+
+# Обновление. Новую копию ОС загрузчик запускает на пробу: не справилась — вернётся прежняя (trial.cpp). Сторожа, которого
+# он завёл на время запуска, снимает или продлевает само ядро.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE=y
+
+# Радио. TCP/IP у ОС свой, в службе net, поэтому стек сети из ESP-IDF не подключаем. Имена сетей и пароли хранит ОС.
+CONFIG_ESP_NETIF_PROVIDE_CUSTOM_IMPLEMENTATION=y
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
+# Буферы отправки радио берёт сразу и навсегда: если другой модуль займёт внутреннюю память, радио не замолчит.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# Bluetooth: Classic и LE сразу. От Espressif берём только контроллер, понимать устройства — дело службы bluetooth.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_CONTROLLER_ONLY=y
+CONFIG_BTDM_CTRL_MODE_BTDM=y
+CONFIG_BT_LE_MAX_CONNECTIONS=6
+CONFIG_BT_CTRL_BR_EDR_MAX_ACL_CONN=4
+# Радио вдвоём берут много внутренней памяти, а она нужна всем. Что не трогает прерывание, держим в PSRAM: замер 24.12.2026 —
+# с включённым Bluetooth свободно 64 КБ вместо 31, скорость Wi-Fi прежняя.
+CONFIG_BT_CTRL_ALLOW_MALLOC_FROM_SPIRAM=y
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# Журнал в памяти переживает перезапуск (journal.cpp)
+CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY=y

@@ -1,0 +1,11 @@
+name evosound
+about Музыка на звуковых картах ZX Evolution
+kind service
+version 0.1.0
+provides evo.sound 1.0
+needs evo 1.0
+right evo
+memory 512K
+stack 8K
+priority 7
+restart always
