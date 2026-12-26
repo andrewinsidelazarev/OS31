@@ -15,7 +15,7 @@ class LinkTest(EvoTest):
     def test_session_begins_with_hello(self) -> None:
         e, f = self.machine(SD1)
         self.assertEqual((f.session, f.state()["boot"]), (1, SD1))
-        self.assertIn("OS.SPG 0.3 connected, boot device 0", f.logs)
+        self.assertIn("OS.SPG 0.4 connected, boot device 0", f.logs)
         f.run(3)
         self.assertEqual([c for c, _ in f.got].count(0x47), 1)
         self.assertGreaterEqual([c for c, _ in f.got].count(0x48), 2)
@@ -134,6 +134,23 @@ class LinkTest(EvoTest):
         self.assertEqual(f.session, 2)
         f.on_wait = f.mangle = None
         self.assertEqual(f.read(SD1, 0, 15)[0], OK)
+
+    def test_long_writing_keeps_the_session(self) -> None:
+        """Копирование на диск Evo: приказы записи идут секунды подряд, а раз в секунду OS.SPG спрашивает, жива ли ESP. Ответ на
+        этот вопрос не должен пропасть за секторами, которых она в это время ждёт: три пропажи подряд — и OS.SPG здоровается заново,
+        а запись обрывается. Так было на плате 27.12.2026: файл с карты SD на диск Nemo — «Диска нет на месте»."""
+        e, f = self.machine(SD1, NEMO_M)
+        data = random.Random(5).randbytes(15 * 512)
+        end, sector = e.now + 25 * SECOND, 2000
+        while e.now < end:                                  # как драйвер дисков: записал и перечитал; до исправления хватало 16 секунд
+            self.assertEqual(f.write(NEMO_M, sector, data), OK)
+            self.assertEqual(f.read(NEMO_M, sector, 15), (OK, data))
+            sector += 15
+        self.assertEqual(f.session, 1)
+        self.assertEqual([c for c, _ in f.got].count(0x47), 1, "OS.SPG поздоровалась заново")
+        self.assertGreaterEqual([c for c, _ in f.got].count(0x48), 10)   # и спрашивала она всё это время
+        stats = f.stats()
+        self.assertEqual((stats["repeats"], stats["timeouts"]), (0, 0))
 
     def test_esp_restarted(self) -> None:
         """Служба evo перезапустилась: на ALIVE отвечает «не знаю вас» — OS.SPG здоровается снова."""

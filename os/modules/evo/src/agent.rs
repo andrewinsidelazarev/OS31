@@ -79,6 +79,8 @@ struct Pending {
     data: Vec<u8>,
     /// Когда Evo в последний раз подала знак, что исполняет его.
     moved: u32,
+    /// Пока он шёл, OS.SPG спросила «ESP жива?»: ответить ещё раз, когда он кончится ([`Agent::alive`]).
+    asked: bool,
 }
 struct State {
     session: Session,
@@ -96,7 +98,7 @@ pub struct Agent<W> {
 
 impl<W: World> Agent<W> {
     pub fn new(world: W) -> Agent<W> {
-        let pending = Pending { active: false, result: None, number: 0, kind: Kind::Plain, data: Vec::new(), moved: 0 };
+        let pending = Pending { active: false, result: None, number: 0, kind: Kind::Plain, data: Vec::new(), moved: 0, asked: false };
         let state = State { session: Session::default(), sessions: 0, started: 0, number: 0, pending, stats: Stats::default() };
         Agent { world, state: Mutex::new(state) }
     }
@@ -115,17 +117,30 @@ impl<W: World> Agent<W> {
     pub fn frame(&self, code: u8, data: &[u8]) {
         match code {
             HELLO => self.hello(data),
-            // 1 — «ESP тебя не знает»: служба перезапустилась, Evo поздоровается заново.
-            ALIVE => {
-                let unknown = self.session().number == 0;
-                self.world.send(ALIVE_ANSWER, &[unknown.into()]);
-            }
+            ALIVE => self.alive(),
             PULL => self.pull(data),
             INPUT if data.len() >= 4 && self.session().number != 0 => self.world.input(data),
             SECTORS => self.sectors(data),
             DONE => self.done(data),
             _ => {}
         }
+    }
+
+    /// «ESP жива?» Ответ: 0 — работаем; 1 — «ESP тебя не знает»: служба перезапустилась, Evo поздоровается заново.
+    ///
+    /// Раз в секунду OS.SPG спрашивает это и ждёт ответа; три вопроса подряд без ответа — «ESP пропала»: она здоровается заново, и
+    /// приказ, который шёл, обрывается. А OS.SPG до 0.3 включительно, получив приказ записи, ждёт от ESP секторы и всё остальное в это
+    /// время выбрасывает — ответ на свой вопрос тоже, если он стоял в очереди за приказом. При долгой записи так пропадало по три
+    /// ответа подряд (плата, 27.12.2026: файл с карты SD не копировался на диск Nemo — «Диска нет на месте»). Поэтому на вопрос,
+    /// пришедший во время записи, ответов два: сразу и ещё раз за её итогом ([`Agent::done`]) — там OS.SPG его уже разберёт.
+    fn alive(&self) {
+        let mut state = self.state.lock();
+        let unknown = state.session.number == 0;
+        if state.pending.active && state.pending.kind == Kind::Write {
+            state.pending.asked = true;
+        }
+        drop(state);
+        self.world.send(ALIVE_ANSWER, &[unknown.into()]);
     }
 
     /// `[версия протокола][версия OS.SPG: 2 байта][загрузочное устройство][возможности]`.
@@ -217,6 +232,11 @@ impl<W: World> Agent<W> {
             }
             // Удачное чтение отвечает секторами. «Получилось» без них — сбой: данных нет.
             let empty = result == EVO_OK as u8 && matches!(pending.kind, Kind::Read { .. });
+            // Запись кончилась, а за ней ждёт ответа вопрос «ESP жива?» ([`Agent::alive`]). Ответ встаёт в очередь здесь, под замком:
+            // поток приказов без этого замка итог не заберёт, значит, и следующий приказ окажется в очереди уже за ответом.
+            if mem::take(&mut pending.asked) {
+                self.world.send(ALIVE_ANSWER, &[0]);
+            }
             self.finish(pending, if empty { EVO_E_SUM as u8 } else { result });
         } else {
             state.stats.stale += 1;
@@ -246,7 +266,7 @@ impl<W: World> Agent<W> {
             }
             state.number = state.number % 255 + 1;
             order.push(state.number);
-            state.pending = Pending { active: true, result: None, number: state.number, kind, data: mem::take(data), moved: now };
+            state.pending = Pending { active: true, result: None, number: state.number, kind, data: mem::take(data), moved: now, asked: false };
             state.stats.orders += 1;
         }
         order.extend_from_slice(body);

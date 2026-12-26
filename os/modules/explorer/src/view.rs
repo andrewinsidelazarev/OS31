@@ -391,7 +391,13 @@ impl Explorer {
                 let bar = Rect::new(body.x, body.y + 78, body.w, 10);
                 c.steps.round(bar, look.field, 5);
                 if *total > 0 {
-                    c.steps.round(Rect { w: ((bar.w as u64 * (*done).min(*total) / *total) as i32).max(10), ..bar }, look.accent, 5);
+                    let done = (*done).min(*total);
+                    c.steps.round(Rect { w: ((bar.w as u64 * done / *total) as i32).max(10), ..bar }, look.accent, 5);
+                    // То же словами: «37 % · 2,8 МБ из 7,6 МБ» — по полоске не понять, много ли осталось. Место — слева от кнопки
+                    // «Отмена», в её строке. У удаления общего объёма нет (total = 0): там только полоска и имя.
+                    let percent = c.say("percent").replace('#', &format!("{}", done * 100 / *total));
+                    let text = format!("{percent} · {} {} {}", self.size_text(done), c.say("of"), self.size_text(*total));
+                    c.short(BODY, Rect::new(body.x, body.bottom() - 36, body.w - 130, 36), &text, look.soft);
                 }
                 buttons = vec![("cancel", Act::No, false)];
             }

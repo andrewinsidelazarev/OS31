@@ -67,31 +67,35 @@ def picture(tang, out: Path, name: str) -> Path:
     program = build(out)
     work = out / name
     work.mkdir(exist_ok=True)
-    save(tang, work / "demo_cmd.hex")
+    # Стол живёт и пока ядро рисует: за эти секунды он сменит кадр, и показан будет другой из двух — в сохранённых командах там прежняя
+    # картинка. Поэтому команды и всё, что говорит, как их показать, берутся разом.
+    with tang.lock:
+        save(tang, work / "demo_cmd.hex")
+        count, base, mode, pointer, size = len(tang.words), tang.flipped.base, tang.mode, tang.arrow, tang.arrow_size
     for table in (CORE / "rtl").glob("*.hex"):
         shutil.copy(table, work)
     start = time.monotonic()
-    run = subprocess.run([program, "+dir=.", f"+n={len(tang.words)}", f"+dump={2 * FRAME + 3 * POINTER * POINTER}"], cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    run = subprocess.run([program, "+dir=.", f"+n={count}", f"+dump={2 * FRAME + 3 * POINTER * POINTER}"], cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace")
     words = [int(w, 16) for w in (work / "demo_mem.hex").read_text().split() if not w.startswith("//")]
-    frame = words[tang.flipped.base:tang.flipped.base + FRAME]
+    frame = words[base:base + FRAME]
     pixels = bytearray()
     for word in frame:
         for p in (word & 0xFFFF, word >> 16):
             pixels += bytes(((p >> 11) * 255 // 31, (p >> 5 & 63) * 255 // 63, (p & 31) * 255 // 31))
     image = Image.frombytes("RGB", (1280, 720), bytes(pixels))
-    if tang.arrow:
-        x, y, shape = tang.arrow
+    if pointer:
+        x, y, shape = pointer
         at = 2 * FRAME + shape * POINTER * POINTER
         arrow = b"".join(bytes((w >> 16 & 255, w >> 8 & 255, w & 255, w >> 24)) for w in words[at:at + POINTER * POINTER])
         arrow = Image.frombytes("RGBA", (POINTER, POINTER), arrow)
-        arrow = arrow.crop((0, 0, *tang.arrow_size))
+        arrow = arrow.crop((0, 0, *size))
         image.paste(arrow, (x, y), arrow)
-    width, height = {0: (1280, 720), 1: (1216, 684)}.get(tang.mode >> 1 & 3, (1152, 648))
+    width, height = {0: (1280, 720), 1: (1216, 684)}.get(mode >> 1 & 3, (1152, 648))
     seen = Image.new("RGB", image.size)                                                 # 95 и 90 % ядро выводит посередине, вокруг — чёрные поля
     seen.paste(image.crop((0, 0, width, height)), ((1280 - width) // 2, (720 - height) // 2))
     image = seen
     image.save(out / f"{name}.png")
-    print(out / f"{name}.png", f"— {len(tang.words)} слов, {time.monotonic() - start:.0f} с", run.stderr[-500:])
+    print(out / f"{name}.png", f"— {count} слов, {time.monotonic() - start:.0f} с", run.stderr[-500:])
     return out / f"{name}.png"
 
 
@@ -348,6 +352,23 @@ def remove(d) -> None:
     d.see("Удалить?")
 
 
+def copying(d) -> None:
+    """Файл копируется: диск медленный, поэтому окно с полоской, процентами и объёмом успевает попасть на картинку."""
+    files(d)
+    d.keyboard.type("фил")                                                              # первые буквы имени — курсор на «Фильм.mpg»
+    d.see("фил…")
+    d.keyboard.press("c", host.ABI["INPUT_CTRL"])
+    d.see("Ctrl+V")
+    d.keyboard.type("mus")
+    d.see("mus…")
+    d.keyboard.press("\r")
+    d.see("Здесь пусто")
+    d.disks.disks["evo"][0].set(delay_ms=2)
+    d.keyboard.press("v", host.ABI["INPUT_CTRL"])
+    d.see("Копирую", "5 % ·", "из 7,7 МБ")                                               # часть файла уже там
+    d.disks.disks["evo"][0].set(delay_ms=200)                                           # и картинка успеет сняться
+
+
 def filemenu(d) -> None:
     files(d)
     d.click("MUSIC", button=2)
@@ -357,7 +378,7 @@ def filemenu(d) -> None:
 GAMES = {"sys": {}, "evo": {"GAMES": {"Elite.spg": b"elite", "Dizzy 7 - Crystal Kingdom.scl": b"dizzy", "Saboteur.trd": b"saboteur"}}}
 GAMELINK = {"shell_app_1": "/evo/GAMES/Saboteur.trd\ngames\n" + "00" * 32 + "\n\ngames\n01000100"}
 SCENES = {"desk": ({}, None), "folder": ({"shell_folder": "/evo"}, None), "start": ({}, start), "opened": ({}, opened), "settings": ({}, choices), "menu": ({}, menu), "find": ({}, find), "volume": ({}, volume), "language": ({}, language), "small": ({"shell_garden": "macos"}, None), "free": ({"shell_garden": "free"}, None), "wifi": ({}, wifi), "network": ({}, network), "share": ({}, share),
-          "calendar": ({}, calendar), "consent": ({}, consent), "console": ({}, console), "files": ({}, files), "commander": ({"explorer_two": "yes"}, commander), "remove": ({}, remove), "filemenu": ({}, filemenu), "first": ({"shell_language": ""}, None),
+          "calendar": ({}, calendar), "consent": ({}, consent), "console": ({}, console), "files": ({}, files), "commander": ({"explorer_two": "yes"}, commander), "remove": ({}, remove), "filemenu": ({}, filemenu), "copying": ({}, copying, DISKS | {"evo": DISKS["evo"] | {"Фильм.mpg": b"m" * 8_000_000}}), "first": ({"shell_language": ""}, None),
           "firstlaunch": ({}, firstlaunch, SHELF), "game": ({}, game, GAMES), "floppy": ({}, floppy, GAMES), "tune": (GAMELINK, tune, GAMES), "loading": (GAMELINK, loading, GAMES), "newgroup": ({}, newgroup, SHELF), "groups": (LINKS, groups, SHELF), "groupsdown": (LINKS, groupsdown, SHELF),
           "shortcut": (LINKS, shortcut, SHELF), "pinned": (LINKS | {"shell_pins": "games\n=Наши гонки"}, pinned, SHELF), "lost": (LINKS, lost, SHELF), "nodisk": (LINKS, nodisk, SHELF), "hunt": (LINKS, hunt, SHELF),
           "ownnames": ({}, ownnames, {name: {} for name in ("evo", "evo_p2", "evo_sd1", "evo_sd2", "evo_nemo2", "usb1")}),
@@ -411,6 +432,8 @@ def preferences(name: str, extra: dict, out: Path) -> None:
         desk.show(tab)
         for what in more:
             plate(desk, what)
+        if tab == "about":                                                              # версию и память службы сообщают не сразу
+            desk.see(release["version"], "свободно")
         time.sleep(0.5)                                                                 # пришло всё, о чём вкладка спросила службы
         desk.tang.settle()
         assert not desk.tang.error, desk.tang.failure
@@ -435,7 +458,7 @@ def main() -> None:
             preferences(name, extra, asked.out)
             continue
         settings, steps, *own = SCENES[name]                                            # у некоторых сцен свои диски
-        with_files = name in ("files", "commander", "remove", "filemenu", "wall", "wallsettings")
+        with_files = name in ("files", "commander", "remove", "filemenu", "copying", "wall", "wallsettings")
         disks = DISKS | {"evo": DISKS["evo"] | {"Закат.jpg": photo()}} if name.startswith("wall") else own[0] if own else DISKS
         host.forget()
         desk = Desk(settings={"explorer_system": None} | settings | extra, disks=disks, real=RealDisks if with_files else None, extra=("console", "terminal") if name == "console" else ("explorer",) if with_files else (),

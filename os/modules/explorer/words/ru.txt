@@ -59,6 +59,8 @@ cancel Отмена
 yes Готово
 no Отмена
 copying Копирую
+percent # %
+of из
 moving Переношу
 deleting Удаляю
 error.title Не получилось

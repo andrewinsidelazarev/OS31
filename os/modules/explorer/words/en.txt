@@ -59,6 +59,8 @@ cancel Cancel
 yes OK
 no Cancel
 copying Copying
+percent #%
+of of
 moving Moving
 deleting Deleting
 error.title It did not work

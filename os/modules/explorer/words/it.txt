@@ -59,6 +59,8 @@ cancel Annulla
 yes OK
 no Annulla
 copying Copia
+percent #%
+of di
 moving Spostamento
 deleting Eliminazione
 error.title Non è riuscito

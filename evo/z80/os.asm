@@ -44,8 +44,8 @@ WC_PAGE3        equ SpgPage3
         INCLUDE "evo_ports.inc"         ; порты TS-Conf (shared/z80)
 
 PROTO_VERSION   equ 1                   ; версия протокола (evo/PROTOCOL.md)
-OS_VERSION_HI   equ 0                   ; версия агента 0.3: 0.2 — приказ TEXT, 0.3 — PUT, FETCH, CALL, START
-OS_VERSION_LO   equ 3
+OS_VERSION_HI   equ 0                   ; версия агента 0.4: 0.2 — приказ TEXT, 0.3 — PUT, FETCH, CALL, START,
+OS_VERSION_LO   equ 4                   ; 0.4 — долгая запись не обрывается (приказ обнуляет счёт пропусков ALIVE)
 
 ; --- коды кадров (evo/PROTOCOL.md) -----------------------------------------------------------
 C_HELLO         equ #47                 ; Z80 → ESP
@@ -171,16 +171,26 @@ Main:
         jr z,.write
         sub E_ORDER_1
         cp ORDERS
-        jp c,Order
+        jr c,.order
         pop hl
         jr Main
+; Приказ — значит, ESP жива и нас знает: без сеанса она приказов не шлёт. Счёт пропусков ALIVE начинается заново (три метки ниже).
+; Без этого долгая запись обрывалась: ServeWrite ждёт от ESP секторы и прочие кадры в это время выбрасывает — и ответ на ALIVE, если
+; он стоял в очереди за приказом. Три таких пропажи подряд — и агент «терял» живую ESP и здоровался заново, а запись кончалась
+; ошибкой (плата, 27.12.2026, OS.SPG 0.3: файл с карты SD не копировался на диск Nemo).
+.order:
+        ld hl,AliveMiss
+        ld (hl),0
+        jp Order
 .read:
         xor a                           ; эти два повторяются без вреда, поэтому номер приказа для
         ld (LastSeq),a                  ; них не запоминается
+        ld (AliveMiss),a
         jp ServeRead
 .write:
         xor a
         ld (LastSeq),a
+        ld (AliveMiss),a
         jp ServeWrite
 .served:
         call InputPoll                  ; и среди потока приказов клавиатура не должна ждать
@@ -213,7 +223,7 @@ Main:
         inc (hl)                        ; ответ придёт — обнулится
         ld a,C_ALIVE
         call Proto_SendEmpty            ; не ушёл — тоже пропуск
-        jr Main
+        jp Main
 
 ; HELLO и ответ на него. Выход: A = 0 — ESP приняла, иначе причина WHY_….
 Hello:
@@ -299,7 +309,7 @@ Explain:
         jp ScreenShow
 
 WhyTexts:       dw MsgSilent,MsgNoOs,MsgVersion
-MsgTitle:       db "OS31: OS.SPG 0.3",0
+MsgTitle:       db "OS31: OS.SPG 0.4",0
 MsgSilent:      db "ESP32 DOES NOT ANSWER!",0
 MsgNoOs:        db "ESP32 FIRMWARE HAS NO OS!",0
 MsgVersion:     db "OS.SPG DOES NOT FIT ESP32!",0

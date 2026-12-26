@@ -101,7 +101,7 @@ class OsTest(boot.CommanderTest.__base__):         # BootTest: диски, эк�
 
 
 class ConnectTest(OsTest):
-    TITLE, WAIT, HINT = "OS31: OS.SPG 0.3", "Trying again...", "To run WC: RESET, hold SPACE"
+    TITLE, WAIT, HINT = "OS31: OS.SPG 0.4", "Trying again...", "To run WC: RESET, hold SPACE"
 
     def message(self, e: EvoOs, text: str) -> None:
         self.assertEqual(self.screen(e), [self.TITLE, text, self.WAIT, self.HINT])
@@ -116,7 +116,7 @@ class ConnectTest(OsTest):
                 e.nvram[0xB2], e.nvram[0xB3] = device, cache
                 e.start_agent(self.code)
                 e.until(lambda: e.app.hellos)
-                self.assertEqual([h for _, h in e.app.hellos], [bytes([1, 0, 3, device, 1])])
+                self.assertEqual([h for _, h in e.app.hellos], [bytes([1, 0, 4, device, 1])])
                 self.assertLess(e.app.hellos[0][0], 0.5 * SECOND)
                 self.assertEqual(e.outs[0x20AF][-1], 2 | cache << 2)
                 e.pass_time(5)
@@ -421,6 +421,21 @@ class DiskTest(OsTest):
                 self.assertEqual(e.order(code, data)[0], 0xD5)
         self.assertEqual(e.read(SD1, 3, 1)[0], 0)
         self.assertEqual(e.sound, [])
+
+    def test_alive_answers_lost_behind_write_orders(self) -> None:
+        """Ответ на ALIVE стоит в очереди за приказом записи: агент в это время ждёт секторы и ответ выбросит. Но приказ сам говорит, что
+        ESP жива: сколько бы таких ответов ни пропало, агент заново не здоровается. До 0.4 здоровался после третьего, и долгая запись
+        обрывалась (плата, 27.12.2026)."""
+        e = self.last = self.agent(SD1)
+        app, data = e.app, random.Random(1).randbytes(2 * 512)
+        app.wdata = data
+        app.alive_answer = frame(WRITE, bytes([77]) + struct.pack("<BIB", SD1, 500, 2)) + frame(R_ALIVE, b"\0")
+        count = len(app.alives)
+        e.until(lambda: len(app.alives) >= count + 6, 10)
+        self.assertEqual(len(app.hellos), 1, "агент поздоровался заново")
+        self.assertGreaterEqual(len(app.done), 5)
+        self.assertEqual({(number, result) for number, result, _ in app.done}, {(77, 0)})
+        self.assertEqual(b"".join(e.disk[SD1].data[500 + i] for i in range(2)), data)
 
 
 class PortsTest(OsTest):

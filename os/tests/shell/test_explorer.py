@@ -166,6 +166,26 @@ class ExplorerTest(unittest.TestCase):
         self.assertEqual(len(self.disk("/evo/GAMES (2)")), 2)
         self.assertFalse([name for name in self.disk() if name.endswith(".part")])
 
+    def test_progress_in_words(self) -> None:
+        """Пока файл копируется, видно не только полоску, но и сколько сделано: проценты и объём."""
+        d = self.start()
+        d.see("GAMES")
+        for _ in range(3):                                                              # GAMES, MUSIC, a.bin, Море.jpg
+            d.keyboard.press("down")
+        d.keyboard.press("c", CTRL)
+        d.see("Ctrl+V")
+        d.keyboard.press("up")
+        d.keyboard.press("up")
+        d.keyboard.press("\r")
+        d.see("Здесь пусто")
+        d.disks.disks["evo"][0].set(delay_ms=4)                                         # диск медленный: копирование успеть увидеть
+        d.keyboard.press("v", CTRL)
+        lines = " ".join(d.see("Копирую", "Море.jpg", "из 2,4 МБ"))
+        self.assertRegex(lines, r"\d+ % · \d+(,\d)? (Б|КБ|МБ) из 2,4 МБ")
+        d.disks.disks["evo"][0].set(delay_ms=0)
+        d.see("Море.jpg", "всего: 1", hidden=["Копирую"])
+        self.assertEqual(self.disk("/evo/MUSIC"), {"/evo/MUSIC/Море.jpg": b"x" * 2_500_000})
+
     def test_evo_disks(self) -> None:
         d = self.start(boot=ABI["EVO_NEMO_SLAVE"])
         lines = " ".join(d.see("Nemo HDD Slave", "GAMES"))

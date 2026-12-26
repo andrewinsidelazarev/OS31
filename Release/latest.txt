@@ -1,6 +1,6 @@
-version 0.3.2
-build 5DA83636
-file os-0.3.2.bin
-size 5868544
-sha256 f6f85e0c53dd757514ee7756e0c535a7d897037d52c90b97a400c4438b17993f
-note The desktop without bars: program windows now cover the Start and Files buttons too. Start is in every right-click menu and on the Windows key.
+version 0.3.3
+build DC09CBAA
+file os-0.3.3.bin
+size 5872704
+sha256 f00e4af4217ee6db1483d50007f5a985f8dfbc14358f9440093bcd6ff5b016f9
+note Copying files to the disks of Evo no longer breaks off with "The disk is not in place". The copy window now shows the percent and the size: 37 % - 2.8 MB of 7.6 MB.
