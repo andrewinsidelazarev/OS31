@@ -389,6 +389,9 @@ def preferences(name: str, extra: dict, out: Path) -> None:
     host.build_all("preferences")
     host.forget()
     desk = Prefs(settings=extra)
+    release = dict(row.split(" ", 1) for row in (host.OS_ROOT.parent / "Release/latest.txt").read_text(encoding="ascii").splitlines())
+    desk.update.version, desk.update.build = release["version"], int(release["build"], 16)  # на картинке — последний выпуск и все его части
+    host.set_modules(**{folder.parent.name: (2, 1) for folder in host.MODULES.glob("*/module.txt")})
     try:
         desk.show(tab)
         for what in more:

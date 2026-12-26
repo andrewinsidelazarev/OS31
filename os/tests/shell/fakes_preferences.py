@@ -192,14 +192,14 @@ class Tls(Service):
 class Update(Service):
     def __init__(self) -> None:
         self.phase, self.on, self.code, self.calls, self.fresh, self.fail = E["UPDATE_IDLE"], True, "ABCD2345EFGH6789", [], 1, ""
-        self.other = E["SLOTS_GOOD"]
+        self.other, self.version, self.build = E["SLOTS_GOOD"], "0.4.0", 0xDD4FF776
         super().__init__("update", "update", self.answer)
 
     def answer(self, request, data):
         code, size = request.code, E["OS_VERSION_SIZE"]
         if code == E["UPDATE_STATE"]:
-            out = struct.pack("<IIIiII", self.phase, 1 << 20, 3 << 20, 0, 0, 0) + text(self.fail, 120) + text("0.4.0", size) + struct.pack("<III", 0xDD4FF776, 0xCED582DF, self.other)
-            return 0, (), out + text("0.3.0", size) + struct.pack("<II", E["UPDATE_KEPT"], 0xDD4FF776) + text("0.4.0", size) + bytes(120)
+            out = struct.pack("<IIIiII", self.phase, 1 << 20, 3 << 20, 0, 0, 0) + text(self.fail, 120) + text(self.version, size) + struct.pack("<III", self.build, 0xCED582DF, self.other)
+            return 0, (), out + text("0.3.0", size) + struct.pack("<II", E["UPDATE_KEPT"], self.build) + text(self.version, size) + bytes(120)
         if code == E["UPDATE_LAN"]:
             self.calls.append(("LAN", request.arg[0]))
             self.on = {E["UPDATE_LAN_ON"]: True, E["UPDATE_LAN_NEW"]: True, E["UPDATE_LAN_OFF"]: False}.get(request.arg[0], self.on)
