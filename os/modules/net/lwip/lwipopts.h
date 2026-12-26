@@ -24,6 +24,10 @@
 #define LWIP_ARP 1
 #define LWIP_ETHERNET 1
 #define LWIP_ICMP 1                 /* отвечать на ping */
+/* Группы. Посылку на адрес 224.0.0.0–239.255.255.255 получает не одна машина и не все, а те, кто в эту группу
+ * вступил. Так Windows ищет компьютеры для раздела «Сеть»: спрашивает группу 239.255.255.250. Вступает в группу
+ * сокет UDP — NET_SET с NET_JOIN (abi/net.h); IGMP сообщает об этом роутеру, чтобы тот слал нам её посылки. */
+#define LWIP_IGMP 1
 #define LWIP_RAW 0
 #define LWIP_UDP 1
 #define LWIP_TCP 1

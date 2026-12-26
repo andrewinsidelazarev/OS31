@@ -884,6 +884,7 @@ pub const NET_CAN_SEND: u32 = 2;
 pub const NET_FAILED: u32 = 4;
 pub const NET_KEEP_ALIVE: u32 = 1;
 pub const NET_NO_DELAY: u32 = 2;
+pub const NET_JOIN: u32 = 3;
 pub const NET_SOCKET: u32 = 1;
 pub const NET_CHANGED: u32 = 2;
 pub const NET_E_REFUSED: u32 = 1;

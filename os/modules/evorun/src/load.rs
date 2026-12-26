@@ -113,7 +113,14 @@ pub fn start(files: &Files, evo: &Evo, request: &Request, path: &str) -> Result<
         return Err(Trouble { error: Error::ABSENT, why: EVORUN_E_OLD_AGENT, detail: 0 });
     }
     // Та ли карта на месте: номера секторов с прежней положили бы в память неизвестно что.
-    let path = files.real(path).map_err(file)?;
+    // Диска с таким именем может не быть вовсе: диск IDE, которого у Evo нет, служба evodisk из списка убирает. Тогда
+    // служба files отвечает «не найдено» — но человеку важно другое: нет не файла, а диска, на котором он лежал.
+    let no_disk = |error| {
+        let volume = path.strip_prefix('/').and_then(|rest| rest.split('/').next()).unwrap_or("");
+        let known = files.volumes().is_ok_and(|all| all.iter().any(|one| one.name == volume));
+        if error == Error::NOT_FOUND && !volume.is_empty() && !known { Error::NO_MEDIA } else { error }
+    };
+    let path = files.real(path).map_err(|error| file(no_disk(error)))?;
     let device = device(&path, session.boot_device);
     if device.is_some() {
         let volume = path[1..].split('/').next().unwrap_or("");

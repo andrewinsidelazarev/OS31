@@ -20,6 +20,7 @@ from test_read import noise                                                     
 
 SD, NEMO, SMUC, SD2 = ABI["EVO_SD"], ABI["EVO_NEMO_MASTER"], ABI["EVO_SMUC_MASTER"], ABI["EVO_SD2"]
 VOLUMES = ["evo-sd1", "evo-sd2", "evo-nemo1", "evo-nemo2", "evo-smuc1", "evo-smuc2"]
+DEVICES = [SD, SD2, NEMO, ABI["EVO_NEMO_SLAVE"], SMUC, ABI["EVO_SMUC_SLAVE"]]          # все шесть мест для дисков Evo
 
 
 class Card:
@@ -154,27 +155,80 @@ class EvoFilesTest(FilesTest):
         self.evo.begin(boot)
         self.wait(lambda: self.app.volumes().get("evo", {"state": F["VOLUME_UNKNOWN"]})["state"] != F["VOLUME_UNKNOWN"])
 
+    def settle(self) -> None:
+        """Дождаться, пока служба evodisk посмотрит на все диски: непроверенных не осталось, а про диски IDE, которых
+        нет, служба files уже не знает."""
+        there = {"evo-nemo1": NEMO, "evo-nemo2": ABI["EVO_NEMO_SLAVE"], "evo-smuc1": SMUC, "evo-smuc2": ABI["EVO_SMUC_SLAVE"]}
+        def done() -> bool:
+            volumes = self.app.volumes()
+            return (all(v["state"] != F["VOLUME_UNKNOWN"] for v in volumes.values()) and
+                    all(name not in volumes for name, device in there.items() if device not in self.evo.cards and device != self.evo.boot))
+        self.wait(done)
+
+    def look(self) -> None:
+        """Время, за которое служба evodisk заглядывает в гнёзда карт (sd_look_ms)."""
+        advance(11000)
+
 
 class DisksTest(EvoFilesTest):
     def test_volumes_of_evo(self):
         self.assertEqual(list(self.app.volumes()), ["sys"])
         self.evo.cards = {SD: Card(make("fat32", {"a": noise(9000)}, label="BOOT")), SD2: Card(make("exfat", {"b": b"2"}), 2)}
         self.begin()
-        self.wait(lambda: len(self.app.volumes()) == 7)
+        self.settle()
         volumes = self.app.volumes()
-        self.assertEqual(list(volumes), ["sys", "evo", *VOLUMES[1:]])
+        # Служба сама посмотрела на все шесть дисков: карты прочитаны, а дисков IDE, которых нет, нет и в списке
+        self.assertEqual(list(volumes), ["sys", "evo", "evo-sd2"])
         self.assertEqual((volumes["evo"]["label"], volumes["evo"]["device"]), ("BOOT", "SDTEST"))
-        self.assertEqual([v["state"] for v in volumes.values()], [F["VOLUME_READY"]] * 2 + [F["VOLUME_UNKNOWN"]] * 5)
-        self.assertEqual({o[1] for o in self.evo.orders}, {bytes([SD])})                # остальные диски никто не трогал
+        self.assertEqual([v["state"] for v in volumes.values()], [F["VOLUME_READY"]] * 3)
+        self.assertEqual({o[1] for o in self.evo.orders}, {bytes([device]) for device in DEVICES})   # спросили каждый
         self.assertEqual((self.app.get("/evo/a"), self.app.get("/evo-sd2/b")), (noise(9000), b"2"))
-        self.refuse("NO_MEDIA", self.app.list, "/evo-nemo1")
-        self.assertEqual(self.app.volumes()["evo-nemo1"]["state"], F["VOLUME_EMPTY"])
+        self.refuse("NOT_FOUND", self.app.list, "/evo-nemo1")
+
+    def test_only_disks_that_are_there(self):
+        """Какие диски есть: карта и диск IDE на месте — их тома открыты; пустое гнездо SD — диск без носителя; дисков
+        IDE, которых нет, в списке нет вовсе."""
+        self.evo.cards = {SD: Card(make("fat16", {"a": b"1"})), NEMO: Card(make("fat32", {"n": b"3"}), 3)}
+        self.begin()
+        self.settle()
+        volumes = self.app.volumes()
+        self.assertEqual({name: v["state"] for name, v in volumes.items()},
+                         {"sys": F["VOLUME_READY"], "evo": F["VOLUME_READY"], "evo-sd2": F["VOLUME_EMPTY"], "evo-nemo1": F["VOLUME_READY"]})
+        self.assertEqual(self.app.get("/evo-nemo1/n"), b"3")
+        orders = len(self.evo.orders)
+        advance(60000)                                                                  # диски IDE больше не спрашивают
+        time.sleep(0.1)
+        self.assertEqual({o[1] for o in self.evo.orders[orders:]} - {bytes([SD]), bytes([SD2])}, set())
+
+    def test_card_put_in_and_taken_out(self):
+        """В гнёзда карт служба заглядывает сама: карту вставили — её том открыт, вынули — закрыт. К диску при этом
+        никто не обращался."""
+        self.evo.cards = {SD: Card(make("fat16", {"a": b"1"}))}
+        self.begin()
+        self.settle()
+        self.assertEqual(self.app.volumes()["evo-sd2"]["state"], F["VOLUME_EMPTY"])
+        self.evo.cards[SD2] = Card(make("fat16", {"b": b"2"}, label="SECOND"), 2)       # вставили
+        self.look()
+        self.wait(lambda: self.app.volumes()["evo-sd2"]["state"] == F["VOLUME_READY"])
+        self.assertEqual((self.app.volumes()["evo-sd2"]["label"], self.app.get("/evo-sd2/b")), ("SECOND", b"2"))
+        del self.evo.cards[SD2]                                                         # вынули
+        self.look()
+        self.wait(lambda: self.app.volumes()["evo-sd2"]["state"] == F["VOLUME_EMPTY"])
+        self.refuse("NO_MEDIA", self.app.list, "/evo-sd2")
+        self.evo.cards[SD2] = Card(make("fat16", {"c": b"3"}), 7)                       # вставили другую
+        self.look()
+        self.wait(lambda: self.app.volumes()["evo-sd2"]["state"] == F["VOLUME_READY"])
+        self.assertEqual(list(self.app.list("/evo-sd2")), ["c"])
+        del self.evo.cards[SD]                                                          # вынули загрузочную
+        self.look()
+        self.wait(lambda: self.app.volumes()["evo"]["state"] == F["VOLUME_EMPTY"])
+        self.assertEqual(self.app.volumes()["evo-sd2"]["state"], F["VOLUME_READY"])
 
     def test_boot_device(self):
         self.evo.cards = {SD: Card(make("fat16", {"sd": b""})), SD2: Card(make("fat16", {"sd2": b""}), 2)}
         self.begin(SD2)
-        self.wait(lambda: len(self.app.volumes()) == 7)
-        self.assertEqual(list(self.app.volumes()), ["sys", "evo-sd1", "evo", *VOLUMES[2:]])
+        self.settle()
+        self.assertEqual(list(self.app.volumes()), ["sys", "evo-sd1", "evo"])
         self.assertEqual((list(self.app.list("/evo")), list(self.app.list("/evo-sd1"))), (["sd2"], ["sd"]))
 
     def test_reset_of_evo(self):  # после сброса диски подключаются заново, загрузочный может стать другим
@@ -273,7 +327,8 @@ class DisksTest(EvoFilesTest):
         self.refuse("RESTARTED", self.app.list, "/evo")
         self.wait(lambda: "evo" in self.app.volumes())
         self.assertEqual(self.app.get("/evo/a"), b"1")
-        self.wait(lambda: len(self.app.volumes()) == 7)
+        self.settle()
+        self.assertEqual(list(self.app.volumes()), ["sys", "evo", "evo-sd2"])
 
     def test_evodisk_restarted(self):
         self.evo.cards = {SD: Card(make("fat16", {"a": b"1"}))}
@@ -346,7 +401,7 @@ class WcTest(EvoFilesTest):
     def test_unsaved_is_saved_first(self):
         self.evo.cards = {SD: Card(make("fat16", {"wc": {"boot.$C": noise(3000)}})), SD2: Card(make("fat16"), 2)}
         self.begin()
-        self.wait(lambda: len(self.app.volumes()) == 7)
+        self.settle()
         numbers = [self.app.open_file(f"{volume}/text", WRITE | CREATE)[0] for volume in ("/evo", "/evo-sd2")]
         for number in numbers:
             self.app.write(number, 0, noise(700))

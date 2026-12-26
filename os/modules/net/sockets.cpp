@@ -8,6 +8,7 @@
 #include "links.hpp"
 #include "proxy.hpp"
 #include "lwip/dns.h"
+#include "lwip/igmp.h"
 #include "lwip/priv/tcp_priv.h"
 #include "lwip/sys.h"
 #include "lwip/tcp.h"
@@ -57,6 +58,8 @@ struct Socket {
   uint32_t window;                        // сколько собеседник может прислать, не дожидаясь, пока мы прочтём
   uint32_t stored, offset;                // сколько памяти оно заняло; сколько из первого куска уже отдано
   net_address own, peer;
+  ip4_addr_t group;                       // UDP: группа, в которую сокет вступил (NET_JOIN)
+  bool joined;
   Socket* owner;                          // соединение ещё в очереди этого слушающего сокета
   Watch watch;
 };
@@ -379,6 +382,7 @@ void close_socket(Socket* s) {
     // Непрочитанное осталось — lwIP оборвёт соединение: собеседник узнает, что его слова пропали.
     if (tcp_close(pcb) != ERR_OK) tcp_abort(pcb);
   }
+  if (s->udp && s->joined) igmp_leavegroup(IP4_ADDR_ANY4, &s->group);
   if (s->udp) udp_remove(s->udp);
   while (s->first) drop_piece(*s);
   s->watch.close();
@@ -674,6 +678,18 @@ Answer finish(Socket& s) {
 }
 
 Answer set(const os_request& r, Socket& s) {
+  if (r.arg[1] == NET_JOIN) {
+    // Вступить в группу — на всех адаптерах сразу: с какого придёт посылка, заранее не известно. lwIP сам скажет
+    // роутеру, что группа здесь нужна, и повторит это, когда сеть пропадёт и вернётся.
+    ip4_addr_t group;
+    group.addr = r.arg[2];
+    if (!s.udp || s.joined || !ip4_addr_ismulticast(&group)) return failed(OS_E_BAD_VALUE);
+    if (igmp_joingroup(IP4_ADDR_ANY4, &group) != ERR_OK) return failed(OS_E_IO);  // ни одного адаптера или нет памяти
+    s.group = group;
+    s.joined = true;
+    udp_set_multicast_ttl(s.udp, 1);      // свои посылки группе дальше местной сети не идут
+    return done();
+  }
   if (!s.tcp || s.listening) return failed(OS_E_BAD_VALUE);
   if (r.arg[1] == NET_KEEP_ALIVE) {
     if (!r.arg[2]) { ip_reset_option(s.tcp, SOF_KEEPALIVE); return done(); }

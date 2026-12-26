@@ -128,6 +128,21 @@ def start(d) -> None:
     d.see("Консоль", "Шахматы")
 
 
+def opened(d) -> None:
+    """«Пуск», страница «Открытые»: три окна, одно свёрнуто (его свернули из меню его кнопки на панели)."""
+    d.windows = host.Client("program", host.PROGRAM)                                    # окна живут, пока жива программа
+    screen = d.windows.open("screen")
+    for title in ("Письмо", "Отчёт за год", "Шахматы"):
+        d.windows.call(screen, host.ABI["SCREEN_OPEN"], 400, 200, data=title.encode())
+    d.see("Шахматы")
+    d.tang.settle()
+    d.hand.click(*[place for place in d.places("Письмо") if place[1] > 670][0], button=2)   # кнопка окна на панели
+    d.click("Свернуть")
+    d.keyboard.press("win")
+    d.click("Открытые 3")
+    d.see("свёрнуто")
+
+
 def ownnames(d) -> None:
     """Диски Evo, загруженной с Nemo Master: у каждого своё имя и значок."""
     d.see("Slave", "Карта Evo 2")
@@ -341,7 +356,7 @@ def filemenu(d) -> None:
 
 GAMES = {"sys": {}, "evo": {"GAMES": {"Elite.spg": b"elite", "Dizzy 7 - Crystal Kingdom.scl": b"dizzy", "Saboteur.trd": b"saboteur"}}}
 GAMELINK = {"shell_app_1": "/evo/GAMES/Saboteur.trd\ngames\n" + "00" * 32 + "\n\ngames\n01000100"}
-SCENES = {"desk": ({}, None), "folder": ({"shell_folder": "/evo"}, None), "start": ({}, start), "settings": ({}, choices), "menu": ({}, menu), "find": ({}, find), "volume": ({}, volume), "language": ({}, language), "small": ({"shell_garden": "macos"}, None), "free": ({"shell_garden": "free"}, None), "wifi": ({}, wifi), "network": ({}, network), "share": ({}, share),
+SCENES = {"desk": ({}, None), "folder": ({"shell_folder": "/evo"}, None), "start": ({}, start), "opened": ({}, opened), "settings": ({}, choices), "menu": ({}, menu), "find": ({}, find), "volume": ({}, volume), "language": ({}, language), "small": ({"shell_garden": "macos"}, None), "free": ({"shell_garden": "free"}, None), "wifi": ({}, wifi), "network": ({}, network), "share": ({}, share),
           "calendar": ({}, calendar), "consent": ({}, consent), "console": ({}, console), "files": ({}, files), "commander": ({"explorer_two": "yes"}, commander), "remove": ({}, remove), "filemenu": ({}, filemenu), "first": ({"shell_language": ""}, None),
           "firstlaunch": ({}, firstlaunch, SHELF), "game": ({}, game, GAMES), "floppy": ({}, floppy, GAMES), "tune": (GAMELINK, tune, GAMES), "loading": (GAMELINK, loading, GAMES), "newgroup": ({}, newgroup, SHELF), "groups": (LINKS, groups, SHELF), "groupsdown": (LINKS, groupsdown, SHELF),
           "shortcut": (LINKS, shortcut, SHELF), "pinned": (LINKS | {"shell_pins": "games\n=Наши гонки"}, pinned, SHELF), "lost": (LINKS, lost, SHELF), "nodisk": (LINKS, nodisk, SHELF), "hunt": (LINKS, hunt, SHELF),

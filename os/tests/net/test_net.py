@@ -591,6 +591,33 @@ class UdpTest(NetTest):
         self.assertEqual(self.app.receive_from(number), (b"", ("10.0.0.6", 7001)))
         self.refused("TIMEOUT", None, self.app.receive_from, number, 100)
 
+    def test_group(self) -> None:
+        """Посылку, адресованную группе, сокет получает, только вступив в неё (NET_JOIN): так Windows ищет компьютеры
+        для раздела «Сеть». О вступлении и выходе ОС говорит роутеру сообщениями IGMP."""
+        group, port = ip("239.255.255.250"), 3702
+        number = self.app.socket(UDP)
+        self.app.do("BIND", number, port)
+        asker = (ip("10.0.0.5"), 5000)
+        self.world.send_udp(asker, (group, port), b"before")
+        self.refused("TIMEOUT", None, self.app.receive_from, number, 200)              # не в группе — посылка не наша
+        self.app.do("SET", number, N["JOIN"], int.from_bytes(group, "little"))
+        self.world.wait(lambda: (0x16, group) in self.world.reports)                    # 0x16 — «я в группе» (IGMP версии 2)
+        self.world.send_udp(asker, (group, port), b"who is here?")
+        self.assertEqual(self.app.receive_from(number), (b"who is here?", ("10.0.0.5", 5000)))
+        self.assertEqual(self.app.send_to(number, "10.0.0.5", 5000, b"me"), 2)          # ответ — лично спросившему
+        self.world.wait(lambda: self.world.datagrams.get(5000))
+        self.assertEqual(self.world.datagrams[5000][0][1:], (ip("10.0.0.5"), b"me"))
+        self.assertEqual(self.app.send_to(number, "239.255.255.250", port, b"hello"), 5)  # и своё слово — всей группе
+        self.world.wait(lambda: self.world.datagrams.get(port))
+        self.assertEqual(self.world.datagrams[port][0][1:], (group, b"hello"))
+        self.refused("BAD_VALUE", None, self.app.do, "SET", number, N["JOIN"], int.from_bytes(group, "little"))            # уже в группе
+        other = self.app.socket(UDP)
+        self.refused("BAD_VALUE", None, self.app.do, "SET", other, N["JOIN"], int.from_bytes(ip("10.0.0.9"), "little"))    # не адрес группы
+        self.refused("BAD_VALUE", None, self.app.do, "SET", self.app.socket(TCP), N["JOIN"], int.from_bytes(group, "little"))
+        self.app.do("CLOSE", number)
+        self.world.wait(lambda: (0x17, group) in self.world.reports)                    # 0x17 — «я ушёл»
+        self.assertEqual(self.world.errors, [])
+
     def test_long_in_parts(self) -> None:
         number = self.app.socket(UDP)
         data = noise(20000)

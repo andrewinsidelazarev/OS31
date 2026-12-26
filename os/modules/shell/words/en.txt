@@ -5,6 +5,9 @@ console Console
 wc Wild Commander
 settings Settings
 apps Programs
+opened Running
+opened.none No open applications
+opened.hidden hidden
 search Type to search
 search.none Nothing found
 hint.open open

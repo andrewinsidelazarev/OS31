@@ -34,6 +34,8 @@ pub struct Facts {
     /// Доступ к файлам ОС из местной сети и адрес, по которому нас там видно.
     pub shares: [Share; 2],
     pub address: String,
+    /// Имя NetBIOS платы: по нему её находит Проводник Windows. Пусто — имени нет, остаётся адрес.
+    pub host: String,
     pub icons: Vec<Item>,
     /// Почему папка стола не читается.
     pub trouble: bool,
@@ -169,7 +171,7 @@ fn front(facts: &Facts) -> Option<&Window> {
     facts.windows.iter().find(|window| window.front)
 }
 /// Значок окна — по имени программы, если мы её знаем.
-fn window_icon(words: &Words, window: &Window) -> Icon {
+pub fn window_icon(words: &Words, window: &Window) -> Icon {
     if window.title == "Console" {
         &icons::CODE
     } else if window.title == words.say("files") {

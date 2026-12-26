@@ -5,6 +5,9 @@ console Консоль
 wc Wild Commander
 settings Настройки
 apps Программы
+opened Открытые
+opened.none Открытых приложений нет
+opened.hidden свёрнуто
 search Начните печатать, чтобы найти
 search.none Ничего не нашлось
 hint.open открыть

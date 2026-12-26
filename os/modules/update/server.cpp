@@ -9,7 +9,13 @@
 
 namespace {
 
-constexpr char default_source[] = "https://raw.githubusercontent.com/andrewinsidelazarev/OS31/main/Release/latest.txt";
+// Обычный сервер выпусков: отсюда ОС берёт обновления, пока пользователь не назвал свой (настройка update.source).
+// Это Git-сервер автора. На нём стоит Gitea, а репозиторий OS31 там — зеркало репозитория с GitHub: сервер сам
+// забирает из него новые коммиты. Файл ветки main Gitea отдаёт по пути
+// /<репозиторий>/raw/branch/main/<путь в репозитории>; описание выпуска и сам выпуск лежат в папке Release.
+// По выпуск 0.3.0 включительно ОС спрашивала сам GitHub (raw.githubusercontent.com/…/OS31/main/Release/latest.txt).
+// С 0.3.1 — тот же сервер, с которого обновляется плата VDAC4: всё обновление идёт из одного места.
+constexpr char default_source[] = "https://git.andrew-lazarev.com/andrewinsidelazarev/OS31/raw/branch/main/Release/latest.txt";
 constexpr uint32_t connect_ms = 45000, silence_ms = 20000;
 constexpr int redirect_limit = 5, retry_limit = 5;
 

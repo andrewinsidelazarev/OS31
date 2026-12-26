@@ -13,7 +13,7 @@ from host import Module                                                         
 import hashlib                                                                          # noqa: E402
 
 PROMPT = "os31> "
-FOLDER = "raw.githubusercontent.com/andrewinsidelazarev/OS31/main/Release/"
+FOLDER = "git.andrew-lazarev.com/andrewinsidelazarev/OS31/raw/branch/main/Release/"   # обычный сервер выпусков
 
 
 class ConsoleUpdateTest(UpdateTest):

@@ -13,6 +13,7 @@ needs settings 1.0
 needs files 2.0
 right evo
 right disk.source
+right files
 memory 2M
 stack 8K
 priority 6

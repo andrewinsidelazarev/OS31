@@ -36,6 +36,13 @@ impl Address {
     }
 }
 
+/// Имя NetBIOS из имени машины — по нему плату находит Проводник Windows: `\\OS31`. В имени NetBIOS не больше 15
+/// знаков: латинские буквы, цифры и «-», а большие и малые буквы в нём не различаются — пишут его большими. Всё прочее
+/// из имени машины выбрасывается. Пусто — такого имени у машины нет.
+pub fn netbios_name(machine: &str) -> String {
+    machine.chars().filter(|sign| sign.is_ascii_alphanumeric() || *sign == '-').map(|sign| sign.to_ascii_uppercase()).take(15).collect()
+}
+
 /// Что известно о сетевом адаптере.
 #[derive(Clone, Debug)]
 pub struct Link {
@@ -176,6 +183,11 @@ impl Socket {
         Ok(Address::read(&raw))
     }
     /// Проверять связь после стольких секунд тишины; 0 — не проверять.
+    /// UDP: вступить в группу — получать и посылки, адресованные ей (адреса 224.0.0.0–239.255.255.255). Порт, на который
+    /// они идут, должен быть занят этим сокетом (`bind`). Группа у сокета одна; закрыли сокет — вышли.
+    pub fn join(&self, group: [u8; 4]) -> Result {
+        self.ask(NET_SET, NET_JOIN, u32::from_le_bytes(group)).map(drop)
+    }
     pub fn keep_alive(&self, seconds: u32) -> Result {
         self.ask(NET_SET, NET_KEEP_ALIVE, seconds).map(drop)
     }

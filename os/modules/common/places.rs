@@ -124,8 +124,13 @@ pub fn disk_title(words: &Words, path: &str, label: &str) -> String {
 }
 
 /// Диски, которые можно открыть. `system` — и диск самой ОС: человеку он ни к чему, поэтому обычно его не видно.
+///
+/// Показываем только те, что служба `files` прочитала (`FILES_VOLUME_READY`). До 26.12.2026 сюда попадал и диск, на
+/// который ещё никто не смотрел (`FILES_VOLUME_UNKNOWN`), — а это мог быть диск, которого нет вовсе: у Evo шесть мест
+/// для дисков, и значки получали все шесть. Теперь дисковые службы сами проверяют свои диски, едва отдав их, так
+/// что «ещё не смотрели» длится доли секунды, и значка в это время нет: появится, когда диск найдётся.
 pub fn disks(volumes: &[Volume], system: bool) -> Vec<Item> {
-    let here = |volume: &&Volume| (volume.state == FILES_VOLUME_READY || volume.state == FILES_VOLUME_UNKNOWN) && (system || volume.name != "sys");
+    let here = |volume: &&Volume| volume.state == FILES_VOLUME_READY && (system || volume.name != "sys");
     let info = Info { folder: true, link: false, marks: 0, size: 0, modified: 0 };
     volumes.iter().filter(here).map(|volume| Item { path: format!("/{}", volume.name), name: volume.label.clone(), info: info.clone(), volume: true }).collect()
 }

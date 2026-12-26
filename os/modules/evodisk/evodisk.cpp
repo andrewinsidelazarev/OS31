@@ -2,7 +2,18 @@
 // ей служба сообщает о дисках (FILES_ATTACH) в начале каждого сеанса с Evo и забирает их обратно в конце.
 //
 // ТОМА. Загрузочный диск Evo — /evo, остальные — /evo-sd1, /evo-sd2, /evo-nemo1, /evo-nemo2, /evo-smuc1, /evo-smuc2.
-// Их читают, только когда к ним обратились: ненужный диск IDE незачем раскручивать.
+//
+// КАКИЕ ДИСКИ ЕСТЬ. У Evo шесть мест для дисков, а заняты обычно одно-два. Служба отдаёт службе files все шесть и
+// тут же просит её посмотреть на каждый (FILES_CHECK), а потом поступает так:
+//   — диска IDE нет — забирает его обратно (FILES_DETACH). На ходу диски IDE не подключают: до следующего сеанса
+//     с Evo он не появится, и в списке дисков ему делать нечего;
+//   — в гнезде карты SD пусто — диск остаётся у службы files пустым (FILES_VOLUME_EMPTY), а служба заглядывает в
+//     гнездо каждые sd_look_ms: карту вставили — files прочитает её и откроет её тома, вынули — закроет.
+// До 26.12.2026 незагрузочные диски никто не проверял, пока к ним не обратятся: про диск, которого нет, никто не
+// знал, что его нет, и рабочий стол показывал значки всех шести («Карта Evo 2», «SMUC HDD Master» на плате, где
+// их нет). Спросить Evo про отсутствующий диск стоит сотые доли секунды (замер на плате: гнездо SD — 0,09 с, диск
+// IDE, которого нет, — 0,01 с), так что проверять их все сразу не накладно.
+// Просьба посмотреть на диск — обычный вызов службы files по пути тома, поэтому у модуля есть право files.
 //
 // ПОТОКОВ ДВА. Главный отдаёт секторы всех дисков: приказы Evo всё равно исполняет по одному. Второй следит за
 // сеансом и говорит со службой files. Делал бы это главный — он ждал бы её, пока она ждёт от него секторов.
@@ -10,6 +21,8 @@
 // К сырым секторам допущены только модули с правом disk: одна неверная запись в таблицу FAT портит весь диск. Служба
 // files получает для каждого диска отдельный порт, о котором больше никто не знает.
 // Запись открывает настройка evodisk.write = yes, без неё диски только читаются.
+#include <cstdio>
+#include <cstring>
 #include "block.h"
 #include "disk.hpp"
 #include "env.hpp"
@@ -144,10 +157,38 @@ int tell_files(uint32_t code, uint32_t arg, os_call& call) {
   call.timeout_ms = OS_FOREVER;
   return os_do_call(files, &call);
 }
-// Отдать диски службе files. false — она перезапустилась посреди дела: всё сначала.
+constexpr uint32_t sd_look_ms = 10000;  // как часто заглядывать в гнёзда карт SD: вставили ли карту, вынули ли
+uint8_t boot_now;                       // загрузочный диск сеанса, диски которого отданы: он у службы files зовётся evo
+
+const char* name_of(const Unit& unit) { return unit.device == boot_now ? "evo" : unit.volume; }
+
+// Что служба files знает о диске с таким именем: FILES_VOLUME_…; −1 — такого диска у неё нет. Диски она называет по
+// порядку (FILES_VOLUME с номером), свой находим по имени; первый раздел диска зовётся так же, как сам диск.
+int state_of(const char* name) {
+  for (uint32_t i = 0; i < 64; ++i) {
+    os_call call = {};
+    files_volume volume;
+    call.out = &volume; call.out_size = sizeof volume;
+    if (tell_files(FILES_VOLUME, i, call) != OS_OK) break;
+    if (!strcmp(volume.name, name)) return static_cast<int>(volume.state);
+  }
+  return -1;
+}
+// Попросить службу files посмотреть на диск: на месте ли носитель, тот ли он. Что вышло, она покажет в его
+// состоянии (state_of). Ответ — как от tell_files: OS_E_RESTARTED — служба files перезапустилась.
+int look_at(const char* name) {
+  char path[40];
+  snprintf(path, sizeof path, "/%s", name);
+  os_call call = {};
+  call.in = path; call.in_size = strlen(path);
+  return tell_files(FILES_CHECK, 0, call);
+}
+// Отдать диски службе files и узнать, какие из них есть на самом деле. false — она перезапустилась посреди дела:
+// всё сначала.
 bool attach(uint8_t boot) {
+  boot_now = boot;
   for (Unit& unit : units) {
-    const char* const name = unit.device == boot ? "evo" : unit.volume;
+    const char* const name = name_of(unit);
     os_call call = {};
     call.in = name; call.in_size = strlen(name);
     call.pass = unit.given;
@@ -156,7 +197,20 @@ bool attach(uint8_t boot) {
     if (status == OS_OK) unit.attached = call.ret[0];
     else env::print(env::Error, "disk %s not attached: error %d", name, status);
   }
+  // Загрузочный диск служба files прочитала сама, остальные — только по просьбе.
+  for (Unit& unit : units) {
+    if (!unit.attached || unit.device == boot) continue;
+    if (look_at(unit.volume) == OS_E_RESTARTED) return false;
+    if (is_sd(unit.device) || state_of(unit.volume) != FILES_VOLUME_EMPTY) continue;
+    os_call call = {};                 // диска IDE нет: он не появится, пока Evo не включат заново
+    tell_files(FILES_DETACH, unit.attached, call);
+    unit.attached = 0;
+  }
   return true;
+}
+// Заглянуть в гнёзда карт SD: карту могли вставить или вынуть, а сама Evo об этом не скажет.
+void look_at_cards() {
+  for (Unit& unit : units) if (unit.attached && is_sd(unit.device)) look_at(name_of(unit));
 }
 void detach() {
   for (Unit& unit : units) {
@@ -170,6 +224,7 @@ void follow(void*) {
   Remote evo;                          // своя связь: замка внутри нет
   if (!evo.open()) return;
   uint32_t session = 0;                // сеанс, диски которого отданы службе files
+  uint32_t looked = env::millis();     // когда в последний раз заглядывали в гнёзда карт
   for (bool watching = false; ; ) {
     if (!watching) evo.watch(events);
     const Orders::State now = evo.state();
@@ -183,8 +238,13 @@ void follow(void*) {
       detach();
       session = now.session;
       if (session && !attach(now.boot_device)) { session = 0; continue; }
+      looked = env::millis();          // только что посмотрели на все диски
     }
-    news.wait(60000);                  // раз в минуту — вдруг перезапустилась служба evo
+    if (session && env::millis() - looked >= sd_look_ms) {
+      look_at_cards();
+      looked = env::millis();
+    }
+    news.wait(sd_look_ms);             // заодно — вдруг перезапустилась служба evo
   }
 }
 

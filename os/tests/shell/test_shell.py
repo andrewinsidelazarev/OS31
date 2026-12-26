@@ -542,7 +542,7 @@ class ShellTest(unittest.TestCase):
         d.keyboard.type("anna\rsecret 7")                                               # Enter — к следующей строке
         d.see("Открыть доступ")
         d.keyboard.press("\r")
-        d.see("\\\\192.168.1.118", "Папки Windows (SMB)")
+        d.see("\\\\OS31", "192.168.1.118", "Папки Windows (SMB)")                   # имя NetBIOS платы, рядом — адрес
         self.assertEqual([d.settings.text("smb." + key) for key in ("user", "password")], ["anna", "secret 7"])
         d.shares["smb"].guests = 2
         d.see("подключено: 2")
@@ -550,7 +550,7 @@ class ShellTest(unittest.TestCase):
         self.wait(lambda: d.settings.text("smb.open") == "no")
         d.see(hidden=["192.168.1.118"])
         d.hand.click(*switch("Папки Windows"))                                          # снова открыть: имя и пароль прежние
-        d.see("\\\\192.168.1.118")
+        d.see("\\\\OS31")
         self.assertEqual((d.settings.text("smb.open"), d.settings.text("smb.password")), (None, "secret 7"))
         d.hand.click(*switch("FTP"))
         d.see("По FTP пароль идёт по сети открыто", "anna")                             # имя подставлено от соседа
@@ -619,6 +619,47 @@ class ShellTest(unittest.TestCase):
         x, y = d.at("Отчёт")
         d.hand.click(x + 100, y + 80, button=2)                                         # правая кнопка в окне — тоже меню
         d.see("Свернуть", "Пуск")
+
+    def test_open_windows_in_start(self) -> None:
+        """В «Пуске» вместо имени системы — кнопка «Открытые»: список открытых окон. Без панели других кнопок у них нет.
+        Нажали на строку — окно выходит вперёд, «Пуск» закрыт; крестик в конце строки закрывает окно, и «Пуск» остаётся."""
+        d = self.start()
+        d.see("Диск ОС")
+        d.keyboard.press("win")
+        d.see("Программы", "Настройки", "Открытые", hidden=["OS31"])
+        d.click("Открытые")
+        d.see("Открытых приложений нет", hidden=["Wild Commander"])
+        d.keyboard.press("esc")
+        d.see(hidden=["Начните печатать"])
+        client = host.Client("program", host.PROGRAM)
+        self.addCleanup(client.stop)
+        desk = client.open("screen")
+        open_ = lambda title: client.call(desk, ABI["SCREEN_OPEN"], 400, 200, data=title.encode())[0][0]  # noqa: E731
+        open_("Письмо"), open_("Отчёт")
+        count = lambda name: sum(name in r for r in d.tang.lines())                     # noqa: E731
+        self.wait(lambda: count("Письмо") == 2 and count("Отчёт") == 2)                 # кнопка на панели и само окно
+        x, y = d.at("Письмо")
+        d.hand.click(*[p for p in d.places("Письмо") if p[1] > 670][0], button=2)       # кнопка окна на панели: свернуть его
+        d.click("Свернуть")
+        self.wait(lambda: count("Письмо") == 1)
+        d.keyboard.press("win")
+        d.see("Открытые 2")                                                             # сколько их, видно, не открывая
+        d.click("Открытые 2")
+        d.see("свёрнуто", "Письмо", "Отчёт", hidden=["Wild Commander", "Открытых приложений нет"])
+        d.tang.settle()
+        left = d.at("Программы")[0] - 40                                                # левый край плиты «Пуска»
+        row = lambda name: [p for p in d.places(name) if p[1] < 660 and abs(p[0] - (left + 72)) < 30][0]  # noqa: E731
+        d.hand.click(row("Письмо")[0] + 4, row("Письмо")[1] - 4)                        # строка — окно выходит вперёд
+        d.see(hidden=["Начните печатать", "свёрнуто"])                                  # и «Пуск» закрылся
+        self.wait(lambda: count("Письмо") == 2)                                         # окно снова на экране
+        d.keyboard.press("win")
+        d.click("Открытые 2")
+        d.see("Письмо", "Отчёт", "Начните печатать", hidden=["свёрнуто"])
+        d.tang.settle()
+        d.hand.click(left + 638, row("Отчёт")[1] - 4)                                   # крестик в конце строки
+        d.see("Открытые 1", "Начните печатать", hidden=["Отчёт"])                       # окна нет, а «Пуск» остался
+        d.keyboard.press("esc")
+        self.wait(lambda: count("Отчёт") == 0 and count("Письмо") == 2)
 
     def test_console_opens_from_start(self) -> None:
         d = self.start(extra=("console", "terminal"))

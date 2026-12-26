@@ -20,7 +20,7 @@ use os::{
     bytes_of_mut,
     evorun::{self, Evorun},
     files::{Files, Info, Volume},
-    net::Net,
+    net::{Net, netbios_name},
     worker::Worker,
 };
 
@@ -92,7 +92,8 @@ pub enum Done {
     Networks(Result<Vec<wifi_network>>),
     /// Вход в сеть: причина неудачи, 0 — вошли.
     Joined(u32),
-    Shares([Share; 2], String),
+    /// Доступ к файлам, наш адрес в местной сети и имя NetBIOS.
+    Shares([Share; 2], String, String),
     /// Есть новая версия — её имя; пусто — у нас последняя. `None` — спросить не вышло.
     Update(Option<String>),
 }
@@ -343,7 +344,9 @@ fn shares() -> Done {
     links.retain(|link| link.flags & NET_ONLINE != 0);
     let main = links.iter().find(|link| link.flags & NET_MAIN != 0).or(links.first());
     let address = main.map_or(String::new(), |link| link.address.map(|byte| format!("{byte}")).join("."));
-    Done::Shares(SHARES.map(one), address)
+    // Имя, под которым плату находит Проводник Windows: служба smb отвечает на него, пока доступ открыт.
+    let name = main.map_or(String::new(), |link| netbios_name(&link.name));
+    Done::Shares(SHARES.map(one), address, name)
 }
 fn offer() -> Option<String> {
     let mut offer = [update_offer::default()];

@@ -7,7 +7,7 @@ use crate::{
     canvas::{Act, Canvas},
     play::Loading,
     shelf::Shelf,
-    start::start,
+    start::{View, start},
     widgets::{self, Facts},
 };
 use os::{
@@ -22,7 +22,8 @@ use os::{
 pub enum Popup {
     /// `top` — сколько строк прокручено вверх.
     Start {
-        settings: bool,
+        /// Какая страница открыта: программы, вкладки «Настроек» или открытые окна.
+        view: View,
         query: String,
         top: usize,
     },
@@ -143,7 +144,7 @@ impl Popup {
     /// Нарисовать. Ответ — место плиты.
     pub fn draw(&self, c: &mut Canvas, facts: &Facts, extra: &Extra) -> Rect {
         match self {
-            Popup::Start { settings, query, top } => start(c, facts, extra, *settings, query, *top),
+            Popup::Start { view, query, top } => start(c, facts, extra, *view, query, *top),
             Popup::Menu { title, icon, rows, x, y } => menu(c, title, icon, rows, (*x, *y), extra),
             Popup::Calendar { year, month } => calendar(c, facts, extra, *year, *month),
             Popup::Networks(networks) => networks.draw(c, facts, extra),
@@ -391,11 +392,16 @@ impl Networks {
             c.icon(if place == 0 { &icons::FOLDER } else { &icons::NETWORK }, row.x, row.y + 12, 28, None);
             let text = Rect::new(row.x + 42, row.y + 2, right - row.x - 42, 26);
             c.short(BODY, text, c.say(if place == 0 { "share.smb" } else { "share.ftp" }), look.ink);
+            // Папки Windows открывают по имени платы: `\\OS31`. Адрес стоит рядом — на случай, если на компьютере
+            // имена NetBIOS выключены. По FTP имени нет: там только адрес.
+            let named = place == 0 && !facts.host.is_empty();
             let state = match share.state {
                 SHARE_OFF => c.say("share.off").into(),
                 SHARE_WAITS => c.say("share.waits").into(),
                 _ if facts.address.is_empty() => c.say("share.nonet").into(),
+                _ if share.guests > 0 && named => format!("{link}{}  ·  {} {}", facts.host, c.say("share.guests"), share.guests),
                 _ if share.guests > 0 => format!("{link}{}  ·  {} {}", facts.address, c.say("share.guests"), share.guests),
+                _ if named => format!("{link}{}  ·  {}", facts.host, facts.address),
                 _ => format!("{link}{}", facts.address),
             };
             c.short(BODY, text.moved(0, 26), &state, if share.state == SHARE_ON { look.accent } else { look.dim });

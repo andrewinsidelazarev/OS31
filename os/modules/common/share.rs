@@ -169,6 +169,9 @@ pub struct Rules {
     pub talk: fn(&Arc<Guest>),
     /// Гостей уже слишком много.
     pub crowded: fn(&Socket),
+    /// Доступ открыли (`true`) или закрыли. Служба может держать рядом с портом что-то своё: smb, пока доступ
+    /// открыт, отвечает на имя NetBIOS.
+    pub open: fn(bool),
 }
 
 /// Работа службы; возвращается только с ошибкой.
@@ -197,6 +200,7 @@ pub fn serve(rules: &'static Rules) -> Result {
         }
         let Some(account) = &known else {
             shared.state.lock().phase = SHARE_OFF;
+            (rules.open)(false);
             let _ = os::wait(&shared.changes, seen, FOREVER);
             continue;
         };
@@ -221,6 +225,7 @@ pub fn serve(rules: &'static Rules) -> Result {
             }
             (state.phase, state.listener) = (SHARE_ON, Some(listener.clone()));
         }
+        (rules.open)(true);
         while shared.changes.load(SeqCst) == seen {
             let came = listener.accept(Duration::from_secs(30));
             leave(shared, &mut threads);
@@ -256,6 +261,7 @@ pub fn serve(rules: &'static Rules) -> Result {
             }
         }
         leave(shared, &mut threads);
+        (rules.open)(false);
         let mut state = shared.state.lock();
         (state.phase, state.listener) = (SHARE_WAITS, None);
     }

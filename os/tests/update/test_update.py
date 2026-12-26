@@ -15,7 +15,9 @@ sys.path[:0] = [str(HERE)]
 
 from bench import (ABI, E, FAILED, N, OsError, Pc, RUNNING, S, U, WAITING, UpdateTest, advance, host, make_parts, make_release)   # noqa: E402
 
-SOURCE = "raw.githubusercontent.com/andrewinsidelazarev/OS31/main/Release/"
+# Обычный сервер выпусков (modules/update/server.cpp, default_source): папка Release зеркала на Git-сервере автора
+SOURCE = "git.andrew-lazarev.com/andrewinsidelazarev/OS31/raw/branch/main/Release/"
+SERVER = SOURCE.split("/")[0]
 
 
 class LanTest(UpdateTest):
@@ -330,9 +332,9 @@ class ServerTest(UpdateTest):
         self.web.pages[SOURCE + "latest.txt"] = 200, b"<html>" * 5000
         self.check_fails(U["E_ANSWER"])
         for why, text in ((ABI["TLS_E_NOT_TRUSTED"], "not trusted"), (ABI["TLS_E_NO_TIME"], "does not know the time"), (N["E_NO_DNS"], "not connected"), (N["E_NO_NAME"], "not found")):
-            self.web.pages["raw.githubusercontent.com"] = why
+            self.web.pages[SERVER] = why
             self.check_fails(why, text=text)
-        del self.web.pages["raw.githubusercontent.com"]
+        del self.web.pages[SERVER]
         self.settings.put("update.source", "http://example.org/latest.txt")
         self.check_fails(U["E_SOURCE"], text="update.source")
 

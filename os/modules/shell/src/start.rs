@@ -1,4 +1,4 @@
-//! «Пуск»: программы, вкладки «Настроек» и поиск по всему сразу.
+//! «Пуск»: программы, вкладки «Настроек», открытые окна и поиск по всему сразу.
 use crate::{
     canvas::{Act, Canvas},
     options::{self, TABS},
@@ -7,7 +7,6 @@ use crate::{
     widgets::{self, Facts},
 };
 use os::{
-    abi::OS_TITLE,
     alloc::{format, string::String, vec::Vec},
     icons::{self, Icon},
     screen::*,
@@ -23,8 +22,17 @@ fn high(shelf: &Shelf, size: (i32, i32)) -> i32 {
     if shelf.grouped() { (size.1 - 80).min(640) } else { START.1 }
 }
 
-/// `top` — сколько строк прокручено вверх: программ или найденного.
-pub fn start(c: &mut Canvas, facts: &Facts, extra: &Extra, settings: bool, query: &str, top: usize) -> Rect {
+/// Страница «Пуска»: что показано под полем поиска, пока в нём пусто.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Programs,
+    Settings,
+    /// Открытые окна. Там, где нет панели с их кнопками, это единственный список открытого: по нему к окну и переходят.
+    Windows,
+}
+
+/// `top` — сколько строк прокручено вверх: программ, окон или найденного.
+pub fn start(c: &mut Canvas, facts: &Facts, extra: &Extra, view: View, query: &str, top: usize) -> Rect {
     let plate = beside(extra.from, START.0, high(extra.shelf, extra.size), extra.size);
     c.plate(plate, 16);
     let look = c.look;
@@ -44,31 +52,34 @@ pub fn start(c: &mut Canvas, facts: &Facts, extra: &Extra, settings: bool, query
     let page = Rect::new(plate.x + 20, field.bottom() + 16, plate.w - 40, plate.h - AROUND);
     if !query.is_empty() {
         results(c, facts, extra, page, query, top);
-    } else if settings {
-        tabs(c, extra, page);
     } else {
-        programs(c, extra, page, top);
+        match view {
+            View::Programs => programs(c, extra, page, top),
+            View::Settings => tabs(c, extra, page),
+            View::Windows => windows(c, facts, page, top),
+        }
     }
 
-    // Внизу — две страницы и подсказки.
+    // Внизу — три страницы и подсказки. Третья, «Открытые», стоит там, где раньше было имя системы: на столе без
+    // панели других кнопок у открытых окон нет. Рядом с ней — сколько их: видно, не открывая.
     let foot = plate.bottom() - 60;
     c.line(plate.x + 20, foot, plate.w - 40);
     let mut x = plate.x + 20;
-    for (key, act, on) in [("apps", Act::Applications, !settings), ("settings", Act::Settings, settings)] {
-        let text = c.say(key);
-        let tab = Rect::new(x, foot + 11, c.screen.width(BODY, text) + 32, 38);
+    let count = facts.windows.len();
+    for (key, act, on) in [("apps", Act::Applications, view == View::Programs), ("settings", Act::Settings, view == View::Settings), ("opened", Act::Opened, view == View::Windows)] {
+        let text = if key == "opened" && count > 0 { format!("{} {count}", c.say(key)) } else { c.say(key).into() };
+        let tab = Rect::new(x, foot + 11, c.screen.width(BODY, &text) + 32, 38);
         let on = on && query.is_empty();
         let hot = c.zone(tab, act);
         if on || hot {
             c.steps.round(tab, if on { look.lift } else { look.hover }, 9);
         }
-        c.center(BODY, tab, text, if on || hot { look.ink } else { look.dim });
+        c.center(BODY, tab, &text, if on || hot { look.ink } else { look.dim });
         x = tab.right() + 8;
     }
     let (enter, close) = (c.say("hint.open"), c.say("hint.close"));
     let wide = c.screen.width(SMALL, "Enter") + c.screen.width(SMALL, enter) + c.screen.width(SMALL, "Esc") + c.screen.width(SMALL, close) + 28 + 16 + 20;
     let hints = plate.right() - 20 - wide;
-    c.center(BODY, Rect::new(x, foot + 11, hints - x, 38), OS_TITLE, look.muted); // между ними — чья это система
     let x = c.key(hints, foot + 18, "Enter", enter);
     c.key(x, foot + 18, "Esc", close);
     plate
@@ -171,10 +182,18 @@ fn page(words: &Words, shelf: &Shelf, high: i32) -> Page {
     }
     page
 }
-/// На сколько строк можно прокрутить: программы, а когда набрано слово — найденное.
-pub fn hidden(words: &Words, options: &Words, facts: &Facts, shelf: &Shelf, size: (i32, i32), query: &str) -> usize {
+/// На сколько строк можно прокрутить страницу `view`, а когда набрано слово — найденное.
+pub fn hidden(words: &Words, options: &Words, facts: &Facts, shelf: &Shelf, size: (i32, i32), query: &str, view: View) -> usize {
     let high = high(shelf, size) - AROUND;
-    if query.is_empty() { page(words, shelf, high).hidden() } else { find(words, options, facts, shelf, query).len().saturating_sub((high / PITCH) as usize) }
+    let rows = |count: usize| count.saturating_sub((high / PITCH) as usize);
+    if !query.is_empty() {
+        return rows(find(words, options, facts, shelf, query).len());
+    }
+    match view {
+        View::Programs => page(words, shelf, high).hidden(),
+        View::Settings => 0,
+        View::Windows => rows(facts.windows.len()),
+    }
 }
 fn programs(c: &mut Canvas, extra: &Extra, at: Rect, top: usize) {
     let look = c.look;
@@ -237,6 +256,50 @@ fn tabs(c: &mut Canvas, extra: &Extra, page: Rect) {
         }
         c.icon(tab.icon, tile.x + 14, tile.y + (tile.h - 30) / 2, 30, None);
         c.short(LABEL, Rect::new(tile.x + 60, tile.y, tile.w - 70, tile.h), extra.options.say(tab.title), look.ink);
+    }
+}
+
+// ---- Открытые окна ----
+
+/// Строка на каждое окно, в том порядке, в каком их открыли, — так же стоят их кнопки на панели. Нажали на строку —
+/// окно выходит вперёд, а «Пуск» закрывается; крестик справа закрывает само окно, и «Пуск» остаётся: вдруг закрыть
+/// надо несколько. Свёрнутое окно стоит бледным, у того, что впереди, — метка слева.
+fn windows(c: &mut Canvas, facts: &Facts, page: Rect, top: usize) {
+    let look = c.look;
+    let mut all: Vec<&Window> = facts.windows.iter().collect();
+    all.sort_by_key(|window| window.number);
+    let seen = (page.h / PITCH) as usize;
+    if all.is_empty() {
+        c.center(LABEL, Rect::new(page.x, page.y, page.w, 80), c.say("opened.none"), look.dim);
+    }
+    let top = top.min(all.len().saturating_sub(seen));
+    bar(c, page, top, seen, all.len());
+    for (place, window) in all.into_iter().skip(top).take(seen).enumerate() {
+        let whole = Rect::new(page.x, page.y + place as i32 * PITCH, page.w, PITCH - 4);
+        // Строка и крестик — две кнопки рядом, не одна поверх другой: нажатие на крестик окно не показывает.
+        let shut = Rect::new(whole.right() - 44, whole.y, 44, whole.h);
+        let row = Rect { w: whole.w - 48, ..whole };
+        let hot = c.zone(row, Act::Raise(window.number));
+        if hot {
+            c.steps.round(row, look.accent, 9);
+        }
+        let deep = hot.then_some(look.deep);
+        if window.front {
+            c.steps.round(Rect::new(row.x + 3, row.y + 12, 3, row.h - 24), deep.unwrap_or(look.accent), 1);
+        }
+        c.icon(widgets::window_icon(c.words, window), row.x + 14, row.y + (row.h - 24) / 2, 24, deep);
+        let ink = if window.hidden { look.dim } else { look.ink };
+        let mut name = Rect::new(row.x + 52, row.y, row.w - 64, row.h);
+        if window.hidden {
+            let note = c.right(BODY, row.right() - 12, row.y, row.h, c.say("opened.hidden"), deep.unwrap_or(look.dim));
+            name.w = note - name.x - 12;
+        }
+        c.short(LABEL, name, &window.title, deep.unwrap_or(ink));
+        let over = c.zone(shut, Act::Shut(window.number));
+        if over {
+            c.steps.round(shut, look.hover, 9);
+        }
+        c.icon(&icons::CLOSE, shut.x + (shut.w - 16) / 2, shut.y + (shut.h - 16) / 2, 16, Some(if over { look.red } else { look.dim }));
     }
 }
 

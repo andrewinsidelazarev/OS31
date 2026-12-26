@@ -1,3 +1,4 @@
-First release on GitHub: from now on the OS updates itself from there.
-The microSD card in the Tang is a disk of the OS, for reading and writing.
-IDE disks are called Nemo HDD Master and Nemo HDD Slave.
+The OS now takes its updates from git.andrew-lazarev.com, the author's own Git server, instead of GitHub.
+Disks: only the disks that really exist are shown. A card put into the Evo or taken out is noticed within ten seconds.
+Windows folders (SMB): the board answers by its name, \\OS31, and appears in the Network section of Windows Explorer.
+Start: the new page "Running" lists the open windows - handy on a desktop without a panel.

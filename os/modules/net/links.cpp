@@ -192,7 +192,7 @@ err_t setup(netif* card) {
   card->name[1] = 'n';
   card->mtu = 1500;
   card->hwaddr_len = 6;
-  card->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+  card->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET | NETIF_FLAG_IGMP;  // IGMP — группы: lwipopts.h
   card->output = etharp_output;
   card->linkoutput = output;
   return ERR_OK;

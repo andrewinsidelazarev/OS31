@@ -45,6 +45,7 @@ use play::Loading;
 use popup::{Extra, Form, Networks, Popup, Row, To};
 use shelf::{App, Place, Shelf};
 use sides::Sides;
+use start::View;
 use wall::WALL;
 use widgets::{Facts, Wifi};
 use work::{AIR, DISKS, Done, Job, Wish};
@@ -855,9 +856,8 @@ impl Shell {
             return;
         }
         let size = self.state.map_or((0, 0), |state| (state.width, state.height));
-        if let Some(Popup::Start { settings, query, top }) = &mut self.popup {
-            let still = *settings && query.is_empty();
-            let last = if still { 0 } else { start::hidden(&self.words, &self.options, &self.facts, &self.shelf, size, query) };
+        if let Some(Popup::Start { view, query, top }) = &mut self.popup {
+            let last = start::hidden(&self.words, &self.options, &self.facts, &self.shelf, size, query, *view);
             *top = top.saturating_add_signed(rows as isize).min(last);
             self.dirty = true;
         }
@@ -917,6 +917,7 @@ impl Shell {
                 act,
                 Act::Applications
                     | Act::Settings
+                    | Act::Opened
                     | Act::Set(..)
                     | Act::Month(_)
                     | Act::Switch(_)
@@ -939,7 +940,9 @@ impl Shell {
                     | Act::Choose(_)
                     | Act::Keep
                     | Act::Take(_)
-            );
+            )
+            // Крестик у окна в списке открытых: «Пуск» остаётся — вдруг закрыть надо несколько.
+            || matches!((&self.popup, &act), (Some(Popup::Start { .. }), Act::Shut(_)));
         let place = self.from.filter(|_| matches!(self.popup, Some(Popup::Networks(_))));
         let (mut chooser, mut back, mut lost) = (None, None, None);
         if !stays && self.popup.is_some() {
@@ -963,10 +966,11 @@ impl Shell {
             Act::Start if matches!(self.popup, Some(Popup::Language | Popup::Loading(_))) => {}
             Act::Start => {
                 self.rescan();
-                self.open(Popup::Start { settings: false, query: String::new(), top: 0 }, self.start_button());
+                self.open(Popup::Start { view: View::Programs, query: String::new(), top: 0 }, self.start_button());
             }
-            Act::Applications => self.open(Popup::Start { settings: false, query: String::new(), top: 0 }, self.start_button()),
-            Act::Settings => self.open(Popup::Start { settings: true, query: String::new(), top: 0 }, self.start_button()),
+            Act::Applications => self.open(Popup::Start { view: View::Programs, query: String::new(), top: 0 }, self.start_button()),
+            Act::Settings => self.open(Popup::Start { view: View::Settings, query: String::new(), top: 0 }, self.start_button()),
+            Act::Opened => self.open(Popup::Start { view: View::Windows, query: String::new(), top: 0 }, self.start_button()),
             Act::Option(what) => DISKS.give(Job::Show("app.settings", what.into())),
             Act::NextLanguage => self.sides.next_language(),
             Act::Speak(number) => self.sides.set_language(number),
@@ -1645,9 +1649,10 @@ impl Shell {
                 os::warn!("{key}: {more}");
                 self.trouble(vec![self.words.say(key).into(), more]);
             }
-            Done::Shares(shares, address) => {
+            Done::Shares(shares, address, host) => {
                 self.facts.shares = shares;
                 self.facts.address = address;
+                self.facts.host = host;
             }
             Done::Update(answer) => {
                 if let Some(version) = answer {

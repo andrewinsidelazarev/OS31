@@ -34,6 +34,7 @@ static RULES: share::Rules = share::Rules {
     crowded: |socket| {
         let _ = socket.send(b"421 Too many connections\r\n", Duration::ZERO);
     },
+    open: |_| {},
 };
 
 fn main() -> Result {

@@ -237,6 +237,7 @@ class World:
         self.queries, self.pings, self.datagrams, self.listeners, self.peers = [], [], {}, {}, {}
         self.loss = self.copies = self.shuffle = 0.0
         self.patience, self.repeats, self.parts, self.errors = 0.15, 0, {}, []
+        self.reports = []                                                               # IGMP: (вид сообщения, группа) — «я в группе», «я ушёл»
         self.time, self.time_spoil, self.time_asked = time.time, {}, []                 # time_spoil: место в ответе → байты; None — молчать
         self.arrived = threading.Condition(self.lock)
         self.later, self.count, self.running, self.dropped = [], itertools.count(), True, 0
@@ -302,7 +303,9 @@ class World:
 
     def take(self, frame: bytes) -> None:
         target, self.card, kind = frame[:6], frame[6:12], frame[12:14]
-        if target not in (self.mac, b"\xff" * 6):
+        # Кадр группе идёт на адрес 01:00:5E и младшие 23 разряда адреса группы: его получают все, кто её слушает
+        group = target[:3] == b"\x01\x00\x5e"
+        if target not in (self.mac, b"\xff" * 6) and not group:
             return self.fail(f"кадр на чужой MAC {target.hex()}")
         if kind == b"\x08\x06":
             operation, sender_mac, sender, _, wanted = struct.unpack(">H6s4s6s4s", frame[20:42])
@@ -312,7 +315,8 @@ class World:
         if kind != b"\x08\0":
             return
         size = struct.unpack(">H", frame[16:18])[0]
-        head, data = frame[14:34], frame[34:14 + size]
+        long = (frame[14] & 15) * 4                                                     # заголовок IP: обычно 20 байтов, у IGMP — 24 (с пометкой для роутеров)
+        head, data = frame[14:14 + long], frame[14 + long:14 + size]
         if checksum(head):
             return self.fail("сумма заголовка IP")
         source, target, protocol = head[12:16], head[16:20], head[9]
@@ -329,7 +333,14 @@ class World:
             else:
                 return
             del self.parts[(source, head[4:6])]
-        if protocol == 1:
+        if group and (not 224 <= target[0] <= 239 or target[1] & 0x7F != frame[3] or target[2:] != frame[4:6]):
+            return self.fail(f"кадр группы {target.hex()} на MAC {frame[:6].hex()}")
+        if protocol == 2:                                                               # IGMP: вступление в группу и выход
+            if checksum(data):
+                return self.fail("сумма IGMP")
+            self.reports.append((data[0], data[4:8]))
+            self.arrived.notify_all()
+        elif protocol == 1:
             self.icmp(source, target, data)
         elif protocol == 17:
             self.udp(source, target, data)

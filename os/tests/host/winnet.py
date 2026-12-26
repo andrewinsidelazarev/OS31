@@ -34,6 +34,8 @@ class Net(Service):
     def __init__(self, name: str = "os31") -> None:
         self.sockets, self.next, self.ports, self.name_, self.alive, self.taken = {}, random.getrandbits(30), {}, name, True, set()
         self.slow = 0                                                                   # секунд на каждую отправку: медленная сеть
+        self.groups = []                                                                # посылки группам: (адрес, порт, данные). В настоящую сеть не идут
+        self.joined = {}                                                                # сокет → группа, в которую он вступил (NET_JOIN)
         super().__init__("net", "net", self.answer)
 
     def stop(self, restart: bool = False) -> None:
@@ -117,7 +119,12 @@ class Net(Service):
         elif code == N["ADDRESS"]:
             return 0, (), pack(s.getpeername() if arg[1] else s.getsockname())
         elif code == N["SEND_TO"]:
-            s.sendto(data[20:], unpack(data))
+            if 224 <= data[0] <= 239:                                                   # группе: запомнить, а соседей по сети ПК не тревожить
+                self.groups.append((*unpack(data), bytes(data[20:])))
+            else:
+                s.sendto(data[20:], unpack(data))
+        elif code == N["SET"] and arg[1] == N["JOIN"]:
+            self.joined[number] = ".".join(map(str, arg[2].to_bytes(4, "little")))
         elif code == N["CONNECT"]:
             def connect():
                 s.settimeout(ms / 1000)

@@ -18,6 +18,7 @@ source ../../third_party/lwip/src/core/udp.c
 source ../../third_party/lwip/src/core/ipv4/dhcp.c
 source ../../third_party/lwip/src/core/ipv4/etharp.c
 source ../../third_party/lwip/src/core/ipv4/icmp.c
+source ../../third_party/lwip/src/core/ipv4/igmp.c
 source ../../third_party/lwip/src/core/ipv4/ip4.c
 source ../../third_party/lwip/src/core/ipv4/ip4_addr.c
 source ../../third_party/lwip/src/core/ipv4/ip4_frag.c

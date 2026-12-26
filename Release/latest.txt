@@ -1,8 +1,9 @@
-version 0.3.0
-build 643E60DB
-file os-0.3.0.bin
-size 5824192
-sha256 c04b58ac5f4a639e3aeaab4fa75ac571c818ee645ddb17523314be694effe5ca
-note First release on GitHub: from now on the OS updates itself from there.
-note The microSD card in the Tang is a disk of the OS, for reading and writing.
-note IDE disks are called Nemo HDD Master and Nemo HDD Slave.
+version 0.3.1
+build BE8414AE
+file os-0.3.1.bin
+size 5868544
+sha256 ebdcd26fceec8c4073253b66df0a0ddce575d2746a94a4f3fd4d044e610c7f66
+note The OS now takes its updates from git.andrew-lazarev.com, the author's own Git server, instead of GitHub.
+note Disks: only the disks that really exist are shown. A card put into the Evo or taken out is noticed within ten seconds.
+note Windows folders (SMB): the board answers by its name, \\OS31, and appears in the Network section of Windows Explorer.
+note Start: the new page "Running" lists the open windows - handy on a desktop without a panel.
