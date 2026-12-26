@@ -1,9 +1,6 @@
-version 0.3.1
-build BE8414AE
-file os-0.3.1.bin
+version 0.3.2
+build 5DA83636
+file os-0.3.2.bin
 size 5868544
-sha256 ebdcd26fceec8c4073253b66df0a0ddce575d2746a94a4f3fd4d044e610c7f66
-note The OS now takes its updates from git.andrew-lazarev.com, the author's own Git server, instead of GitHub.
-note Disks: only the disks that really exist are shown. A card put into the Evo or taken out is noticed within ten seconds.
-note Windows folders (SMB): the board answers by its name, \\OS31, and appears in the Network section of Windows Explorer.
-note Start: the new page "Running" lists the open windows - handy on a desktop without a panel.
+sha256 f6f85e0c53dd757514ee7756e0c535a7d897037d52c90b97a400c4438b17993f
+note The desktop without bars: program windows now cover the Start and Files buttons too. Start is in every right-click menu and on the Windows key.

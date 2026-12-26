@@ -141,6 +141,45 @@ class ShellTest(unittest.TestCase):
         d.settings.put("shell.garden", "/evo/none.txt")                                 # такого файла нет — обычный сад
         d.see("24.12.2026")
 
+    def test_windows_cover_the_widgets_without_panels(self) -> None:
+        """Сад без панелей: окно программы ложится поверх дока с «Пуском» и «Файлами». Сам док работает, пока открыт, а
+        из-под окна «Пуск» достают правой кнопкой мыши."""
+        d = self.start(settings={"shell_garden": "free"})
+        d.see("четверг, 24 декабря 2026")
+        d.tang.settle()
+        start = 48, 672                                                                 # кнопка «Пуск» в доке, внизу слева
+        d.hand.click(*start)
+        d.see("Начните печатать")
+        d.keyboard.press("esc")
+        d.see(hidden=["Начните печатать"])
+        client = host.Client("program", host.PROGRAM)
+        self.addCleanup(client.stop)
+        client.call(client.open("screen"), ABI["SCREEN_OPEN"], 1240, 640, data="Письмо".encode())       # закрывает почти весь экран
+        d.see("Письмо", hidden=["четверг, 24 декабря 2026"])
+        d.tang.settle()
+        d.hand.click(*start)                                                            # здесь теперь окно, а не «Пуск»
+        time.sleep(0.5)
+        d.see("Письмо", hidden=["Начните печатать"])
+        d.hand.click(*start, button=2)
+        d.see("Свернуть", "Закрыть", "Пуск")
+        d.click("Пуск")
+        d.see("Начните печатать", "Файлы")
+
+    def test_widgets_work_among_icons(self) -> None:
+        """Значков — на весь стол: лист с их столбиком стоит и под виджетами. Нажатие всё равно достаётся виджету."""
+        disks = {"evo": {"D": {f"файл{i:02}.txt": b"" for i in range(99)}}}
+        d = self.start(settings={"shell_garden": "free", "shell_folder": "/evo/D"}, disks=disks)
+        d.see("файл00", "четверг, 24 декабря 2026")
+        d.tang.settle()
+        seen = [place for i in range(99) if (place := d.tang.where(f"файл{i:02}"))]
+        self.assertGreater(max(x for x, _ in seen), 1100)                               # столбики дошли до часов и дока
+        d.click("четверг, 24 декабря 2026")
+        d.see("Декабрь 2026")                                                           # календарь
+        d.keyboard.press("esc")
+        d.see(hidden=["Декабрь 2026"])
+        d.hand.click(48, 672)
+        d.see("Начните печатать")
+
     def test_own_layout(self) -> None:
         garden = "# мой стол\nclock place=center date=yes floor=-1\npanel place=left long=yes room=yes size=60\n  start\n  watermelon\n  stretch\n  wifi\nfolder\n"
         d = self.start(settings={"shell_garden": "/evo/desk.txt"}, disks={"evo": {"desk.txt": garden.encode()}})

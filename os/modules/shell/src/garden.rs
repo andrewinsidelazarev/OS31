@@ -15,7 +15,7 @@
 //! Ребёнок лежит на родителе. Дети стоят в ряд, на полосе у левого или правого края — столбиком.
 //!
 //! Свойства корней: `place` — к какому краю или углу прижат; `margin` — сколько точек до края; `long=yes` — во всю длину края;
-//! `room=yes` — окна кончаются у него. У всех: `floor` — этаж (без него — как у родителя, у корня 1, у значков −1), `over=yes` — видно и
+//! `room=yes` — окна кончаются у него. У всех: `floor` — этаж (без него — как у родителя, у корня 1, у значков −2), `over=yes` — видно и
 //! поверх приложения на весь экран.
 use os::{abi::SCREEN_FLOOR_FULL, alloc::vec::Vec, screen::Rect};
 
@@ -116,7 +116,10 @@ impl<'a> Garden<'a> {
             branch.retain(|&(deep, _)| deep < indent);
             let parent = branch.last().map(|&(_, plant)| plant).filter(|&plant| plants[plant].kind == Kind::Panel);
             let mut plant = Plant { kind, line, parent, children: Vec::new(), floor: 0 };
-            let own = if kind == Kind::Folder { -1 } else { 1 };
+            // Значки — ниже всех виджетов, выше только обоев. Лист со столбиком значков — во всю высоту стола, и мышь
+            // достаётся ему везде, где он стоит, а не только на самих значках. Виджет «под окнами» (floor=-1) на одном
+            // с ним этаже оказался бы под листом: видно его, а нажать нельзя.
+            let own = if kind == Kind::Folder { -2 } else { 1 };
             plant.floor =
                 plant.number("floor", parent.map_or(own, |parent| plants[parent].floor)).clamp(1 - SCREEN_FLOOR_FULL as i32, 2 * SCREEN_FLOOR_FULL as i32 - 1);
             if plant.floor == 0 {
