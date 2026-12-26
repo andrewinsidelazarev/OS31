@@ -30,7 +30,7 @@ pub fn disks(p: &mut Page) {
     p.head("disks.all");
     for (volume, space) in &facts.volumes {
         let path = format!("/{}", volume.name);
-        let title = disk_title(words, &path, if path.starts_with("/evo") { "" } else { &volume.label });
+        let title = disk_title(words, &path, &volume.label);
         let about = match space {
             Some((all, free)) => format!("/{} · {} {} {} {}", volume.name, words.say("disk.free"), size(words, *free), words.say("disk.of"), size(words, *all)),
             None => format!("/{}", volume.name),

@@ -4,6 +4,7 @@ disks Dischi
 disk.sys Disco dell’OS
 disk.evo Scheda Evo
 disk.part part.
+disk.tang Scheda Tang
 two Due pannelli
 one Un pannello
 name Nome

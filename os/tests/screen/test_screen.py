@@ -42,7 +42,10 @@ class ScreenTest(unittest.TestCase):
         self.fail("не дождались; на экране:\n" + "\n".join(self.tang.lines()) + "\nна Evo:\n" + "\n".join(self.evo.rows()))
 
     def test_boot_to_the_console(self) -> None:
-        self.start(loads=1.0)                                                           # как у настоящей: строки загрузки на Evo успевают появиться
+        found = "Tang found, 20.0 MHz; loading the OS core"
+        self.start(loads=600)                                                           # ядро грузится, пока строки загрузки не дойдут до Evo
+        self.evo.wait(lambda rows: found in rows and self.tang.dark_until > time.monotonic())
+        self.tang.dark_until = 0
         lines = self.wait(PROMPT)
         self.assertEqual(lines[:2], ["Console", "OS31"])
         self.assertEqual((self.tang.core, self.tang.booted, self.tang.monitor), (OS_CORE, 1, True))
@@ -50,7 +53,7 @@ class ScreenTest(unittest.TestCase):
         # На экране Evo — только строки загрузки; консоли там нет.
         # «Ищу Tang» здесь живёт миллисекунды: нашлась раньше, чем строку успели написать, — её и не будет.
         rows = [r for r in self.evo.rows() if r]
-        self.assertEqual([r for r in rows if r != "looking for Tang"], ["OS31", "ESP32-S31 found", "Tang found, 20.0 MHz; loading the OS core"])
+        self.assertEqual([r for r in rows if r != "looking for Tang"], ["OS31", "ESP32-S31 found", found])
         self.assertIn(rows.index("looking for Tang") if "looking for Tang" in rows else 2, (2,))
 
     def test_typing_goes_to_the_window(self) -> None:

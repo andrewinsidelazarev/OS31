@@ -36,6 +36,7 @@ days g
 disk.sys Disco dell'OS
 disk.evo Scheda Evo
 disk.part part.
+disk.tang Scheda Tang
 keep Lasciare così?
 keep? Se l'immagine o la rete è sparita, basta aspettare.
 keep.left Torna da solo tra

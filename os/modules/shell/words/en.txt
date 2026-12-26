@@ -17,6 +17,7 @@ kind.set setting
 disk.sys OS disk
 disk.evo Evo card
 disk.part partition
+disk.tang Tang card
 menu.open Open
 menu.files Open in Files
 menu.refresh Refresh

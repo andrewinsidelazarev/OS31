@@ -36,6 +36,7 @@ days д
 disk.sys Диск ОС
 disk.evo Карта Evo
 disk.part раздел
+disk.tang Карта Tang
 keep Оставить так?
 keep? Если картинка или сеть пропала, просто подождите.
 keep.left Вернётся само через

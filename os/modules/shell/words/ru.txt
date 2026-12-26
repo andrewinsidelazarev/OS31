@@ -17,6 +17,7 @@ kind.set настройка
 disk.sys Диск ОС
 disk.evo Карта Evo
 disk.part раздел
+disk.tang Карта Tang
 menu.open Открыть
 menu.files Открыть в «Файлах»
 menu.refresh Обновить

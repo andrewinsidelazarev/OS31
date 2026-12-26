@@ -4,6 +4,7 @@ disks Disks
 disk.sys OS disk
 disk.evo Evo card
 disk.part partition
+disk.tang Tang card
 two Two panels
 one One panel
 name Name

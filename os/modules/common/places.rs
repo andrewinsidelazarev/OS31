@@ -1,6 +1,6 @@
 //! Диски и папки, как их видит человек: значок, имя, порядок. Общее для рабочего стола и «Файлов».
 //!
-//! Словам программы нужны ключи `disk.sys`, `disk.evo` и `disk.part`, а описанию модуля — `wants evo 1.1`.
+//! Словам программы нужны ключи `disk.sys`, `disk.evo`, `disk.part` и `disk.tang`, а описанию модуля — `wants evo 1.1`.
 use core::sync::atomic::{AtomicU32, Ordering};
 use os::{
     Result,
@@ -71,43 +71,56 @@ pub fn volumes(files: &Files) -> Vec<Volume> {
     }
     found
 }
-/// Диск Evo, на котором лежит том `path`, и номер раздела, если он не первый: `/evo-nemo1-p2` — это Nemo Master и 2.
-fn evo_disk(path: &str) -> Option<(u32, Option<&str>)> {
-    let (disk, part) = match path.rsplit_once("-p") {
+/// Диск, на котором лежит том `path`, и номер раздела, если он не первый: `/evo-nemo1-p2` — это `/evo-nemo1` и 2.
+fn disk_and_part(path: &str) -> (&str, Option<&str>) {
+    match path.rsplit_once("-p") {
         Some((disk, part)) if part.parse::<u32>().is_ok() => (disk, Some(part)),
         _ => (path, None),
-    };
-    let names = [("/evo-sd1", EVO_SD), ("/evo-sd2", EVO_SD2), ("/evo-nemo1", EVO_NEMO_MASTER), ("/evo-nemo2", EVO_NEMO_SLAVE)];
-    let more = [("/evo", BOOT.load(Ordering::Acquire)), ("/evo-smuc1", EVO_SMUC_MASTER), ("/evo-smuc2", EVO_SMUC_SLAVE)];
-    names.iter().chain(&more).find(|(name, _)| *name == disk).map(|(_, device)| (*device, part))
+    }
+}
+/// Который это диск Evo.
+fn evo_disk(disk: &str) -> Option<u32> {
+    Some(match disk {
+        "/evo" => BOOT.load(Ordering::Acquire),
+        "/evo-sd1" => EVO_SD,
+        "/evo-sd2" => EVO_SD2,
+        "/evo-nemo1" => EVO_NEMO_MASTER,
+        "/evo-nemo2" => EVO_NEMO_SLAVE,
+        "/evo-smuc1" => EVO_SMUC_MASTER,
+        "/evo-smuc2" => EVO_SMUC_SLAVE,
+        _ => return None,
+    })
 }
 pub fn disk_icon(path: &str) -> Icon {
-    match evo_disk(path) {
-        Some((EVO_SD | EVO_SD2, _)) => &icons::SD,
+    let (disk, _) = disk_and_part(path);
+    match evo_disk(disk) {
+        Some(EVO_SD | EVO_SD2) => &icons::SD,
         Some(_) => &icons::HDD,
-        None if path == "/sys" => &icons::CHIP,
-        None if path.starts_with("/usb") => &icons::USB,
+        None if disk == "/sys" => &icons::CHIP,
+        None if disk.starts_with("/usb") => &icons::USB,
         None => &icons::SD,
     }
 }
-/// Как назвать диск: `path` — его путь, `/evo`. Жёсткие диски Evo называются так, как их зовут на самой Evo, на любом языке.
+/// Как назвать диск: `path` — его путь, `/evo`. Свои диски Evo и Tang зовутся тем, что они есть, жёсткие — так, как их зовут на самой
+/// Evo, на любом языке. Метка говорит об остальных: их приносят и уносят.
 pub fn disk_title(words: &Words, path: &str, label: &str) -> String {
-    if path == "/sys" {
-        return words.say("disk.sys").into();
-    }
-    if !label.is_empty() {
-        return label.into();
-    }
-    let Some((device, part)) = evo_disk(path) else { return path[1..].into() };
-    let title = match device {
-        EVO_NEMO_MASTER => "Nemo HDD Master".into(),
-        EVO_NEMO_SLAVE => "Nemo HDD Slave".into(),
-        EVO_SMUC_MASTER => "SMUC HDD Master".into(),
-        EVO_SMUC_SLAVE => "SMUC HDD Slave".into(),
-        EVO_SD2 => format!("{} 2", words.say("disk.evo")),
-        _ => String::from(words.say("disk.evo")),
+    let (disk, part) = disk_and_part(path);
+    let title = match (disk, evo_disk(disk)) {
+        ("/sys", _) => words.say("disk.sys").into(),
+        ("/tang", _) => words.say("disk.tang").into(),
+        (_, Some(EVO_NEMO_MASTER)) => "Nemo HDD Master".into(),
+        (_, Some(EVO_NEMO_SLAVE)) => "Nemo HDD Slave".into(),
+        (_, Some(EVO_SMUC_MASTER)) => "SMUC HDD Master".into(),
+        (_, Some(EVO_SMUC_SLAVE)) => "SMUC HDD Slave".into(),
+        (_, Some(EVO_SD2)) => format!("{} 2", words.say("disk.evo")),
+        (_, Some(_)) => String::from(words.say("disk.evo")),
+        _ if !label.is_empty() => return label.into(),
+        _ => disk[1..].into(),
     };
-    part.map_or(title.clone(), |part| format!("{title}, {} {part}", words.say("disk.part")))
+    match part {
+        Some(part) => format!("{title}, {} {part}", words.say("disk.part")),
+        None => title,
+    }
 }
 
 /// Диски, которые можно открыть. `system` — и диск самой ОС: человеку он ни к чему, поэтому обычно его не видно.

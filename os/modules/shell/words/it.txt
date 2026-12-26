@@ -17,6 +17,7 @@ kind.set impostazione
 disk.sys Disco dell’OS
 disk.evo Scheda Evo
 disk.part part.
+disk.tang Scheda Tang
 menu.open Apri
 menu.files Apri in File
 menu.refresh Aggiorna

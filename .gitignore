@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 target/
+Cargo.lock
 
 # Коды плат, которые запомнил os/tools/send.ps1
 os/tools/send.codes

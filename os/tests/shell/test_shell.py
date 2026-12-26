@@ -107,9 +107,9 @@ class ShellTest(unittest.TestCase):
 
     def test_evo_disks_are_named_by_what_they_are(self) -> None:
         """Загрузочный диск — всегда /evo, поэтому карта это или жёсткий диск, видно только по устройству."""
-        disks = {name: {} for name in ("evo", "evo_p2", "evo_sd1", "evo_sd2", "evo_nemo2", "evo_smuc1", "evo_smuc2_p3")}
+        disks = {name: {} for name in ("evo", "evo_p2", "evo_sd1", "evo_sd2", "evo_nemo2", "evo_smuc1", "evo_smuc2_p3", "tang")}
         d = self.start(disks=disks, boot=ABI["EVO_NEMO_MASTER"])
-        lines = " ".join(d.see("Nemo HDD", "Master", "Slave", "SMUC HDD", "Карта Evo 2", "раздел 2", "раздел 3"))
+        lines = " ".join(d.see("Nemo HDD", "Master", "Slave", "SMUC HDD", "Карта Evo 2", "раздел 2", "раздел 3", "Карта Tang"))
         found = [lines.count(name) for name in ("Nemo HDD", "SMUC HDD", "Master", "Slave", "Карта Evo", "раздел", "evo-", "…")]
         self.assertEqual(found, [3, 2, 3, 2, 2, 2, 0, 0], lines)                        # подписи — в две строки, но целиком
 

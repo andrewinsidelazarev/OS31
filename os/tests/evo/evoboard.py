@@ -7,7 +7,7 @@
 повторяет их на настоящей линии вторым контроллером SPI. Провода между выводами не нужны.
 
   tools/app.ps1 "tests/programs/Test app"
-  tools/build.ps1 -Extra tests/evo/modules -Without console,tang,evogame -Board <плата> -Flash
+  tools/build.ps1 -Extra tests/evo/modules -Without console,tang,tangdisk,evogame -Board <плата> -Flash
   python evoboard.py [--port COM15] [--log файл] [--lose 0.05] [--noise 0.00001] [--garbage 1000]
 
 --lose — доля команд «конец блока», которые не дойдут до платы, --noise — доля испорченных байтов. --garbage — сколько

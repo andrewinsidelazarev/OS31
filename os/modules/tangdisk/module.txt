@@ -1,0 +1,12 @@
+name tangdisk
+about Карта microSD в Tang
+kind service
+version 0.1.0
+needs tang.link 1.2
+needs files 2.0
+right disk.source
+memory 1M
+stack 12K
+priority 6
+start boot
+restart always

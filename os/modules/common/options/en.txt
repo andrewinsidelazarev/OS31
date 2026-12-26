@@ -36,6 +36,7 @@ days d
 disk.sys OS disk
 disk.evo Evo card
 disk.part partition
+disk.tang Tang card
 keep Keep it this way?
 keep? If the picture or the network is gone, just wait.
 keep.left Goes back by itself in

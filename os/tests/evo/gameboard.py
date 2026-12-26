@@ -2,7 +2,7 @@
 
 Память, окна, порты и регистры у первой команды игры сверяются так же, как в test_run.py.
 
-  tools/build.ps1 -Extra <копия tests/evo/modules, путь без пробелов> -Without console,tang,evocheck -Flash
+  tools/build.ps1 -Extra <копия tests/evo/modules, путь без пробелов> -Without console,tang,tangdisk,evocheck -Flash
   python gameboard.py [--port COM15] [--lose 0.05] [--noise 0.00001] [проверка…]
 """
 import argparse

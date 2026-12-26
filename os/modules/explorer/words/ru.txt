@@ -4,6 +4,7 @@ disks Диски
 disk.sys Диск ОС
 disk.evo Карта Evo
 disk.part раздел
+disk.tang Карта Tang
 two Две панели
 one Одна панель
 name Имя

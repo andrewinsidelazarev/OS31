@@ -1,5 +1,5 @@
 name tang
 about Линия LINK: провод к ПЛИС Tang
 kind driver
-version 0.2.0
-provides tang.link 1.1
+version 0.3.0
+provides tang.link 1.2

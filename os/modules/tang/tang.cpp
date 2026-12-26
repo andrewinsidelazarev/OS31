@@ -166,8 +166,10 @@ int handle(void*, const os_request* request, os_driver_call* call) {
     return OS_OK;
   }
   if (request->kind == OS_KIND_PROGRAM) return OS_E_DENIED;
-  uint32_t nobody = 0;
-  if (!__atomic_compare_exchange_n(&owner, &nobody, request->client, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) && nobody != request->client) return OS_E_DENIED;
+  if (request->code == TANG_POWERED || request->code == TANG_CLOCK) {  // настраивает линию один, а пользуются ею все
+    uint32_t nobody = 0;
+    if (!__atomic_compare_exchange_n(&owner, &nobody, request->client, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) && nobody != request->client) return OS_E_DENIED;
+  }
   xSemaphoreTake(busy, portMAX_DELAY);
   const int status = serve(request, call);
   xSemaphoreGive(busy);
@@ -186,7 +188,7 @@ extern "C" int driver_start() {
   host = os_driver_board("evo.spi") == 3 ? SPI2_HOST : SPI3_HOST;  // контроллеров два, один занят связью с Evo
   busy = xSemaphoreCreateMutex();
   sending = static_cast<uint32_t*>(heap_caps_aligned_alloc(64, burst * 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
-  receiving = static_cast<uint32_t*>(heap_caps_aligned_alloc(64, 64, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+  receiving = static_cast<uint32_t*>(heap_caps_aligned_alloc(64, TANG_READ_WORDS * 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
   if (!busy || !sending || !receiving) return OS_E_NO_MEMORY;
   if (!attach()) return OS_E_IO;
   return os_driver_provide("tang.link", handle, nullptr);
