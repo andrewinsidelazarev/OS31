@@ -8,7 +8,10 @@
      Первой строкой в описание встаёт «abi N»: по ней более старая ОС поймёт, что модуль сделан не для неё;
   4. файлы модулей складываются в пакет, который ядро читает из раздела mods0;
   5. ядро и пакет вместе — выпуск os.bin, которым ОС обновляют (abi/release.h). Версия — в файле VERSION. Рядом —
-     latest.txt, описание выпуска для сервера: по нему ОС узнаёт, что вышла новая версия.
+     latest.txt, описание выпуска для сервера: по нему ОС узнаёт, что вышла новая версия. Что нового — в файле NOTES,
+     по-английски: эти строки ОС показывает рядом с номером версии.
+
+С ключом --publish выпуск ложится ещё и в папку Release репозитория: оттуда, с GitHub, его берут платы.
 
 С ключом --app вместо этого собирается одно приложение для диска — папка «Имя.app» (см. app.ps1).
 """
@@ -190,7 +193,7 @@ def pack(files, target, version, kernel):
     target.write_bytes(whole)
     return whole, build
 
-def release(kernel, modules, version, build, target):
+def release(kernel, modules, version, build, target, notes=()):
     """Файл выпуска: заголовок struct os_release (abi/release.h) и части. Ядро — последним: без него новая копия не запустится."""
     if len(kernel) > KERNEL_LIMIT: sys.exit("ядро не помещается в свой раздел")
     parts = [(b"modules", modules), (b"kernel", kernel)]
@@ -198,7 +201,16 @@ def release(kernel, modules, version, build, target):
     head = (struct.pack("<8sII12s24sII", b"VDAC4OS\0", 1, 1, b"esp32s31", version.encode(), build, len(parts)) + table).ljust(508, b"\0")
     whole = head + struct.pack("<I", zlib.crc32(head)) + b"".join(body for _, body in parts)
     target.write_bytes(whole)
-    target.with_name("latest.txt").write_text(f"version {version}\nbuild {build:08X}\nfile os-{version}.bin\nsize {len(whole)}\nsha256 {hashlib.sha256(whole).hexdigest()}\n", "utf-8", newline="\n")
+    target.with_name("latest.txt").write_text(f"version {version}\nbuild {build:08X}\nfile os-{version}.bin\nsize {len(whole)}\nsha256 {hashlib.sha256(whole).hexdigest()}\n" + "".join(f"note {n}\n" for n in notes), "utf-8", newline="\n")
+
+def publish(version):
+    """Положить выпуск в репозиторий. Имя файла — с версией: плата, у которой описание ещё прежнее, не получит чужой файл."""
+    folder = HOME.parent / "Release"
+    folder.mkdir(exist_ok=True)
+    for old in folder.glob("os-*.bin"): old.unlink()
+    shutil.copyfile(STAGE / "os.bin", folder / f"os-{version}.bin")
+    shutil.copyfile(STAGE / "latest.txt", folder / "latest.txt")
+    print(f"выпуск — в {folder}")
 
 def console(port, seconds, stop, log):
     """Перезапустить плату и читать её консоль USB до строки stop."""
@@ -268,9 +280,13 @@ def main():
     parser.add_argument("--without", default="", help="каких модулей в пакет не класть, через запятую")
     parser.add_argument("--board", help="записать на плату её описание: имя файла из boards без .txt")
     parser.add_argument("--version", default=(HOME / "VERSION").read_text(encoding="ascii").strip(), help="другая версия — для проверки обновления")
+    parser.add_argument("--publish", action="store_true", help="положить выпуск в папку Release репозитория")
     parser.add_argument("--port", default="COM15"); parser.add_argument("--run", type=int, default=0); parser.add_argument("--stop", default="=== DONE")
     options = parser.parse_args()
     started = time.time()
+    if options.publish and (options.test or options.extra or options.without): sys.exit("выпуск — только полный набор модулей и без проверочных: --publish не вместе с --test, --extra и --without")
+    notes = (HOME / "NOTES").read_text(encoding="ascii").splitlines()
+    if len("\n".join(notes)) > 999: sys.exit("NOTES длиннее 999 букв: ОС показала бы их не до конца")  # struct update_offer
     rust_abi.update(HOME)
     sync()
     if options.app: return build_app(options.app, options.out)
@@ -286,7 +302,8 @@ def main():
     if not re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}", options.version): sys.exit("версия — три числа через точку, например 0.2.0")
     core = (kernel / "kernel.bin").read_bytes()
     whole, build = pack(ready, STAGE / "mods0.bin", options.version, core)
-    release(core, whole, options.version, build, STAGE / "os.bin")
+    release(core, whole, options.version, build, STAGE / "os.bin", notes)
+    if options.publish: publish(options.version)
     print(f"ОС {options.version}, сборка {build:08X}: ядро {len(core)} байт, модулей {len(ready)}, пакет {len(whole)} байт, {time.time() - started:.0f} с")
     if options.flash:
         extra = []

@@ -15,7 +15,7 @@ sys.path[:0] = [str(HERE)]
 
 from bench import (ABI, E, FAILED, N, OsError, Pc, RUNNING, S, U, WAITING, UpdateTest, advance, host, make_parts, make_release)   # noqa: E402
 
-SOURCE = "raw.githubusercontent.com/andrewinsidelazarev/VDAC4/main/ESP32%20S31%20N32R32/Release/"
+SOURCE = "raw.githubusercontent.com/andrewinsidelazarev/OS31/main/Release/"
 
 
 class LanTest(UpdateTest):
@@ -303,11 +303,11 @@ class ServerTest(UpdateTest):
         sys.path.remove(str(tools))
         modules, kernel, number = make_parts("0.4.0", 9)
         with tempfile.TemporaryDirectory() as folder:
-            build.release(kernel, modules, "0.4.0", number, Path(folder) / "os.bin")
+            build.release(kernel, modules, "0.4.0", number, Path(folder) / "os.bin", ["Faster network", "Second line"])
             release = (Path(folder) / "os.bin").read_bytes()
             self.web.pages[SOURCE + "latest.txt"] = 200, (Path(folder) / "latest.txt").read_bytes()
         self.web.pages[SOURCE + "os-0.4.0.bin"] = 200, release
-        self.assertEqual(self.check(), (1, "0.4.0", number, len(release), ""))
+        self.assertEqual(self.check(), (1, "0.4.0", number, len(release), "Faster network\nSecond line"))
         self.call("INSTALL")
         self.wait_restart()
 

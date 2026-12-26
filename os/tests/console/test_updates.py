@@ -13,7 +13,7 @@ from host import Module                                                         
 import hashlib                                                                          # noqa: E402
 
 PROMPT = "os31> "
-FOLDER = "raw.githubusercontent.com/andrewinsidelazarev/VDAC4/main/ESP32%20S31%20N32R32/Release/"
+FOLDER = "raw.githubusercontent.com/andrewinsidelazarev/OS31/main/Release/"
 
 
 class ConsoleUpdateTest(UpdateTest):

@@ -9,7 +9,7 @@
 
 namespace {
 
-constexpr char default_source[] = "https://raw.githubusercontent.com/andrewinsidelazarev/VDAC4/main/ESP32%20S31%20N32R32/Release/latest.txt";
+constexpr char default_source[] = "https://raw.githubusercontent.com/andrewinsidelazarev/OS31/main/Release/latest.txt";
 constexpr uint32_t connect_ms = 45000, silence_ms = 20000;
 constexpr int redirect_limit = 5, retry_limit = 5;
 
