@@ -1,0 +1,23 @@
+title Video (scheda)
+playlist Elenco di riproduzione
+folder Cartella attuale
+library Raccolta video
+absent Elenco non disponibile
+looking Ricerca video…
+none Nessun video riproducibile
+keys Enter per aprire    Tab per cambiare    Esc per tornare
+empty Premi Invio per scegliere un video dalla raccolta
+loading Apertura video…
+damaged File danneggiato o incompleto
+index Manca l’indice di ricerca del file
+codec Il file AVI richiede MJPEG con audio MP3 o PCM VDAC2
+memory Memoria insufficiente
+missing File o disco non disponibile
+retry Premi spazio per riprovare
+pause Pausa
+play Riprendi
+replay Riproduci
+mute Muto
+silent Senza audio
+output Uscita audio
+output.dac DAC VDAC4
