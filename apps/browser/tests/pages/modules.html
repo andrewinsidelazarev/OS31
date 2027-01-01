@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Модули JavaScript</title>
+<!-- Страница исполняет modules/main.js и показывает всё, что он напечатал. То же самое печатает `run -m tests/pages/modules/main.js`. -->
+<pre id="out"></pre>
+<script>
+  const write = console.log;
+  console.log = (...parts) => { write(...parts); out.textContent += parts.join(" ") + "\n"; };
+  addEventListener("error", event => console.log("error:", event.message));
+</script>
+<script type="importmap">{"imports": {"lib": "./modules/lazy.js", "all/": "./modules/"}}</script>
+<script type="module">
+  import name, { sum } from "lib";
+  import { deep } from "all/three.js";
+  console.log("inline", name, sum(1, 1), deep, document.currentScript, import.meta.url.split("/").pop());
+</script>
+<script type="module" src="modules/main.js" onload="console.log('loaded')"></script>
+<script type="module" src="modules/broken.js" onerror="console.log('no event')" onload="console.log('broken: load')"></script>
+<script type="module" src="modules/missing.js" onerror="console.log('missing: error')"></script>
+<script type="module" src="data:text/javascript,console.log('data',this)"></script>
+<script>import("./modules/lazy.js").then(all => console.log("classic", all.default)); console.log("first");</script>
+<script nomodule>console.log("never");</script>

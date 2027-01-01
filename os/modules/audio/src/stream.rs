@@ -1,9 +1,12 @@
 //! Поток одной программы: её запас отсчётов и как они превращаются в кадры выхода.
-use crate::resample::{Filter, Frame};
+use crate::{
+    even::Even,
+    resample::{Filter, Frame},
+};
 use os::{
     Error, Request, Result, Sender,
     abi::*,
-    alloc::{string::String, sync::Arc, vec, vec::Vec},
+    alloc::{boxed::Box, string::String, sync::Arc, vec::Vec},
 };
 
 /// Столько кадров звук нарастает и стихает, когда его прерывают на полуслове: иначе был бы щелчок.
@@ -45,6 +48,9 @@ pub struct Stream {
     pub from: String,
     pub title: String,
     pub events: Option<Sender>,
+    /// На какой выход программа просила отдавать звук: постоянное имя, пусто — куда весь звук ОС. И куда он идёт на самом деле: номер.
+    pub wish: String,
+    pub place: u32,
     pub rate: u32,
     pub format: u32,
     /// Байтов в кадре.
@@ -61,6 +67,8 @@ pub struct Stream {
     pub level: u32,
     pub program: u32,
     gain: f32,
+    /// Нормализатор, если программа о нём сказала.
+    even: Option<Box<Even>>,
 
     /// Кадры, вынутые из запаса: соседи нынешнего места.
     near: Vec<Frame>,
@@ -101,8 +109,12 @@ impl Stream {
             return Err(Error::BAD_VALUE);
         }
         let frame = if format & AUDIO_MONO != 0 { size } else { size * 2 };
-        let ms = if ms == 0 { 200 } else { ms.clamp(20, 1000) };
+        let ms = if ms == 0 { 200 } else { ms.clamp(20, 1500) };
         let frames = (rate as usize * ms as usize / 1000).min(Stream::LARGEST / frame);
+        // Не хватило памяти — откажем этой программе, а остальные играют дальше.
+        let mut data = Vec::new();
+        data.try_reserve_exact(frames * frame).map_err(|_| Error::NO_MEMORY)?;
+        data.resize(frames * frame, 0);
         Ok(Stream {
             number: 0,
             client: 0,
@@ -110,16 +122,19 @@ impl Stream {
             from: String::new(),
             title: String::new(),
             events: None,
+            wish: String::new(),
+            place: 0,
             rate,
             format,
             frame,
-            ring: Ring { data: vec![0; frames * frame], start: 0, used: 0 },
+            ring: Ring { data, start: 0, used: 0 },
             state: AUDIO_WAITS,
             since: None,
             broken: format & AUDIO_LIVE != 0,
             level: 100,
             program: 100,
             gain: 1.0,
+            even: None,
             near: Vec::new(),
             part: 0,
             step: 1 << 32,
@@ -134,8 +149,10 @@ impl Stream {
             drains: Vec::new(),
         })
     }
-    /// Больше запаса не бывает, байтов.
-    pub const LARGEST: usize = 256 * 1024;
+    /// Больше запаса не бывает, байтов: полторы секунды самого частого вида, 44100 Гц по восемь байтов на кадр.
+    pub const LARGEST: usize = 512 * 1024;
+    /// С таким запасом уже начинаем, мс: ждать большего — значит начинать песню позже, а остальное накопится на ходу.
+    const START: usize = 400;
 
     pub fn size(&self) -> usize {
         self.ring.data.len()
@@ -163,6 +180,10 @@ impl Stream {
     /// Столько кадров в `near` уже прозвучало: они — соседи слева.
     fn before(&self) -> usize {
         self.filter.as_ref().map_or(0, |filter| filter.size / 2 - 1)
+    }
+    /// Сколько кадров в `near` пришло от программы: пройденные, которые ещё нужны фильтру слева, и те, до которых очередь не дошла.
+    fn real(&self) -> usize {
+        self.before() + (self.taken - self.passed) as usize
     }
     /// Через сколько мс прозвучит кадр, который пришлют следующим. `wait` — через сколько мкс прозвучит тот, что сейчас уйдёт выходу.
     pub fn ahead(&self, wait: u64) -> u32 {
@@ -212,11 +233,56 @@ impl Stream {
     }
     /// Пора играть: накопилась половина запаса или больше ждать незачем.
     pub fn ready(&self, now: u64) -> bool {
-        let half = (self.ring.data.len() / 2).max(self.rate as usize * self.frame / 50).min(self.ring.data.len());
+        let second = self.rate as usize * self.frame;
+        let most = if self.live() { usize::MAX } else { second * Stream::START / 1000 }; // эфиру нужна ровно половина: по ней он сверяет часы
+        let half = (self.ring.data.len() / 2).min(most).max(second / 50).min(self.ring.data.len());
         self.state == AUDIO_WAITS
             && self.since.is_some_and(|since| self.ring.used >= half || !self.drains.is_empty() || !self.live() && now >= since + Stream::PATIENCE)
     }
     pub const PATIENCE: u64 = 20_000;
+
+    // ---- Нормализатор ----
+
+    /// Включить или выключить; `flags` — `AUDIO_EVEN_...`. Меряет он и выключенный: включат — громкость песни уже известна.
+    pub fn level_out(&mut self, on: bool, flags: u32) {
+        let late = self.waiting.as_ref().map_or(0, |(request, done)| request.in_size() - done);
+        let end = self.taken + ((self.ring.used + late) / self.frame) as u64;
+        let even = self.even.get_or_insert_with(|| Box::new(Even::new(self.rate, self.taken)));
+        even.turn(on);
+        if flags & AUDIO_EVEN_SONG != 0 {
+            even.song(end, flags & AUDIO_EVEN_READY != 0);
+        }
+    }
+    /// На сколько дБ он меняет громкость сейчас.
+    pub fn evened(&self) -> f32 {
+        self.even.as_ref().map_or(0.0, |even| even.gain())
+    }
+    /// Измерить присланное, которое ещё не звучало. За один раз — понемногу, чтобы не задержать звук, но вчетверо быстрее, чем оно играет;
+    /// `count` кадров выхода прозвучат сейчас, `sound` — место для работы.
+    fn look(&mut self, count: usize, sound: &mut Vec<Frame>) {
+        let Some(even) = &mut self.even else { return };
+        if even.measured < self.taken {
+            even.skip(self.taken); // звук перескочил вперёд
+        }
+        let first = self.rate as usize * Stream::START / 1000;
+        let most = if even.measured == self.taken { first } else { ((count as u64 * self.step >> 32) as usize + 16) * 4 };
+        let done = (even.measured - self.taken) as usize;
+        let mut left = (self.ring.used / self.frame).saturating_sub(done).min(most);
+        while left > 0 {
+            let at = (self.ring.start + (even.measured - self.taken) as usize * self.frame) % self.ring.data.len();
+            let piece = left.min((self.ring.data.len() - at) / self.frame).min(256);
+            sound.clear();
+            decode(self.format, &self.ring.data[at..at + piece * self.frame], sound);
+            even.measure(sound);
+            left -= piece;
+        }
+    }
+    /// Кадры потока с `at` — с ровной громкостью.
+    fn smooth(&mut self, sound: &mut [Frame], at: u64) {
+        if let Some(even) = &mut self.even {
+            even.apply(sound, at, self.tuned);
+        }
+    }
 
     // ---- Отдача ----
 
@@ -231,6 +297,7 @@ impl Stream {
         self.filter =
             (self.rate != rate || self.live()).then(|| filter(self.rate as f32 / rate as f32, if self.rate < 40_000 && self.rate < rate { 0.94 } else { 1.0 }));
         self.near.resize(self.before(), [0.0; 2]); // до начала звука была тишина
+        self.passed = self.taken; // кадры, что лежали в прежнем фильтре, уже не прозвучат: иначе счёт никогда не дошёл бы до конца песни
     }
     /// Вынуть из запаса до `count` кадров.
     fn take(&mut self, count: usize) {
@@ -262,10 +329,15 @@ impl Stream {
             self.drift += (self.queued() as f32 - half - self.drift) * (out.len() as f32 / 65536.0).min(1.0);
             step = step.saturating_add_signed((step as f32 * 0.005 * (self.drift / half).clamp(-1.0, 1.0)) as i64);
         }
+        if self.ring.used > 0 {
+            self.near.truncate(self.real()); // звук продолжается: тишина, что стояла после прежнего конца, не нужна
+        }
         let end = u64::from(self.part) + step * (out.len() as u64 - 1);
         self.take(((end >> 32) as usize + filter.size).saturating_sub(self.near.len()));
-        if self.ring.used == 0 && !self.drains.is_empty() {
-            self.near.resize(self.near.len() + filter.size / 2, [0.0; 2]); // после последнего кадра — тишина
+        if self.ring.used == 0 && self.passed < self.taken {
+            // После последнего кадра — тишина. Без неё конец песни остался бы в фильтре: он ждёт соседей справа, а их не будет. Счёт прозвучавшего
+            // не дошёл бы до конца, и проигрыватель ждал бы его вечно, вместо того чтобы начать следующую песню.
+            self.near.resize(self.real() + filter.size / 2, [0.0; 2]);
         }
         let (mut place, mut count) = (u64::from(self.part), 0);
         for new in out.iter_mut() {
@@ -285,9 +357,12 @@ impl Stream {
     }
     /// Прибавить свои кадры к общей сумме. `false` — играть больше нечего.
     pub fn play(&mut self, sum: &mut [Frame], spare: &mut Vec<Frame>) -> bool {
+        self.look(sum.len(), spare);
         spare.clear();
         spare.resize(sum.len(), [0.0; 2]);
+        let at = self.passed;
         let count = self.render(spare);
+        self.smooth(&mut spare[..count], at);
         let short = count < sum.len();
         if core::mem::take(&mut self.broken) {
             ramp(&mut spare[..count.min(FADE)], 0.0, 1.0);
@@ -317,7 +392,9 @@ impl Stream {
     pub fn cut(&mut self, tail: &mut [Frame; FADE]) {
         if self.state == AUDIO_PLAYS && !self.broken {
             let mut last = [[0.0; 2]; FADE];
+            let at = self.passed;
             let count = self.render(&mut last);
+            self.smooth(&mut last[..count], at);
             ramp(&mut last[..count], 1.0, 0.0);
             self.add(&last[..count], tail);
             self.broken = true;
@@ -348,6 +425,9 @@ impl Stream {
         self.since = None;
         (self.taken, self.passed) = (0, 0);
         self.drift = 0.0;
+        if let Some(even) = &mut self.even {
+            even.forget();
+        }
         if self.state == AUDIO_PLAYS {
             self.state = AUDIO_WAITS;
         }

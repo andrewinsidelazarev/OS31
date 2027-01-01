@@ -2,7 +2,8 @@
 //! ключи остаются как были. Читают этот файл прошивка ESP32-S3 (`Firmware/src/config.cpp`) и программы Evo, поэтому правила — её:
 //! строка — `ключ: значение`, комментарий начинается с `;` или `#`, из повторов ключа действует последний, а крайние пробелы
 //! значения сохраняются, только если оно в кавычках.
-use os::alloc::vec::Vec;
+use core::ops::{Deref, DerefMut};
+use os::{alloc::vec::Vec, wipe};
 
 /// Столько файла читает прошивка S3, столько букв в строке и столько ключей.
 pub const LIMIT: usize = 1024;
@@ -36,11 +37,35 @@ fn eol(byte: &u8) -> bool {
     matches!(byte, b'\r' | b'\n')
 }
 
-pub struct Ini(Vec<u8>);
+/// Текст, в котором есть пароль Wi-Fi: ненужный больше, он стирается из памяти. Вырастая, `Vec` переезжает, а прежнее место
+/// остаётся как было. Поэтому там, где текст правят, места сразу с запасом: см. `Ini::new`.
+pub struct Secret(pub Vec<u8>);
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.0.resize(self.0.capacity(), 0); // за концом текста могло остаться то, что в нём было раньше
+        wipe(&mut self.0);
+    }
+}
+impl Deref for Secret {
+    type Target = Vec<u8>;
+    fn deref(&self) -> &Vec<u8> {
+        &self.0
+    }
+}
+impl DerefMut for Secret {
+    fn deref_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.0
+    }
+}
+
+pub struct Ini(Secret);
 
 impl Ini {
-    pub fn new(text: Vec<u8>) -> Ini {
-        Ini(text)
+    /// Файл не длиннее `LIMIT`, и одно значение (настройка — до килобайта) его удвоит, не больше: дальше правка кончается отказом.
+    pub fn new(text: &[u8]) -> Ini {
+        let mut own = Vec::with_capacity(4 * LIMIT);
+        own.extend_from_slice(text);
+        Ini(Secret(own))
     }
     pub fn text(&self) -> &[u8] {
         &self.0
@@ -106,9 +131,9 @@ impl Ini {
             return Ok(()); // «+2» и «2» — одно и то же
         }
         let new = quoted(value, old.first() == Some(&b'"'))?;
-        let fresh = [&self.0[line.key..line.value], &new, tail].concat();
+        let fresh = Secret([&self.0[line.key..line.value], &new, tail].concat());
         let place = if line.comment { line.start } else { line.key }..line.end;
-        self.0.splice(place, fresh);
+        self.0.splice(place, fresh.iter().copied());
         self.fits()
     }
     /// Прочтёт ли такой файл прошивка S3.
@@ -135,11 +160,11 @@ fn split(old: &[u8], number: bool) -> (&[u8], &[u8]) {
     old.split_at(if digits > 0 { digits } else { end })
 }
 /// Значение так, как его прочтут обратно.
-fn quoted(value: &str, quotes: bool) -> Result<Vec<u8>, Refusal> {
+fn quoted(value: &str, quotes: bool) -> Result<Secret, Refusal> {
     let edges = value.starts_with([' ', '\t']) || value.ends_with([' ', '\t']);
     if value.contains(['\r', '\n', '\0']) || value.starts_with('"') || (edges && value.contains('"')) {
         return Err(Refusal::Letters);
     }
     let quotes = edges || (quotes && !value.contains('"'));
-    Ok(if quotes { [b"\"", value.as_bytes(), b"\""].concat() } else { value.as_bytes().to_vec() })
+    Ok(Secret(if quotes { [b"\"", value.as_bytes(), b"\""].concat() } else { value.as_bytes().to_vec() }))
 }

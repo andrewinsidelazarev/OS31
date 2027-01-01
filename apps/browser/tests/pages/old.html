@@ -1,0 +1,21 @@
+<html><head><title>Старая страница: без DOCTYPE и с оформлением в атрибутах</title>
+<style>.up { color: red } .n { font: 20px Arial }</style></head>
+<body link="#aa0000" leftmargin=0 topmargin=0 marginwidth=0 marginheight=0 bgcolor=ffffee text=333333>
+<p id=para>Page <a id=a href=x>link</a> <a id=a2>no link</a></p>
+<img align=left width=50 height=100 src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="><span>one</span><br><span>two</span><br clear=all><span id=after>three</span>
+<hr id=thin size=1><hr id=short size=6 width=200><table id=t border=1 bordercolor=red cellpadding=5 style="font-size:20px"><tr><td id=d>x</table>
+<table border=0 cellpadding=0 cellspacing=0 height=50 width=300 class=n><tr height=50><td id=cell style="width:40">x<td><div id=tall style="height:100%">y</div></table>
+<font id=f size=+2 color=00ff00 face=Arial>big</font><ul type=square><li id=l>i</ul>
+<p class=Up id=up>регистр</p><div id=px style="width: 100; height: 50; color: ff0000">px</div>
+<script>
+const $ = id => document.getElementById(id), box = id => $(id).getBoundingClientRect(), look = id => getComputedStyle($(id));
+const checks = [
+    [document.compatMode, 'BackCompat'], [look('a').color, 'rgb(170, 0, 0)'], [look('a2').color, 'rgb(51, 51, 51)'], [getComputedStyle(document.body).backgroundColor, 'rgb(255, 255, 238)'],
+    [box('para').x, 0], [box('after').x, 0], [box('after').y >= 100, true], [box('thin').height, 1], [box('short').width, 202], [box('short').height, 6],
+    [look('t').borderTopColor, 'rgb(255, 0, 0)'], [look('d').paddingLeft, '5px'], [look('t').fontSize, '20px'], [box('cell').height, 50], [look('f').color, 'rgb(0, 255, 0)'],
+    [look('l').listStyleType, 'square'], [look('up').color, 'rgb(255, 0, 0)'], [box('px').width, 100], [box('px').height, 50], [look('px').color, 'rgb(255, 0, 0)'],
+    [document.querySelector('.UP')?.id, 'up'], [document.getElementsByClassName('uP').length, 1],
+];
+const bad = checks.flatMap(([got, want], at) => Object.is(got, want) ? [] : [`${at}: ${got}, а надо ${want}`]);
+console.log(bad.length ? 'WRONG ' + bad.join('; ') : `old: all ${checks.length} right`);
+</script>

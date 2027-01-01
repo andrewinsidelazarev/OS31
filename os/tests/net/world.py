@@ -235,6 +235,7 @@ class World:
         self.names = {"example.org": "93.184.216.34", "time.test": "10.0.0.5"}
         self.dhcp, self.dhcp_silent, self.refuse_address, self.dns_silent = [], False, None, False
         self.queries, self.pings, self.datagrams, self.listeners, self.peers = [], [], {}, {}, {}
+        self.deaf = set()                                                               # адреса, которые на пробу связи (ping) не отвечают
         self.loss = self.copies = self.shuffle = 0.0
         self.patience, self.repeats, self.parts, self.errors = 0.15, 0, {}, []
         self.reports = []                                                               # IGMP: (вид сообщения, группа) — «я в группе», «я ушёл»
@@ -350,6 +351,11 @@ class World:
     def icmp(self, source: bytes, target: bytes, data: bytes) -> None:
         if checksum(data):
             return self.fail("сумма ICMP")
+        if data[0] == 8:                                                                # «эхо»: ОС пробует связь — мир отвечает тем же
+            if target not in self.deaf:
+                answer = b"\0\0\0\0" + data[4:]
+                self.send_ip(target, source, 1, answer[:2] + struct.pack(">H", checksum(answer)) + answer[4:])
+            return
         self.pings.append((source, data))
         self.arrived.notify_all()
 

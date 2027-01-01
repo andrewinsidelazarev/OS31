@@ -42,6 +42,7 @@ class Evo(Service):
         self.number, self.boot, self.cards = 0, SD, {}
         self.loose = set()                                                              # сюда вставили карту, и её ещё не включали
         self.watchers, self.log, self.orders = [], [], []
+        self.broken = set()                                                             # эти устройства не сохраняют записанное
         self.fail = {}                                                                  # код вызова → итог Evo для ближайшего такого
         self.wc = None
         self.before = {}                                                                # код приказа → функция: случится перед ним
@@ -92,7 +93,7 @@ class Evo(Service):
                 return bad(ABI["EVO_E_SESSION"])
         if kind in self.fail:
             return bad(self.fail.pop(kind))
-        if code in (ABI["EVO_READ"], ABI["EVO_WRITE"]):
+        if code in (ABI["EVO_READ"], ABI["EVO_WRITE"], ABI["EVO_STORE"]):
             card = self.cards.get(arg[0])
             if card is None:
                 return bad(ABI["EVO_E_SD_SILENT"])
@@ -107,7 +108,7 @@ class Evo(Service):
             card = self.cards.get(data[0])
             return (0, (), card.info) if card else bad(ABI["EVO_E_NO_DEVICE"] if data[0] not in (SD, SD2) else ABI["EVO_E_SD_SILENT"])
         if kind == ABI["EVO_ORDER_SYNC"]:
-            return 0, (), b""
+            return bad(ABI["EVO_E_SD_SILENT"]) if data[0] in self.broken else (0, (), b"")
         if kind == ABI["EVO_ORDER_RUN_WC"]:
             device, count = data[0], data[1]
             assert len(data) == 2 + 6 * count and 1 <= count <= 170
@@ -150,6 +151,15 @@ class EvoFilesTest(FilesTest):
                 return
             time.sleep(0.004)
         self.fail("не дождались")
+
+    def pending_sync(self, port: str = "block.evo.sd"):
+        """На диске осталась запись, требующая SYNC, но открытых файлов уже нет.
+        На модели через evodisk записываем тот же сектор без изменений."""
+        writer = self.program("disk")
+        block = writer.open(port)
+        writer.call(block, ABI["BLOCK_INFO"], room=48)
+        sector = writer.call(block, ABI["BLOCK_READ"], 0, 0, room=512)[1]
+        writer.call(block, ABI["BLOCK_WRITE"], 0, 0, data=sector)
 
     def begin(self, boot: int = SD) -> None:
         self.evo.begin(boot)
@@ -405,6 +415,14 @@ class WcTest(EvoFilesTest):
         numbers = [self.app.open_file(f"{volume}/text", WRITE | CREATE)[0] for volume in ("/evo", "/evo-sd2")]
         for number in numbers:
             self.app.write(number, 0, noise(700))
+        for anyway in (0, 1):
+            self.refuse("BUSY", self.runner.call, self.wc, ABI["WC_RUN"], anyway)
+            self.assertIsNone(self.evo.wc)
+        for number in numbers:
+            self.app.close_file(number)
+        self.pending_sync()
+        self.pending_sync("block.evo.sd2")
+        self.evo.orders.clear()
         self.run_wc()
         for device in (SD, SD2):
             image = bytes(self.evo.cards[device].bytes[:32768 * 512])
@@ -413,6 +431,50 @@ class WcTest(EvoFilesTest):
         self.assertEqual(kinds[-1], ABI["EVO_ORDER_RUN_WC"])
         self.assertIn((ABI["EVO_ORDER_SYNC"], bytes([SD])), self.evo.orders)
         self.assertIn((ABI["EVO_ORDER_SYNC"], bytes([SD2])), self.evo.orders)
+
+    def test_reset_while_saving(self):
+        """Evo сбросили как раз тогда, когда ОС сохраняет диски перед запуском WC: диск на миг уходит и возвращается. ОС начинает сначала, и WC
+        запускается, а «не сохранено» никто не говорит."""
+        file = noise(5000)
+        self.evo.cards = {SD: Card(make("fat16", {"wc": {"boot.$C": file}}))}
+        self.begin()
+        self.settle()
+        self.pending_sync()
+        self.evo.before[ABI["EVO_ORDER_SYNC"]] = self.evo.reset
+        self.run_wc()
+        self.assertFalse(self.evo.before)                                               # сброс и вправду пришёлся на этот миг
+        self.assertEqual(self.evo.wc[:len(file)], file)
+
+    def test_unsaved_disk_stops_the_start(self):
+        """Диск не принял последнее записанное: Evo остаётся у ОС, и видно, какой это том. Согласились это потерять — WC запускается."""
+        self.evo.cards = {SD: Card(make("fat16", {"wc": {"boot.$C": noise(3000)}})), SD2: Card(make("fat16"), 2)}
+        self.begin()
+        self.settle()
+        self.pending_sync("block.evo.sd2")
+        self.evo.broken = {SD2}
+        for sure in (0, 1):
+            if sure:
+                self.runner.call(self.wc, ABI["WC_RUN"], 1)
+                self.assertEqual(self.evo.wc[:3000], noise(3000))
+                continue
+            error = self.refuse("IO", self.run_wc)
+            self.assertEqual((error.ret[0], list(self.app.volumes())[error.ret[1] - 1]), (0, "evo-sd2"))
+            self.assertIsNone(self.evo.wc)
+            self.assertEqual(self.app.get("/evo/wc/boot.$C"), noise(3000))              # ОС работает дальше
+
+    def test_link_to_another_disk(self):
+        """На месте файла WC — ссылка на другой диск. Evo приняла бы номера его секторов за номера на загрузочном и запустила бы мусор."""
+        self.evo.cards = {SD: Card(make("fat16", {"wc": {"wc.ini": b"!"}})), SD2: Card(make("fat16", {"boot.$C": noise(3000)}), 2)}
+        self.begin()
+        self.settle()
+        self.app.link("/evo/wc/boot.$C", "/evo-sd2/boot.$C")
+        self.refuse("NOT_FOUND", self.run_wc)
+        self.assertIsNone(self.evo.wc)
+        self.app.put("/evo/wc/real.$C", noise(3000, 5))
+        self.app.remove("/evo/wc/boot.$C")
+        self.app.link("/evo/wc/boot.$C", "real.$C")                                     # на том же диске — можно
+        self.run_wc()
+        self.assertEqual(self.evo.wc[:3000], noise(3000, 5))
 
     def test_fragments(self):
         file = noise(170 * 512)

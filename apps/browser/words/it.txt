@@ -1,0 +1,93 @@
+title TSafari
+bar.hint Indirizzo o parole da cercare
+tip.back Indietro
+tip.forward Avanti
+tip.stop Interrompi il caricamento
+tip.reload Ricarica
+tip.address Indirizzo
+menu.open Apri il link
+menu.copy.link Copia l'indirizzo del link
+menu.save.link Scarica dal link
+menu.picture Immagine
+menu.open.picture Apri l'immagine
+menu.save.picture Scarica l'immagine
+menu.mark Segnalibro
+menu.copy.address Copia l'indirizzo della pagina
+menu.languages Lingua della pagina
+menu.home Pagina iniziale
+menu.marks Segnalibri
+menu.past Pagine visitate
+menu.help Guida
+menu.full A schermo intero
+menu.window In una finestra
+home.search Cerca con %
+home.find Cerca
+list.empty Qui non c'è ancora nulla.
+kb KB
+mb MB
+saved Salvato nella cartella «%». Fai clic per mostrarlo
+fail.title La pagina non si è aperta
+fail.silent Il server non ha risposto in tempo o ha chiuso la connessione. Riprova tra poco.
+fail.offline La scheda non è connessa a Internet. Controlla la rete nelle Impostazioni.
+fail.name Non esiste un sito con questo indirizzo. Controlla che sia scritto bene.
+fail.secure Connessione sicura non riuscita: il sito non è raggiungibile o il suo certificato non è attendibile.
+fail.closed Non hai permesso a TSafari di andare lì. Puoi cambiarlo nelle Impostazioni, scheda Rete.
+fail.memory Memoria insufficiente per la risposta. Chiudi gli altri programmi e riprova.
+fail.limit La risposta supera il limite di 6 MiB di TSafari.
+fail.worker Impossibile avviare il processo di rete. Riprova.
+fail.again Riprova
+fail.big Questa pagina è troppo grande
+fail.room Non c'è abbastanza memoria. Chiudi gli altri programmi e riprova.
+help.about Porta il puntatore nell'angolo in alto a sinistra dello schermo: escono i pulsanti. Fai clic sul globo per scrivere un indirizzo.
+help.1 Alt — scrivere un indirizzo o parole da cercare
+help.2 Alt+← — indietro
+help.3 Alt+→ — avanti
+help.4 F5 — ricaricare la pagina
+help.5 Esc — interrompere il caricamento
+help.6 Ctrl+D — mettere o togliere un segnalibro
+help.7 Ctrl+Shift+O — segnalibri
+help.8 Ctrl+H — pagine visitate
+help.9 Alt+Home — pagina iniziale
+help.10 F11 — a schermo intero o in una finestra
+help.11 Pulsante destro — tutto ciò che si può fare con un link, un'immagine e la pagina
+help.12 Spazio, PageDown — scorrere giù, con Shift — su
+tip.go Apri
+tip.settings Impostazioni
+settings Impostazioni
+settings.about Impostazioni del browser. Rete, lingua e tema si cambiano nelle Impostazioni del sistema.
+settings.search Motore di ricerca
+settings.search.about Al posto di {query} il browser mette le parole da cercare.
+settings.save Salva
+settings.saved Salvato.
+settings.trouble Non salvato. Controlla il disco e riprova.
+settings.bad.home La pagina iniziale è un indirizzo, per esempio zxart.ee.
+settings.bad.search Nell'indirizzo del motore di ricerca deve esserci {query}: lì vanno le parole.
+settings.cache Stili, programmi e immagini dei siti stanno sul disco, così le pagine si aprono prima. Occupano al massimo 100 MB.
+settings.clear Svuota la cache
+settings.clear.ask Stili, programmi e immagini dei siti saranno cancellati dal disco. Segnalibri, cronologia e accessi ai siti restano.
+settings.cleared La cache è vuota.
+yes Sì
+no No
+cancel Annulla
+home.more Tutti i segnalibri
+tile.favorites Preferiti
+tile.edit Modifica
+tile.heading Modifica collegamento
+tile.title Nome
+tile.url Indirizzo del sito
+tile.reset Ripristina nome e indirizzo originali
+tile.bad.title Inserisci un nome di massimo 48 caratteri.
+tile.bad.url Inserisci un indirizzo web, ad esempio zxart.ee.
+home.keys Alt
+home.address Aprire la barra dell'indirizzo
+fail.mend Correggi l'indirizzo
+card.cancel Annulla il download
+card.cancelled Download annullato
+card.got Ricevuti %
+card.of % di %
+card.full Non c'è spazio sul disco
+card.disk Il disco non ha scritto il file
+card.net La connessione con il sito si è interrotta
+snapshot Pagina dalla cache
+reading Memoria insufficiente. Puoi leggere la pagina con gli script fermi
+stopped I programmi della pagina sono fermi: memoria insufficiente

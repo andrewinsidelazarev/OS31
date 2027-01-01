@@ -1,14 +1,14 @@
 name evodisk
 about Диски ZX Evolution: карты SD и диски IDE
 kind service
-version 0.2.0
-provides block.evo.sd 1.2
-provides block.evo.sd2 1.2
-provides block.evo.nemo1 1.2
-provides block.evo.nemo2 1.2
-provides block.evo.smuc1 1.2
-provides block.evo.smuc2 1.2
-needs evo 1.0
+version 0.4.0
+provides block.evo.sd 1.4
+provides block.evo.sd2 1.4
+provides block.evo.nemo1 1.4
+provides block.evo.nemo2 1.4
+provides block.evo.smuc1 1.4
+provides block.evo.smuc2 1.4
+needs evo 1.2
 needs settings 1.0
 needs files 2.0
 right evo

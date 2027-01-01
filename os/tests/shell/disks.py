@@ -16,8 +16,8 @@ class RealDisks:
 
     def __init__(self, flags: int | None = None, **trees) -> None:
         trees.pop("sys", None)
-        self.system = Disk(256, 4096, ABI["BLOCK_FLAG_ERASE"])
-        self.system.load(b"\xFF" * (256 * 4096))
+        self.system = Disk(1024, 4096, ABI["BLOCK_FLAG_ERASE"])                         # 4 МБ: на диске ОС лежит и копия обоев
+        self.system.load(b"\xFF" * (1024 * 4096))
         self.kernel = Client("kernel", host.DRIVER)
         self.system.port(self.kernel, "block.system")
         self.files = Module("files")
@@ -40,12 +40,15 @@ class RealDisks:
         while any(self.app.volumes().get(name, {}).get("state") in (None, F["VOLUME_UNKNOWN"]) for name in names):
             time.sleep(0.005)
 
-    def find(self, path: str) -> dict | None:
-        """Папка приложения глазами поддельной службы programs."""
+    def find(self, path: str) -> dict | bytes | None:
+        """Папка приложения глазами поддельной службы programs, а игра — глазами evorun."""
         try:
             names = self.app.list(path)
         except host.OsError:
-            return None
+            try:
+                return self.app.get(path)
+            except host.OsError:
+                return None
         return {name: self.app.get(f"{path}/{name}") for name in names if name == "program.elf"}
 
     def detach(self, name: str) -> None:

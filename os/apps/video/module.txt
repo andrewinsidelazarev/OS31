@@ -1,0 +1,28 @@
+name video
+about Видео
+kind program
+version 0.1.0
+theme media
+genre video-player
+title Видео
+title.en Video
+title.it Video
+tags видео, плеер, фильмы, кино, AVI, TGV, V31
+tags.en video, player, movies, AVI, TGV, V31
+tags.it video, lettore, film, AVI, TGV, V31
+author Andrew Lazarev
+license MIT
+repository https://github.com/andrewinsidelazarev/OS31
+needs screen 1.8
+needs settings 1.0
+needs video 1.0
+needs picture 1.2
+wants jpeg.hw 1.0
+needs audio 1.3
+needs files 2.2
+wants library 1.3
+wants shell 1.5
+right files
+memory 12M
+stack 48K
+priority 5

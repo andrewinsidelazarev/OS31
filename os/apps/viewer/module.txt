@@ -1,0 +1,28 @@
+name viewer
+about Просмотр: картинки и тексты
+kind program
+version 0.1.0
+theme pictures
+icon viewer
+title Просмотр
+title.en Viewer
+title.it Visore
+tags просмотр, картинки, фотографии, тексты, обои
+tags.en viewer, pictures, photos, images, text, wallpaper
+tags.it visore, immagini, foto, testi, sfondo
+genre viewer
+author Andrew Lazarev
+license MIT
+repository https://github.com/andrewinsidelazarev/OS31
+needs screen 1.3
+needs settings 1.0
+needs files 2.2
+needs formats 1.0
+needs picture 1.3
+needs text 1.0
+wants shell 1.5
+wants clipboard 1.0
+right files
+memory 16M
+stack 48K
+priority 5

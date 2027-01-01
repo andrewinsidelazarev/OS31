@@ -103,14 +103,14 @@ fn turn_volume(all: &Shared, memory: &mut Memory, number: u32, volume: Option<im
         output.volume = volume(output.volume).min(100);
         memory.set_volume(&output.id, output.volume);
     }
-    desk.tell_volume();
+    desk.tell_volume(number);
     desk.changed();
     Ok(())
 }
 
 fn right(code: u32) -> Option<&'static str> {
     match code {
-        AUDIO_OUTPUTS..=AUDIO_WATCH => Some("audio"),
+        AUDIO_CHOOSE..=AUDIO_PROGRAM => Some("audio"),
         AUDIO_ATTACH..=AUDIO_TURNED => Some("audio.device"),
         _ => None,
     }
@@ -137,6 +137,11 @@ pub fn answer(all: &Shared, memory: &mut Memory, dac: Option<&Service>, mut requ
             stream.level = second;
             [0; 4]
         }),
+        AUDIO_EVEN if second > 1 || third & !(AUDIO_EVEN_SONG | AUDIO_EVEN_READY) != 0 => Err(Error::BAD_VALUE),
+        AUDIO_EVEN => all.desk.lock().stream(client, number).map(|stream| {
+            stream.level_out(second == 1, third);
+            [0; 4]
+        }),
         AUDIO_CLOSE => {
             let mut desk = all.desk.lock();
             let known = desk.stream(client, number).is_ok();
@@ -159,6 +164,7 @@ pub fn answer(all: &Shared, memory: &mut Memory, dac: Option<&Service>, mut requ
             turn_volume(all, memory, number, (second != AUDIO_SAME).then_some(|_| second), (third != AUDIO_SAME).then_some(third == 1)).map(|()| [0; 4])
         }
         AUDIO_PROGRAM => program(all, memory, number, data),
+        AUDIO_DIRECT => all.desk.lock().direct(client, number, second).map(|()| [0; 4]),
         AUDIO_WATCH => match request.take_sender() {
             None => Err(Error::BAD_VALUE),
             Some(port) => {
@@ -225,7 +231,7 @@ fn write(all: &Shared, request: Request, data: &[u8]) -> Result {
     let [number, flags, ..] = request.arg();
     let mut desk = all.desk.lock();
     let now = os::clock_us();
-    let wait = desk.heard.saturating_sub(now);
+    let wait = desk.wait(request.client(), number, now);
     let (stream, tail) = match desk.stream_and_tail(request.client(), number) {
         Ok(found) => found,
         Err(why) => return request.refuse(why),
@@ -264,7 +270,7 @@ fn drain(all: &Shared, request: Request) -> Result {
 fn state(all: &Shared, client: u32, number: u32) -> Result<[u32; 4]> {
     let mut desk = all.desk.lock();
     let now = os::clock_us();
-    let wait = desk.heard.saturating_sub(now);
+    let wait = desk.wait(client, number, now);
     let stream = desk.stream(client, number)?;
     let late = stream.heard.saturating_sub(now) * u64::from(stream.rate) / 1_000_000;
     let heard = stream.passed.saturating_sub(late);
@@ -279,14 +285,19 @@ fn put(row: &mut [u8], at: usize, bytes: &[u8]) {
 fn outputs(all: &Shared, lost: u32) -> Vec<u8> {
     use core::mem::offset_of;
     let desk = all.desk.lock();
-    let mut out = Vec::new();
+    let (mut out, heard) = (Vec::new(), desk.heard());
     for output in &desk.outputs {
-        let here = output.number == desk.current;
-        let flags = if here { AUDIO_CURRENT } else { 0 } | if output.id == desk.chosen { AUDIO_CHOSEN } else { 0 } | if output.muted { AUDIO_MUTED } else { 0 };
+        let marks = [
+            (output.number == desk.current, AUDIO_CURRENT),
+            (output.id == desk.chosen, AUDIO_CHOSEN),
+            (output.muted, AUDIO_MUTED),
+            (output.number == heard, AUDIO_HEARD),
+        ];
+        let flags: u32 = marks.iter().filter(|(is, _)| *is).map(|(_, mark)| mark).sum();
         let mut row = [0; size_of::<audio_output>()];
         put(&mut row, 0, &output.number.to_le_bytes());
         put(&mut row, offset_of!(audio_output, kind), &[output.kind as u8, flags as u8, output.volume as u8]);
-        put(&mut row, offset_of!(audio_output, rate), &desk.rate.filter(|_| here).unwrap_or(0).to_le_bytes());
+        put(&mut row, offset_of!(audio_output, rate), &output.rate().to_le_bytes());
         put(&mut row, offset_of!(audio_output, missed), &if output.client == 0 { lost } else { output.missed }.to_le_bytes());
         put(&mut row, offset_of!(audio_output, name), output.name.as_bytes());
         out.extend_from_slice(&row);
@@ -304,6 +315,8 @@ fn streams(all: &Shared) -> Vec<u8> {
         }
         put(&mut row, offset_of!(audio_stream, format), &(stream.format as u16).to_le_bytes());
         put(&mut row, offset_of!(audio_stream, state), &[stream.state as u8, stream.level as u8, stream.program as u8]);
+        let even = stream.evened();
+        put(&mut row, offset_of!(audio_stream, even), &((even + if even < 0.0 { -0.5 } else { 0.5 }) as i8).to_le_bytes());
         put(&mut row, offset_of!(audio_stream, from), stream.from.as_bytes());
         put(&mut row, offset_of!(audio_stream, title), stream.title.as_bytes());
         out.extend_from_slice(&row);

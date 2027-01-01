@@ -1,0 +1,10 @@
+<!DOCTYPE html><title>calc и свои свойства</title><div id=a></div><script>
+const a = document.getElementById('a'), log = [];
+const same = (name, got, want) => log.push((got === want ? 'ok ' : 'WRONG ') + name + (got === want ? '' : ': ' + got + ' instead of ' + want));
+for (const [text, want] of [['calc(18px * 1.3)', '23.4px'], ['calc( 18px  *  2 )', '36px'], ['calc(100px / 4)', '25px'], ['calc(100% - 20px)', innerWidth - 36 + 'px'], ['calc((1px + 2px) * 3)', '9px'], ['clamp(1px, 50px, 20px)', '20px'], ['max(1em, 21px)', '21px']]) {
+    a.style.width = ''; a.style.width = text; same(text, getComputedStyle(a).width, want);
+}
+document.documentElement.style.setProperty('--h', 'calc(var(--s) * 2)'); document.documentElement.style.setProperty('--s', '11px');
+a.style.height = 'var(--h)'; same('var', a.offsetHeight + '', '22');
+console.log(log.join('\n'));
+</script>

@@ -17,7 +17,7 @@ namespace os {
 
 static const char* const tag = "modules";
 static Module* modules;            // таблица модулей из пакета
-static Port* interfaces[64];       // порты интерфейсов: по одному на имя
+static Port* interfaces[interface_limit];  // порты интерфейсов: по одному на имя
 static int interface_count;
 static TaskHandle_t manager;
 
@@ -120,10 +120,8 @@ int Description::parse(const char* source, uint32_t size, const char** error) {
 bool Description::has_right(const char* right) const {
   const uint32_t length = strlen(right);
   for (const char* line = text; line && *line; ) {
-    if (!strncmp(line, "right ", 6) && !strncmp(line + 6, right, length)) {
-      const char end = line[6 + length];
-      if (!end || end == '\n' || end == '\r') return true;
-    }
+    // Слова здесь разделяет то же, что и в parse(): пробел или табуляция.
+    if (!strncmp(line, "right", 5) && (line[5] == ' ' || line[5] == '\t') && !strncmp(line + 6, right, length) && strchr(" \t\r\n", line[6 + length])) return true;
     line = strchr(line, '\n');
     if (line) ++line;
   }
@@ -234,7 +232,11 @@ void module_process_ended(Process* process) {
   module->served = false;
   if (clean) {  // закончил сам: снова запустится, когда понадобится
     set_ports(module, Port::Idle);
-    for (Port* port : module->ports) if (port) port->ready.wake_all();  // кто ждёт — попросит запустить снова
+    for (Port* port : module->ports) {
+      if (!port) continue;
+      port->ready.wake_all();             // кто ждёт — попросит запустить снова
+      if (port->calls) module_needed(port);  // а чей вызов уже стоит в очереди, тот попросить не может
+    }
     return;
   }
   if (!module->description.restart) { fail(module, "stopped after an error"); return; }
@@ -266,6 +268,14 @@ static const Need* offer_for(const Need& need, const Port* port) {
   const Description& provider = port->module->description;
   for (int i = 0; i < provider.provide_count; ++i) if (suits(need, provider.provides[i])) return &provider.provides[i];
   return nullptr;
+}
+
+bool needs_others(const Description& description, const Module* module) {
+  for (int i = 0; i < description.need_count; ++i) {
+    const Port* const port = find_port(description.needs[i].name);
+    if (port && port->module != module) return true;
+  }
+  return false;
 }
 
 const Need* missing_need(const Description& description) {
@@ -432,8 +442,9 @@ static void add_module(const os_pack_entry& entry) {
     if (!strcmp((*last)->description.name, d.name)) { ESP_LOGE(tag, "[%s] skipped: this module is already present", d.name); return; }
   }
   for (int i = 0; i < d.provide_count; ++i) {
-    if (find_port(d.provides[i].name) || interface_count == 64) {
-      ESP_LOGE(tag, "[%s] interface %s is already provided by another module", d.name, d.provides[i].name);
+    const bool full = interface_count == interface_limit;
+    if (full || find_port(d.provides[i].name)) {
+      ESP_LOGE(tag, "[%s] interface %s %s", d.name, d.provides[i].name, full ? "is one too many for this OS" : "is already provided by another module");
       continue;
     }
     Port* const port = make<Port>();

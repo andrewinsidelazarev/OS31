@@ -2,11 +2,14 @@
 //!
 //! Главный поток кладёт дело в очередь и забирает сделанное: `os::worker`.
 use crate::{
+    census::Census,
     hunt::{self, Step},
+    interrupt,
     places::{self, Item, app_name},
     play,
     shelf::{App, Place},
     tree::Tree,
+    verify::{Doubt, Trouble, Verdict},
     widgets::{SHARES, Share},
 };
 use core::{
@@ -20,7 +23,13 @@ use os::{
     bytes_of_mut,
     evorun::{self, Evorun},
     files::{Files, Info, Volume},
-    net::{Net, netbios_name},
+    formats::Formats,
+    library::Library,
+    names::extension,
+    net::{Access, Net, netbios_name},
+    passport::Passport,
+    playlist,
+    settings::Settings,
     worker::Worker,
 };
 
@@ -29,24 +38,36 @@ pub enum Job {
     Desktop(String, bool),
     /// Найти приложения на дисках и проверить, на месте ли те, у кого есть ярлык: их пути.
     Apps(Vec<String>),
+    /// Узнать у службы `library`, что лежит на дисках. `true` — если обходили давно, пусть обойдёт снова.
+    Census(bool),
     /// Открыть файл или папку, как двойным нажатием.
     /// `true` — из «Пуска»: о дискете не спрашивать, как её запускать.
     Open(String, bool),
     /// Узнать, что это за программа, чтобы добавить её в «Пуск» или выбрать, как её запускать.
     Look(String),
     Tune(String),
-    /// Запустить. `true` — человек только что разрешил права, о которых оно просит. Группа — куда положить ярлык, если об этом спрашивали.
-    Start(App, bool, Option<String>),
+    Start(Start),
+    /// «Открыть с помощью»: приложение и файл. Дальше — как обычный запуск из «Пуска», только с файлом.
+    With(String, String),
     /// Такая же программа есть и в другом месте, там её и помнят. Если оттуда она пропала, значит, переехала сюда.
     Check(Wish, String),
-    /// Программы нет там, где она была: нет ли её в другом обычном месте.
-    Near(App),
+    /// Программы нет там, где она была: нет ли её в другом обычном месте. Второе — файл, который ей хотели открыть.
+    Near(App, String),
     /// Программа переехала. Остались ли на прежнем месте её записи? Перенести их.
-    Records(String, String),
-    Carry(String, String),
+    Records(Move),
+    Carry(Move),
     /// Показать программу, которая работает всегда: её интерфейс и что в ней открыть.
     Show(&'static str, String),
-    Commander,
+    /// Показать в «Файлах», где это лежит.
+    Reveal(String),
+    /// Пройти ссылки и показать в «Файлах» саму цель.
+    Locate(String),
+    /// Создать системную папку: путь вида `/sys/SYSTEM31/FORMATS`.
+    Folder(String),
+    /// `true` — даже если диск Evo не сохранился.
+    Commander(bool),
+    /// Показать «Музыку» без песни.
+    Music,
     Scan,
     Join(String, String),
     Switch(bool),
@@ -54,6 +75,39 @@ pub enum Job {
     Shares,
     /// Спросить сервер, нет ли версии новее.
     Update,
+    /// Ядро ОС в Tang: `UPDATE_TANG_SHOW`, `UPDATE_TANG_WRITE` или `UPDATE_TANG_KEEP`.
+    Core(u32),
+}
+/// Переезд программы. Ярлык меняет место последним — когда решено, что будет с её записями: иначе о них больше никто не вспомнил бы.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Move {
+    pub from: String,
+    pub to: String,
+    /// Файл, который ей хотели открыть: его она получит уже на новом месте. Пусто — просто запускали.
+    pub open: String,
+}
+/// Запуск, на который человек уже согласен.
+pub struct Start {
+    pub app: App,
+    /// Он только что разрешил права, о которых просит программа…
+    pub allow: bool,
+    /// …и сказал, как далеко пускать её в сеть; `None` — об этом не спрашивали.
+    pub access: Option<Access>,
+    /// Куда положить ярлык, если об этом спрашивали.
+    pub group: Option<String>,
+    /// Файл, который программе дали открыть; пусто — никакой.
+    pub open: String,
+    /// Игру Evo запустить, даже если последнее записанное на диск Evo не сохранилось.
+    pub unsaved: bool,
+}
+/// Что повторить, если человек согласится потерять несохранённое.
+pub enum Again {
+    Commander,
+    Game(Start),
+}
+/// Запустить программу «Пуска» ещё раз, с тем же файлом.
+pub fn again(app: String, open: String) -> Job {
+    if open.is_empty() { Job::Open(app, true) } else { Job::With(app, open) }
 }
 /// Что хотят запустить.
 #[derive(Clone)]
@@ -63,14 +117,34 @@ pub struct Wish {
     pub rights: String,
     /// Игра Evo: то, что она сохранит, пропадёт при сбросе.
     pub lost: bool,
+    /// Она не похожа на ту, что ОС знает под этим именем.
+    pub doubt: Option<Doubt>,
+    /// …но человек сказал, что запускать всё равно.
+    pub sure: bool,
     /// Из «Пуска»: о дискете не спрашивать.
     pub direct: bool,
     /// Уже проверили: это не та, что переехала с другого места.
     pub checked: bool,
+    /// Файл, который программе дали открыть («Открыть с помощью»): его путь уйдёт ей параметром запуска. Пусто — просто запуск.
+    pub open: String,
 }
 pub enum Done {
+    /// Сохраняем ровно исходный запрос, включая параметры дискеты и предыдущие подтверждения.
+    Blocked(Job, files_guard),
+    /// Другой запуск уже успел создать плеер, но его окно могло ещё не появиться.
+    Video(u32, String),
+    /// Этот файл открыть нечем: спросить, какой программой («Открыть с помощью»).
+    With(String),
+    /// Открыть своей программой: как она себя называет и где лежит её приложение; `None` — его нет на дисках. Путь пуст — просто показать её.
+    View {
+        path: String,
+        name: &'static str,
+        app: Option<String>,
+    },
     Desktop(String, Result<Vec<Item>>),
-    Apps(Vec<App>, Vec<(String, Place)>),
+    Apps(Vec<App>, Vec<(String, Place)>, Vec<(String, Passport)>),
+    /// Что лежит на дисках: числа и список программ.
+    Census(Census),
     /// Эту программу хотят запустить, добавить в «Пуск», выбрать ей параметры.
     Looked(Wish),
     Chosen(App),
@@ -78,17 +152,22 @@ pub enum Done {
     Started(App, Option<String>),
     /// Не запустилась: ключ слов и подробность. `None` — передумал сам человек.
     Refused(Option<(&'static str, String)>),
-    /// Программы по этому пути нет.
-    Absent(String, Place),
-    /// Программа переехала: откуда и куда.
-    Moved(String, String),
+    /// Последнее записанное на этот том Evo не сохранилось: запускать ли всё равно.
+    Unsaved(Again, String),
+    /// Программы по этому пути нет. Последнее — файл, который ей хотели открыть.
+    Absent(String, Place, String),
+    Moved(Move),
     /// Рядом её нет.
-    Lost(App),
-    /// На прежнем месте остались записи.
-    Records(String, String, bool),
+    Lost(App, String),
+    /// `true` — на прежнем месте остались записи.
+    Records(Move, bool),
     Hunt(u32, Step),
+    /// Программу сверили с тем, что выложил автор.
+    Verified(String, core::result::Result<Verdict, Trouble>),
     /// Не получилось: ключ слов и подробность.
     Failed(&'static str, String),
+    /// Диск занят. Владелец и операция уже выяснены в рабочем потоке.
+    DiskBusy(String),
     Networks(Result<Vec<wifi_network>>),
     /// Вход в сеть: причина неудачи, 0 — вошли.
     Joined(u32),
@@ -96,6 +175,8 @@ pub enum Done {
     Shares([Share; 2], String, String),
     /// Есть новая версия — её имя; пусто — у нас последняя. `None` — спросить не вышло.
     Update(Option<String>),
+    /// Какое ядро в Tang: `UPDATE_TANG_SAME`…, сколько раз его писали и вышло ли в последний раз. `None` — службе пока не до нас.
+    Core(Option<(u32, u32, bool)>),
 }
 /// Один поток ходит по дискам и запускает программы, другой занят сетью Wi-Fi.
 pub static DISKS: Worker<Job, Done> = Worker::new();
@@ -105,108 +186,219 @@ pub static AIR: Worker<Job, Done> = Worker::new();
 
 /// Показывать ли на столе диск самой ОС.
 pub static SYSTEM: AtomicBool = AtomicBool::new(false);
-static SEEN: Mutex<Option<(String, Vec<Volume>)>> = Mutex::new(None);
+/// Что показано на столе: папка, какие были диски и номер перемены библиотеки — от неё зависят значки программ.
+static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+struct Seen {
+    folder: String,
+    volumes: Vec<Volume>,
+    /// Номер перемены библиотеки, если на столе лежит программа.
+    change: Option<u32>,
+    /// Прочитать не вышло: спросим снова, но говорить о той же беде второй раз незачем.
+    failed: bool,
+}
 
 pub fn disks(job: Job, tell: &dyn Fn(Done)) {
     for done in at_disks(job) {
         tell(done);
     }
 }
+/// Вызвать на экран программу, которая работает всегда: `code` — APP_OPEN или APP_SHOW, `what` — что в ней открыть.
+fn show(interface: &str, code: u32, what: &str) -> Vec<Done> {
+    let call = || Service::open(interface)?.call(Call::new(code).send(what.as_bytes()).timeout(Duration::from_secs(10))).map(drop);
+    // Программа могла как раз закрываться: во второй раз она запустится заново.
+    let shown = call().or_else(|error| if error == Error::STOPPED || error == Error::RESTARTED { call() } else { Err(error) });
+    shown.err().map(|error| Done::Failed("error.start", format!("{error}"))).into_iter().collect()
+}
 fn at_disks(job: Job) -> Vec<Done> {
     match job {
         Job::Desktop(folder, again) => desktop(folder, again).into_iter().collect(),
         Job::Apps(paths) => {
-            let Ok(files) = Files::open() else { return vec![Done::Apps(Vec::new(), Vec::new())] };
-            let places = paths.into_iter().map(|path| (place(&files, &path), path)).map(|(place, path)| (path, place)).collect();
-            vec![Done::Apps(apps(&files).unwrap_or_default(), places)]
+            let Ok(files) = Files::open() else { return vec![Done::Apps(Vec::new(), Vec::new(), Vec::new())] };
+            let places: Vec<(String, Place)> = paths.into_iter().map(|path| (place(&files, &path), path)).map(|(place, path)| (path, place)).collect();
+            let (found, mut papers) = apps(&files).unwrap_or_default();
+            // У ярлыка программа может лежать и в другой папке: спросим и о ней.
+            let programs = Service::open("programs").ok();
+            let linked = places.iter().filter(|(path, place)| *place == Place::Here && app_name(path).is_some() && !found.iter().any(|app| app.path == *path));
+            let more: Vec<_> = linked.filter_map(|(path, _)| Some((path.clone(), Passport::of(programs.as_ref()?, path).ok()?))).collect();
+            papers.extend(more);
+            vec![Done::Apps(found, places, papers)]
         }
+        Job::Census(again) => vec![Done::Census(Census::take(again).unwrap_or_default())],
+        // Программу для файлов выбрали в списке программ. Окно у неё одно: открытая выйдет вперёд.
+        Job::Open(path, _) if reader(&path).is_some() => vec![Done::View { path: String::new(), name: reader(&path).unwrap_or_default(), app: Some(path) }],
         Job::Open(path, direct) => open(path, direct).into_iter().collect(),
-        Job::Look(path) => vec![look(&path).map_or_else(|failed| failed, |wish| Done::Chosen(wish.app))],
-        Job::Tune(path) => vec![look(&path).map_or_else(|failed| failed, Done::Tuned)],
-        Job::Start(app, _, group) if app.evo() != 0 => vec![run_on_evo(&app).map_or_else(Done::Refused, |()| Done::Started(app, group))],
-        Job::Start(app, allow, group) => {
-            let call = || {
-                let programs = Service::open("programs")?;
-                if allow {
-                    programs.call(Call::new(PROGRAMS_ALLOW).send(&[&app.mark[..], app.path.as_bytes()].concat()))?;
-                }
-                let mut why = [0; 32];
-                programs.call(Call::new(PROGRAMS_START).send(&[app.path.as_bytes(), b"\0"].concat()).receive(&mut why)).map(drop)
+        Job::With(app, file) => {
+            let given = |done| match done {
+                Done::Looked(wish) => Done::Looked(Wish { open: file.clone(), ..wish }),
+                Done::Absent(path, place, _) => Done::Absent(path, place, file.clone()),
+                other => other,
             };
-            vec![call().map_or_else(|error| Done::Refused(Some(why(error, &app.path))), |()| Done::Started(app.clone(), group))]
+            open(app, true).into_iter().map(given).collect()
         }
+        Job::Music => {
+            vec![Files::open().map_or_else(|error| failed(error, ""), |files| Done::View { path: String::new(), name: "music", app: own(&files, "Music.app") })]
+        }
+        Job::Look(path) => vec![look(&path, None).map_or_else(|failed| failed, |wish| Done::Chosen(wish.app))],
+        Job::Tune(path) => vec![look(&path, None).map_or_else(|failed| failed, Done::Tuned)],
+        Job::Start(start) if start.app.evo() != 0 => vec![run_on_evo(start)],
+        Job::Start(start) => vec![match begin(&start) {
+            Ok(None) => Done::Started(start.app, start.group),
+            Ok(Some(pid)) => Done::Video(pid, start.open),
+            Err(why) => Done::Refused(Some(why)),
+        }],
         // Игры Evo лежат где угодно, обычных мест у них нет.
-        Job::Near(app) if app.evo() != 0 => vec![Done::Lost(app)],
-        Job::Near(app) => {
+        Job::Near(app, open) if app.evo() != 0 => vec![Done::Lost(app, open)],
+        Job::Near(app, open) => {
             let near = || {
                 let (files, programs) = (Files::open()?, Service::open("programs")?);
                 let same = |other: App| hunt::compare(&programs, &app, &other.path).filter(|hit| hit.same).map(|hit| hit.path);
-                Ok::<_, Error>(apps(&files)?.into_iter().find_map(same))
+                Ok::<_, Error>(apps(&files)?.0.into_iter().find_map(same))
             };
-            let found = near().unwrap_or(None);
-            vec![found.map_or_else(|| Done::Lost(app.clone()), |path| Done::Moved(app.path.clone(), path))]
+            vec![match near().unwrap_or(None) {
+                Some(to) => Done::Moved(Move { from: app.path, to, open }),
+                None => Done::Lost(app, open),
+            }]
         }
         Job::Check(wish, before) => {
             let gone = Files::open().is_ok_and(|files| place(&files, &before) == Place::Gone);
-            vec![if gone { Done::Moved(before, wish.app.path) } else { Done::Looked(Wish { checked: true, ..wish }) }]
+            vec![if gone { Done::Moved(Move { from: before, to: wish.app.path, open: wish.open }) } else { Done::Looked(Wish { checked: true, ..wish }) }]
         }
-        Job::Records(from, to) => {
-            let is = |app: &str| Files::open().is_ok_and(|files| files.info(&records(app)).is_ok_and(|info| info.folder));
-            let left = is(&from) && !is(&to);
-            vec![Done::Records(from, to, left)]
+        Job::Records(step) => {
+            // Папки нет или нет её диска — записей нет. А «не прочлось» — это не «нет»: ярлык остаётся где был, и в другой раз спросим снова.
+            let is = |app: &str| match Files::open()?.info(&records(app)) {
+                Err(Error::NOT_FOUND | Error::NO_MEDIA) => Ok(false),
+                info => info.map(|info| info.folder),
+            };
+            vec![match is(&step.from).and_then(|old| Ok(old && !is(&step.to)?)) {
+                Ok(left) => Done::Records(step, left),
+                Err(error) => Done::Failed("error.records", format!("{} ({error})", records(&step.from))),
+            }]
         }
-        Job::Carry(from, to) => match carry(&records(&from), &records(&to)) {
-            Ok(()) => vec![Done::Records(from, to, false)],
-            Err(error) => vec![Done::Failed("error.records", format!("{} ({error})", records(&from)))],
+        Job::Carry(step) => vec![match carry(&records(&step.from), &records(&step.to)) {
+            Ok(()) => Done::Records(step, false),
+            Err(error) => Done::Failed("error.records", format!("{} ({error})", records(&step.from))),
+        }],
+        Job::Show(interface, what) => show(interface, APP_OPEN, &what),
+        Job::Reveal(what) => show("app.files", APP_SHOW, &what),
+        // FILES_REAL проверяет существование цели. Если ссылку успели заменить обычным файлом, показывать его не надо.
+        Job::Locate(path) => match Files::open().and_then(|files| files.real(&path)) {
+            Ok(target) if target != path => show("app.files", APP_SHOW, &target),
+            Err(error @ (Error::BUSY | Error::NO_MEDIA)) => vec![failed(error, &path)],
+            _ => vec![Done::Failed("error.location", path)],
         },
-        Job::Show(interface, what) => {
-            let call = || Service::open(interface)?.call(Call::new(APP_OPEN).send(what.as_bytes()).timeout(Duration::from_secs(10))).map(drop);
-            // Программа могла как раз закрываться: во второй раз она запустится заново.
-            let shown = call().or_else(|error| if error == Error::STOPPED || error == Error::RESTARTED { call() } else { Err(error) });
-            shown.err().map(|error| Done::Failed("error.start", format!("{error}"))).into_iter().collect()
+        Job::Folder(path) => {
+            // Сначала сама SYSTEM31, потом папка в ней. Уже есть — хорошо.
+            let make = |path: &str| match Files::open()?.create_folder(path) {
+                Ok(()) | Err(Error::EXISTS) => Ok(()),
+                Err(error) => Err(error),
+            };
+            let made = make(path.rsplit_once('/').map_or("/", |(above, _)| above)).and_then(|()| make(&path));
+            made.err().map(|error| Done::Failed("error.folder", format!("{path} ({error})"))).into_iter().collect()
         }
-        Job::Commander => {
-            let call = || Service::open("wc")?.call(Call::new(WC_RUN)).map(drop);
+        Job::Commander(sure) => {
+            match interrupt::check() {
+                Ok(Some(info)) => return vec![Done::Blocked(Job::Commander(sure), info)],
+                Err(error) => return vec![failed(error, "")],
+                Ok(None) => {}
+            }
+            let mut disk = 0;
+            let mut call = || {
+                let (status, answer) = Service::open("wc")?.attempt(Call::new(WC_RUN).args([sure.into(), 0, 0, 0]));
+                disk = answer.ret[1];
+                status.map(drop)
+            };
+            let done = call();
+            if let Err(error) = done && let Some(info) = interrupt::conflict(error) {
+                return vec![Done::Blocked(Job::Commander(sure), info)];
+            }
+            if done.is_err() && disk != 0 && done != Err(Error::BUSY) {
+                return vec![Done::Unsaved(Again::Commander, volume(disk - 1))];
+            }
             let why = |error| match error {
                 Error::NO_MEDIA => "error.wc.evo",
                 Error::NOT_FOUND => "error.wc.file",
                 _ => "error.start",
             };
-            call().err().map(|error| Done::Failed(why(error), format!("{error}"))).into_iter().collect()
+            done.err().map(|error| Done::Failed(why(error), format!("{error}"))).into_iter().collect()
         }
         _ => Vec::new(),
     }
 }
 
+/// Номер перемены библиотеки: сменили категорию программы — он другой. Диски из-за этого вопроса она не обходит.
+fn change() -> Option<u32> {
+    Library::open().and_then(|library| library.state(LIBRARY_PROGRAMS)).ok().map(|state| state.change)
+}
 /// Новый список значков; `None` — ничего не изменилось. Список дисков спрашивать дёшево, а папку на диске читаем, только когда
-/// диски сменились или об этом попросили.
+/// диски сменились, на столе лежит программа, а в библиотеке что-то переменилось, или об этом попросили.
 fn desktop(folder: String, again: bool) -> Option<Done> {
     let files = Files::open().ok()?;
     let volumes = places::volumes(&files);
     let mut seen = SEEN.lock();
-    if !again && seen.as_ref().is_some_and(|(old, before)| *old == folder && places::same(before, &volumes)) {
+    let same = seen.as_ref().is_some_and(|old| {
+        old.folder == folder && places::same(&old.volumes, &volumes) && (old.change.is_none() || old.change == change()) //
+    });
+    let told = same && seen.as_ref().is_some_and(|old| old.failed);
+    if !again && same && !told {
         return None;
     }
     let items = if folder == "/" { Ok(places::disks(&volumes, SYSTEM.load(Ordering::Acquire))) } else { places::folder(&files, &folder, false) };
-    *seen = Some((folder.clone(), volumes));
-    Some(Done::Desktop(folder, items))
+    let items = items.map(|mut items| {
+        places::dress(&files, &mut items);
+        items
+    });
+    let programs = items.as_ref().is_ok_and(|items| items.iter().any(Item::runs));
+    let failed = items.is_err();
+    *seen = Some(Seen { folder: folder.clone(), volumes, change: if programs { change() } else { None }, failed });
+    (again || !(failed && told)).then_some(Done::Desktop(folder, items))
 }
-/// Приложения ищем там, где им и место: в папке APPS каждого диска и в его корне.
-fn apps(files: &Files) -> Result<Vec<App>> {
+/// «Просмотр» и «Видео» оболочка открывает файлом, у «Музыки» в «Пуске» своя плитка.
+const READERS: [(&str, &str); 3] = [("viewer", "Viewer.app"), ("music", "Music.app"), ("video", "Video.app")];
+
+/// Имя программы для файлов, если по этому пути лежит одна из них.
+fn reader(path: &str) -> Option<&'static str> {
+    let own = crate::shelf::system(path);
+    READERS.iter().find(|(_, app)| own && path.rsplit('/').next() == Some(*app)).map(|(name, _)| *name)
+}
+/// Кто какие файлы открывает: расширение и путь программы. Узнаём вместе со списком программ.
+static OPENERS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Программа, которая сама назвалась хозяйкой таких файлов.
+fn opener(files: &Files, path: &str) -> Option<String> {
+    let (_, tail) = path.rsplit('/').next()?.rsplit_once('.')?;
+    let find = || OPENERS.lock().iter().find(|(known, _)| known.eq_ignore_ascii_case(tail)).map(|(_, app)| app.clone());
+    // Программу могли удалить или вынуть её диск: тогда о ней пора узнать заново.
+    let here = |app: &String| files.info(app).is_ok_and(|info| info.folder);
+    find().filter(here).or_else(|| {
+        let _ = apps(files);
+        find().filter(here)
+    })
+}
+/// Приложения ищем там, где им и место: в папке APPS каждого диска и в его корне. Программы самой ОС лежат в `SYSTEM31/APPS` — на её диске
+/// и, может быть, на других: их тоже показываем, кроме тех, что оболочка открывает сама.
+fn apps(files: &Files) -> Result<(Vec<App>, Vec<(String, Passport)>)> {
     let programs = Service::open("programs").ok();
-    let mut found = Vec::new();
-    for volume in files.volumes()? {
-        for folder in [format!("/{}/APPS", volume.name), format!("/{}", volume.name)] {
-            for (name, info) in files.list(&folder).unwrap_or_default() {
-                if info.folder && app_name(&name).is_some() {
-                    let path = format!("{folder}/{name}");
-                    let about = programs.as_ref().and_then(|programs| about(programs, PROGRAMS_ABOUT, &path).ok()).unwrap_or_default();
-                    found.push(App { path, program: word(&about.name).into(), theme: word(&about.theme).into(), mark: about.mark, ..App::default() });
+    let (mut found, mut all) = (Vec::new(), Vec::new());
+    let usual = files.disks()?.into_iter().flat_map(|volume| [format!("/{}/APPS", volume.name), format!("/{}", volume.name)]);
+    for folder in usual.chain(files.system_folders("APPS")) {
+        let own = crate::shelf::system(&folder);
+        for (name, info) in files.list(&folder).unwrap_or_default() {
+            if info.folder && app_name(&name).is_some() && !(own && READERS.iter().any(|(_, app)| *app == name)) {
+                let path = format!("{folder}/{name}");
+                if files.info(&format!("{path}/program.elf")).err() == Some(Error::NOT_FOUND) {
+                    continue; // просто папка с похожим именем: запускать в ней нечего
                 }
+                let papers = programs.as_ref().and_then(|programs| Passport::of(programs, &path).ok()).unwrap_or_default();
+                found.push(App { path: path.clone(), program: papers.get("name").into(), theme: papers.get("theme").into(), ..App::default() });
+                all.push((path, papers));
             }
         }
     }
-    Ok(found)
+    let opens = |(path, papers): &(String, Passport)| {
+        papers.get("opens").split([' ', ',']).filter(|tail| !tail.is_empty()).map(|tail| (tail.into(), path.clone())).collect::<Vec<_>>()
+    };
+    *OPENERS.lock() = all.iter().flat_map(opens).collect();
+    Ok((found, all))
 }
 /// На месте ли программа, у которой есть ярлык.
 fn place(files: &Files, path: &str) -> Place {
@@ -221,6 +413,8 @@ fn place(files: &Files, path: &str) -> Place {
         _ => Place::Here,
     }
 }
+/// Файлы, которые внутри — архив ZIP, хотя для человека они не архивы.
+const PAPERS: [&str; 10] = ["docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "apk", "jar", "ipa"];
 fn open(path: String, direct: bool) -> Option<Done> {
     let runs = |path: &str| app_name(path).is_some() || evorun::kind(path) != 0;
     let files = match Files::open() {
@@ -231,28 +425,66 @@ fn open(path: String, direct: bool) -> Option<Done> {
         "/" => Info { folder: true, link: false, marks: 0, size: 0, modified: 0 },
         path => match files.info(path) {
             Ok(info) => info,
-            Err(Error::NO_MEDIA | Error::NOT_FOUND) if runs(path) => return Some(Done::Absent(path.into(), place(&files, path))),
+            Err(Error::NO_MEDIA | Error::NOT_FOUND) if runs(path) => return Some(Done::Absent(path.into(), place(&files, path), String::new())),
+            Err(Error::BUSY) if evorun::kind(path) != 0 => return Some(open_busy(path, direct)),
             Err(error) => return Some(failed(error, path)),
         },
     };
+    let name = || String::from(path.rsplit('/').next().unwrap_or(""));
+    // Всё, что лежит в архиве, помечено «только читать».
+    let packed = info.marks & FILES_READ_ONLY != 0 && files.archive_of(&path).is_ok_and(|found| found.is_some_and(|(_, inner)| !inner.is_empty()));
+    if packed && info.folder && app_name(&path).is_some() {
+        return Some(Done::Failed("error.unpack", name())); // своих записей рядом с собой она там не сохранит
+    }
     if runs(&path) && info.folder == app_name(&path).is_some() {
-        return Some(look(&path).map_or_else(|failed| failed, |wish| Done::Looked(Wish { direct, ..wish })));
+        return Some(look(&path, Some(direct)).map_or_else(|failed| failed, |wish| Done::Looked(Wish { direct, ..wish })));
     }
     if info.folder {
         return at_disks(Job::Show("app.files", path)).pop();
     }
-    Some(Done::Failed("error.program", path.rsplit('/').next().unwrap_or("").into()))
+    // Программа могла сама сказать в паспорте, какие файлы она открывает: `opens docx rtf`. Её слово важнее догадки по содержимому: RTF внутри — тоже текст.
+    if let Some(app) = opener(&files, &path) {
+        return at_disks(Job::With(app, path)).pop();
+    }
+    // Файл открывает «Просмотр», «Музыка» или «Видео». Что это за файл, знает служба formats — по содержимому, а не по
+    // имени; сами программы лежат приложениями в папке SYSTEM31/APPS — на диске ОС или на любом другом. Список песен внутри — обычный
+    // текст, но открывают его, чтобы слушать.
+    let kind = || Formats::open()?.of_file(&path).map(|about| about.kind);
+    let kind = if playlist::is_list(&path) { Ok(FORMATS_SOUND) } else { kind() };
+    let reader = match kind {
+        // Архив — та же папка. А документы Word и книги внутри тоже ZIP, но человеку нужен документ, а не его потроха.
+        Ok(FORMATS_ARCHIVE) if !PAPERS.contains(&extension(&path).to_ascii_lowercase().as_str()) => return at_disks(Job::Show("app.files", path)).pop(),
+        Err(Error::DENIED) if packed => return Some(Done::Failed("error.locked", name())),
+        Err(Error::BAD_VALUE) if packed => return Some(Done::Failed("error.damaged", name())),
+        Err(Error::NO_OPERATION) if packed => return Some(Done::Failed("error.method", name())),
+        Ok(FORMATS_PICTURE | FORMATS_TEXT) => Some(READERS[0]),
+        Ok(FORMATS_SOUND) => Some(READERS[1]),
+        Ok(FORMATS_VIDEO) => Some(READERS[2]),
+        _ => None,
+    };
+    if let Some((name, app)) = reader {
+        return Some(Done::View { path, name, app: own(&files, app) });
+    }
+    // Готовой программы для такого файла нет: спросим человека, чем его открыть.
+    Some(Done::With(path))
+}
+/// Где лежит программа самой ОС: папка `SYSTEM31/APPS` есть на её диске и может быть на любом другом.
+fn own(files: &Files, app: &str) -> Option<String> {
+    let places = files.system_folders("APPS").into_iter().map(|folder| format!("{folder}/{app}"));
+    places.into_iter().find(|app| files.info(app).is_ok_and(|info| info.folder))
 }
 /// Что о приложении говорит служба `programs`: `code` — `PROGRAMS_LOOK` или быстрый `PROGRAMS_ABOUT`.
 pub fn about(programs: &Service, code: u32, path: &str) -> Result<programs_about> {
     programs.read(Call::new(code).send(path.as_bytes()))
 }
 /// Что это за программа и каких прав ей не хватает. Путь — настоящий: на столе могла лежать ссылка.
-fn look(path: &str) -> Result<Wish, Done> {
-    let wish = |app, rights, lost| Wish { app, rights, lost, direct: false, checked: false };
-    let look = || {
+fn look(path: &str, opening: Option<bool>) -> Result<Wish, Done> {
+    let wish = |app, rights, lost| Wish { app, rights, lost, doubt: None, sure: false, direct: false, checked: false, open: String::new() };
+    let mut evo = evorun::kind(path) != 0;
+    let mut look = || {
         let path = Files::open()?.real(path)?;
-        if evorun::kind(&path) != 0 {
+        evo = evorun::kind(&path) != 0;
+        if evo {
             let about = Evorun::open()?.look(&path)?;
             if let Some(key) = play::trouble(about.problem) {
                 return Ok(Err(Done::Failed(key, path.rsplit('/').next().unwrap_or("").into())));
@@ -263,21 +495,102 @@ fn look(path: &str) -> Result<Wish, Done> {
         }
         let about = about(&Service::open("programs")?, PROGRAMS_LOOK, &path)?;
         if about.answer == PROGRAMS_NEVER {
-            return Err(Error::DENIED);
+            return Ok(Err(Done::Failed("error.never", word(&about.name).into())));
         }
-        let asks = if about.answer == PROGRAMS_ASKS { word(&about.rights).into() } else { String::new() };
-        let app = App { path, program: word(&about.name).into(), theme: word(&about.theme).into(), mark: about.mark, ..App::default() };
-        Ok(Ok(wish(app, asks, false)))
+        let asks = if about.answer == 0 { String::new() } else { word(&about.rights).into() };
+        let programs = Service::open("programs")?;
+        let papers = Passport::of(&programs, &path).unwrap_or_default();
+        let doubt = Doubt::of(&programs, &path, about.answer, &papers);
+        let app = App { path, program: word(&about.name).into(), theme: word(&about.theme).into(), mark: about.mark, papers, ..App::default() };
+        Ok(Ok(Wish { doubt, ..wish(app, asks, false) }))
     };
-    look().unwrap_or_else(|error| Err(failed(error, path)))
+    match (look(), opening) {
+        (Err(Error::BUSY), Some(direct)) if evo => Err(open_busy(path, direct)),
+        (result, _) => result.unwrap_or_else(|error| Err(failed(error, path))),
+    }
+}
+/// Занят сам носитель игры: открыть её для чтения заголовка ещё не удалось.
+fn open_busy(path: &str, direct: bool) -> Done {
+    match interrupt::conflict(Error::BUSY) {
+        Some(info) => Done::Blocked(Job::Open(path.into(), direct), info),
+        None => failed(Error::BUSY, path),
+    }
+}
+/// Запустить приложение.
+fn begin(start: &Start) -> core::result::Result<Option<u32>, (&'static str, String)> {
+    let app = &start.app;
+    let programs = Service::open("programs").map_err(|error| why(error, &app.path))?;
+    if start.allow {
+        consent(&programs, start)?;
+    }
+    let mut missing = [0; 32];
+    // После пути и нуля — параметры запуска: путь файла, который программе дали открыть.
+    let order = [app.path.as_bytes(), b"\0", start.open.as_bytes()].concat();
+    let (status, answer) = programs.attempt(Call::new(PROGRAMS_START).send(&order).receive(&mut missing));
+    if status == Err(Error::EXISTS) && answer.ret[0] != 0 && app.program == "video" {
+        return Ok(Some(answer.ret[0]));
+    }
+    status.map(|_| None).map_err(|error| refusal(error, answer.ret[0], word(&missing[..answer.size]), &app.path))
+}
+/// Человек решил сразу всё: права и насколько далеко пускать в сеть. Запишутся либо оба решения, либо ни одно. Правило сети — первым: программа не должна
+/// успеть выйти дальше, чем ей разрешили.
+fn consent(programs: &Service, start: &Start) -> core::result::Result<(), (&'static str, String)> {
+    let app = &start.app;
+    let rule = || {
+        let settings = Settings::open()?;
+        let Some(access) = start.access else { return Ok(None) };
+        let before = Access::of(&settings, &app.program)?;
+        if before != access {
+            access.give(&settings, &app.program)?;
+        }
+        Ok::<_, Error>((before != access).then_some((settings, before)))
+    };
+    let changed = rule().map_err(|error| ("error.rule", format!("{} ({error})", app.name())))?;
+    programs.call(Call::new(PROGRAMS_ALLOW).send(&[&app.mark[..], app.path.as_bytes()].concat())).map(drop).map_err(|error| {
+        if let Some((settings, before)) = changed {
+            let _ = before.give(&settings, &app.program);
+        }
+        refusal(error, 0, "", &app.path)
+    })
+}
+/// Почему служба `programs` не запустила: ключ слов и подробность. `number` и `missing` она прикладывает к отказу (`abi/programs.h`).
+fn refusal(error: Error, number: u32, missing: &str, path: &str) -> (&'static str, String) {
+    let name = path.rsplit('/').next().unwrap_or("");
+    match error {
+        Error::ABSENT if !missing.is_empty() => ("error.needs", format!("{name}: {missing}")),
+        Error::DENIED if number == PROGRAMS_NEVER => ("error.never", format!("{name}: {missing}")),
+        // Пока человек решал, файл стал другим: решение было не о нём.
+        Error::CHANGED => ("error.changed", name.into()),
+        Error::DENIED if number != 0 => ("error.changed", name.into()),
+        _ => why(error, path),
+    }
 }
 /// Запустить игру Evo. Возвращается, когда Evo уже у неё: грузиться она может и десять секунд.
-fn run_on_evo(app: &App) -> Result<(), Option<(&'static str, String)>> {
-    let evo = Evorun::open().map_err(|error| Some(why(error, &app.path)))?;
-    evo.start(&app.path, app.choice).map_err(|trouble| {
-        let name = app.path.rsplit('/').next().unwrap_or("");
-        (trouble.error != Error::STOPPED).then(|| play::refusal(&trouble, name).unwrap_or_else(|| why(trouble.error, &app.path)))
-    })
+fn run_on_evo(start: Start) -> Done {
+    let app = &start.app;
+    match interrupt::check() {
+        Ok(Some(info)) => return Done::Blocked(Job::Start(start), info),
+        Err(error) => return Done::Refused(Some(why(error, &app.path))),
+        Ok(None) => {}
+    }
+    let trouble = match Evorun::open().map(|evo| evo.start(&app.path, app.choice, start.unsaved)) {
+        Err(error) => return Done::Refused(Some(why(error, &app.path))),
+        Ok(Ok(())) => return Done::Started(start.app, start.group),
+        Ok(Err(trouble)) => trouble,
+    };
+    if let Some(info) = interrupt::conflict(trouble.error) {
+        return Done::Blocked(Job::Start(start), info);
+    }
+    if trouble.why == EVORUN_E_DISK && trouble.error != Error::BUSY {
+        return Done::Unsaved(Again::Game(start), volume(trouble.detail));
+    }
+    let name = app.path.rsplit('/').next().unwrap_or("");
+    Done::Refused((trouble.error != Error::STOPPED).then(|| play::refusal(&trouble, name).unwrap_or_else(|| why(trouble.error, &app.path))))
+}
+/// Имя тома по его номеру в списке `files`.
+fn volume(number: u32) -> String {
+    let volumes = Files::open().and_then(|files| files.volumes()).unwrap_or_default();
+    volumes.into_iter().nth(number as usize).map_or_else(|| "evo".into(), |volume| volume.name)
 }
 /// Папка записей приложения: `data/Имя` рядом с ним. Так её находит и служба `programs`.
 fn records(app: &str) -> String {
@@ -310,6 +623,13 @@ pub fn word(text: &[u8]) -> &str {
     core::str::from_utf8(&text[..end]).unwrap_or("?")
 }
 fn failed(error: Error, path: &str) -> Done {
+    if error == Error::BUSY && path.starts_with('/') {
+        let lang = Settings::open().and_then(|s| s.get("shell.language")).unwrap_or_default();
+        return match os::files::busy_message(path, &lang, false) {
+            Some(message) => Done::DiskBusy(message),
+            None => Done::Failed("error.busy", path.into()),
+        };
+    }
     let (key, more) = why(error, path);
     Done::Failed(key, more)
 }
@@ -322,6 +642,7 @@ fn why(error: Error, path: &str) -> (&'static str, String) {
         Error::NEWER => "error.newer",
         Error::NO_MEMORY => "error.memory",
         Error::DENIED => "error.denied",
+        Error::EXISTS => "error.taken",
         _ => "error.start",
     };
     (key, format!("{} ({error})", path.rsplit('/').next().unwrap_or("")))
@@ -359,7 +680,28 @@ fn offer() -> Option<String> {
         Err(_) => None, // нет сети, сервер молчит или выпусков ещё нет: спросим позже
     }
 }
+fn core(order: u32) -> Vec<Done> {
+    if order == UPDATE_TANG_WRITE {
+        match interrupt::check() {
+            Ok(Some(info)) => return vec![Done::Blocked(Job::Core(order), info)],
+            Err(error) => return vec![Done::Failed("core.failed", format!("{error}"))],
+            Ok(None) => {}
+        }
+    }
+    let asked = Service::open("update").and_then(|update| update.call(Call::new(UPDATE_TANG).args([order, 0, 0, 0]).timeout(Duration::from_secs(20))));
+    match asked {
+        Err(error) if order == UPDATE_TANG_WRITE => vec![match interrupt::conflict(error) {
+            Some(info) => Done::Blocked(Job::Core(order), info),
+            None => Done::Failed("core.failed", format!("{error}")),
+        }],
+        Ok(_) if order == UPDATE_TANG_WRITE => Vec::new(), // дальше погаснет экран, а чем кончилось, спросим, когда он вернётся
+        asked => vec![Done::Core(asked.ok().map(|answer| (answer.ret[0], answer.ret[1], answer.ret[2] != 0)))],
+    }
+}
 fn on_air(job: Job) -> Vec<Done> {
+    if let Job::Core(order) = job {
+        return core(order);
+    }
     if matches!(job, Job::Shares) {
         return vec![shares()];
     }

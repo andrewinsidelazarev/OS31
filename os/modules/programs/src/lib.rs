@@ -8,11 +8,19 @@
 #![no_std]
 
 mod app;
+mod archive;
+mod book;
 mod cache;
+mod check;
+#[path = "../../../formats/common/codes.rs"]
+mod codes;
 mod consent;
 #[path = "../../common/hex.rs"]
 mod hex;
+#[path = "../../../formats/common/inflate.rs"]
+mod inflate;
 mod loader;
+mod origin;
 mod running;
 #[path = "../../common/sha256.rs"]
 #[allow(dead_code)] // нарезка на блоки нужна другим хешам службы smb
@@ -60,6 +68,7 @@ fn main() -> Result {
     let port = Port::serve("programs")?;
     let orders: &'static loader::Queue = Box::leak(Box::new(loader::Queue::new()));
     let cache: &'static cache::Cache = Box::leak(Box::new(cache::Cache::new(files)));
+    check::CHECKS.start(check::serve)?;
     let threads = [
         thread::spawn(32 * 1024, 4, move || loader::work(files, orders, cache))?,
         thread::spawn(12 * 1024, 5, running::watch)?,
@@ -86,7 +95,9 @@ fn main() -> Result {
 
 fn serve(request: Request, data: &[u8], whole: bool, orders: &loader::Queue) -> Result {
     let (code, number) = (request.code(), request.arg()[0]);
-    let right = if matches!(code, PROGRAMS_ALLOW | PROGRAMS_FORGET) { "programs.allow" } else { "programs" };
+    // Проверка ходит в сеть по адресу из самой программы. Право на неё есть только у оболочки и консоли: иначе программа, которой сеть закрыли, посылала бы
+    // так вести куда угодно.
+    let right = if matches!(code, PROGRAMS_ALLOW | PROGRAMS_FORGET | PROGRAMS_CHECK) { "programs.allow" } else { "programs" };
     if !request.has_right(right) {
         return request.refuse(Error::DENIED); // ret0 — PROGRAMS_NO_RIGHT, то есть нуль
     }
@@ -94,7 +105,8 @@ fn serve(request: Request, data: &[u8], whole: bool, orders: &loader::Queue) -> 
         return request.refuse(Error::TOO_BIG);
     }
     let done = match code {
-        PROGRAMS_LOOK | PROGRAMS_ABOUT | PROGRAMS_ALLOW | PROGRAMS_START | PROGRAMS_ALLOWED | PROGRAMS_FORGET | PROGRAMS_CLEAN => orders.push(request, data),
+        PROGRAMS_LOOK | PROGRAMS_ABOUT | PROGRAMS_ALLOW | PROGRAMS_START | PROGRAMS_ALLOWED | PROGRAMS_FORGET | PROGRAMS_CLEAN | PROGRAMS_CACHE
+        | PROGRAMS_HOME | PROGRAMS_PASSPORT | PROGRAMS_ORIGIN | PROGRAMS_CHECK => orders.push(request, data),
         PROGRAMS_LIST => running::next(request, number),
         PROGRAMS_WAIT => running::wait(request, number, false),
         PROGRAMS_STOP => running::wait(request, number, true),

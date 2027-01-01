@@ -1,0 +1,8 @@
+name lha
+about Архивы LHA и LZH
+kind program
+version 0.1.0
+needs codec.archive 1.3
+memory 4M
+stack 32K
+priority 4

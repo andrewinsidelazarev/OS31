@@ -1,0 +1,26 @@
+name browser
+about TSafari: страницы интернета
+kind program
+version 0.1.42
+theme internet
+title TSafari
+tags браузер, интернет, сайт, веб, поиск, duckduckgo, html
+tags.en browser, internet, web, site, search, duckduckgo, html
+tags.it browser, internet, web, sito, ricerca, duckduckgo, html
+genre web-browser
+needs screen 1.8
+needs settings 1.0
+needs files 2.2
+needs net 1.1
+needs tls 1.0
+wants shell 1.7
+wants clipboard 1.0
+wants picture 1.2
+wants clock 1.0
+wants xmem 1.0
+right files
+right files.write
+right net
+memory 24M
+stack 64K
+priority 5

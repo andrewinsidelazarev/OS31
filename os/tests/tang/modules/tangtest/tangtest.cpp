@@ -90,7 +90,7 @@ int main() {
   write(0x3C, 1, false, "one word after the line was released");
   rule(call(tang, TANG_CLOCK, 41'000'000, 0, nullptr, 0, nullptr, 0, ret) == OS_E_BAD_VALUE, "too fast");
   rule(call(tang, TANG_WRITE, 2, 0, words, 4, nullptr, 0, ret) == OS_E_BAD_VALUE, "an odd address");
-  rule(call(tang, TANG_READ, 0, 0, nullptr, 0, words, 68, ret) == OS_E_BAD_VALUE, "too much at once");
+  rule(call(tang, TANG_READ, 0, 0, nullptr, 0, words, (TANG_READ_WORDS + 1) * 4, ret) == OS_E_BAD_VALUE, "too much at once");
   os_print(wrong ? OS_LOG_ERROR : OS_LOG_INFO, "=== TANG DONE: %d rules, wrong %d", rules, wrong);
   return 0;
 }

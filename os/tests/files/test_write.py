@@ -715,6 +715,27 @@ class BigFolderTest(FilesTest):
         after = disk.counts()
         return after["reads"] - before["reads"], after["read_blocks"] - before["read_blocks"]
 
+    def test_cache_shrinks_and_returns(self):
+        """При нехватке памяти кэш отдаёт старые куски, а когда свободно, опять вмещает всю папку."""
+        tree = {name: b"" for name in self.NAMES}
+        disk = self.insert(make("fat32", {"many": tree}, **self.VOLUMES["fat32"]))
+        last = f"/evo/many/{self.NAMES[-1]}"
+        self.app.stat(last)
+        full = self.files.memory()[0]
+        self.files.room(full + (4 << 20))
+        end = time.monotonic() + 6
+        while self.files.memory()[0] > full - 256 * 1024:
+            self.assertLess(time.monotonic(), end, self.files.memory())
+            time.sleep(0.05)
+        self.assertGreater(self.cost(disk, lambda: self.app.stat(last))[0], 10)
+        self.assertLess(self.files.memory()[0], full - 256 * 1024)
+        self.files.room(0)
+        end = time.monotonic() + 6
+        while self.cost(disk, lambda: self.app.stat(last))[0] > 1:
+            self.assertLess(time.monotonic(), end, self.files.memory())
+            time.sleep(0.1)
+        self.assertEqual(sorted(self.app.list("/evo/many")), sorted(self.NAMES))
+
     def test_reads(self):
         for kind, settings in self.VOLUMES.items():
             with self.subTest(kind):

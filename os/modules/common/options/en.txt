@@ -10,6 +10,9 @@ key.change Change
 choose Choose…
 file Choose a file…
 remove Remove
+hint.access Change the name and password
+hint.higher Move up
+hint.lower Move down
 forget Forget
 save Save…
 reset Back to normal
@@ -26,6 +29,7 @@ wait One moment…
 reading Reading…
 up up
 this.folder Choose this folder
+b B
 kb KB
 mb MB
 gb GB
@@ -33,10 +37,6 @@ point .
 minutes min
 hours h
 days d
-disk.sys OS disk
-disk.evo Evo card
-disk.part partition
-disk.tang Tang card
 keep Keep it this way?
 keep? If the picture or the network is gone, just wait.
 keep.left Goes back by itself in
@@ -51,7 +51,7 @@ tab.language Language and keys
 tab.mouse Mouse
 tab.bluetooth Bluetooth
 tab.network Network
-tab.time Date and time
+tab.time Time and weather
 tab.disks Disks
 tab.apps Applications
 tab.trust Security
@@ -76,7 +76,7 @@ desk.fit? «Fill» leaves no bars, but the edges may be cut off. «Whole» shows
 fit.fill Fill
 fit.inside Whole
 desk.folder What is on the desktop
-desk.folder? The desktop shows what is in this folder.
+desk.folder? Disk icons, or what is in a folder you choose.
 folder.disks Disks
 folder.other Folder…
 desk.widgets Widgets
@@ -91,11 +91,15 @@ w.bluetooth Bluetooth
 w.sound Sound
 w.wifi Network
 w.clock Clock
+w.weather Weather
+w.playing Now playing
 w.title Window title
 w.folder Desktop icons
 
 screen.size Picture size
 screen.size? If the TV cuts off the edges, make it smaller.
+screen.hints Hints at buttons
+screen.hints? Hold the pointer over a button: its name and its keys appear next to it.
 screen.hz Refresh rate
 screen.hz? 60 Hz suits almost everyone. 50 Hz is for TVs where the picture jerks at 60 Hz.
 hz.60 60 Hz
@@ -178,6 +182,7 @@ wheel.way? «Usual»: the wheel towards you goes down. «Reversed»: like a fing
 way.usual Usual
 way.reverse Reversed
 wheel.lines Lines per step
+wheel.lines? Hold the Win key and the wheel switches windows, like Alt+Tab.
 mouse.look Pointer
 pointer.color Colour
 color.white White
@@ -279,11 +284,22 @@ share.smb Windows shared folder
 share.smb? SMB: open the address of the board in Windows Explorer.
 share.ftp FTP
 share.ftp? For programs that speak FTP.
-share.waits Not ready yet: no name and password.
+share.waits The port is busy or the network is not ready: trying again.
+share.kept The name and password are kept: access opens with them.
 share.nonet It will work when there is a network.
 share.user name
 share.password Password
 guest.asked Being asked for a name and password
+access.apps Program access
+access.apps? Who may use the Internet and the home network. Only the home network can connect to the board.
+access.nobody No programs need the network yet.
+access.services OS31 services
+access.now Now:
+access.more and
+access.quiet Not on the network now
+access.guest Connected:
+access.alone No connections
+access.only home network only
 proxy Proxy server
 proxy? A computer the board goes to the internet through. Needed when there is no other way out.
 proxy.on Use a proxy
@@ -311,6 +327,28 @@ zone.city City
 zone.city? It tells the OS the time zone and the summer time.
 zone.summer Summer time
 zone.summer? The clock changes by itself in spring and autumn.
+weather Weather
+weather.place Place
+weather.place? The town or village you are in. It is found by its name on the internet; the weather screen saver of Wild Commander gets the same place.
+weather.now Now
+weather.refresh Refresh
+weather.source Weather service
+weather.source? Who gives the forecast.
+weather.waiting Waiting for the forecast…
+weather.silent The weather service did not answer
+place.hint Type the name. Coordinates work too: 46.07, 11.12
+place.seeking Searching…
+place.silent The list of places did not answer. Check the network.
+place.point the point with these coordinates
+sky.1 clear
+sky.2 partly cloudy
+sky.3 overcast
+sky.4 fog
+sky.5 light rain
+sky.6 rain
+sky.7 sleet
+sky.8 snow
+sky.9 thunderstorm
 internet Time from the internet
 internet.on Check with the internet
 internet.on? Every few hours.
@@ -343,6 +381,8 @@ day7 on Sunday
 disks.all Disks
 disk.free free
 disk.of of
+disk.strange cannot be read
+disk.empty not inserted or not answering
 evodisk.write Writing to the Evo disks
 evodisk.write? Let the OS change files on the Evo disks. Off means reading only: new settings do not reach zifi.ini either.
 files «Files»
@@ -355,8 +395,16 @@ files.hidden? Files whose names start with a dot and those marked as hidden.
 files.system Show the OS disk
 files.system? The files of the system itself. They can be looked at, but not changed.
 cache System cache
+cache.where Where to keep it
+cache.where? Copies are never put on the Evo disks: they are slow.
 cache.clean Free up space
 cache.clean? Copies of applications that make them start faster. The OS makes them again when they are needed.
+cache.folder folder
+cache.empty empty
+cache.copies programs:
+cache.nowhere There is nowhere to keep them: a memory card in the Tang is needed.
+cache.moving moving the copies, left:
+cache.away this disk is not here now. The cache waits for it, and programs start without copies
 cache.do Clean
 cache.busy Cleaning…
 cache.done The cache is clean
@@ -375,19 +423,31 @@ rights.none Nothing allowed yet.
 right.files read files
 right.files.write change files
 right.net use the network
-right.net.listen accept connections from the network
-right.input hear the keyboard and mouse in all programs
-right.programs start applications
+right.net.listen accept connections from the home network
+access.all Internet and home network
+access.home Home network only
+access.none No network
+service.programs Program check
+service.console Console
+service.weather Weather
+service.nettime Internet time
+service.update Updates
+service.smb Shared folders: SMB
+service.ftp Shared folders: FTP
+service.netserial Network console
+service.netinput Network keyboard and mouse
+right.input see joysticks and gamepads
+right.programs start and close programs, manage the system cache
 right.clock set the clock
-right.wc hand files to WC
+right.wc give the Evo to WC: the OS loses its disks, keyboard and sound
 right.bluetooth.listen hear Bluetooth sensors
-right.bluetooth.data talk to Bluetooth devices
+right.bluetooth.data read Bluetooth sensors and send them data
 
 lan Home network
 lan.absent Updating does not work
 lan.absent? Its service does not answer.
-lan.on Console and updates from computers
-lan.on? Only from those where the code of this board was typed.
+lan.on Access from computers
+lan.on? Console, keyboard and mouse, updates. Only from those where the code of this board was typed.
 lan.code Code of the board
 lan.code? Type it on the computer once.
 code.show Show
@@ -421,6 +481,8 @@ update.check Check
 update.offer On the server
 update.fresh newer than yours
 update.same the same as yours
+update.older older than yours: a version is never put back
+update.rebuilt the same version, another build
 update.install Install
 update.file Install from a file
 update.file? A .bin file from a memory card or another disk.
@@ -434,8 +496,14 @@ last.never There have been no updates yet.
 update.asking Asking the server…
 update.loading Loaded
 update.checking Checking…
+update.core Writing the core to Tang. The screen goes off for half a minute
 update.restarting Restarting…
 update.trial Trying the new version out…
+update.tang Core in Tang
+tang.same the one that came with this version of the OS
+tang.other another one: this version of the OS brought its own
+tang.write Write
+update.broken Not installed:
 update.daily Check once a day
 update.daily? The OS only says that a new version is out. It installs nothing by itself.
 update.source From
@@ -443,7 +511,17 @@ source.usual the usual server
 
 about.os OS31
 about.board ESP32-S31: two cores, 32 MB flash, 32 MB of memory
+form.language Input language:
+lock.on on
+lock.off off
 about.memory Memory
+about.memory.programs For programs:
+about.memory.kernel For the kernel and drivers:
+about.flash Flash memory
+about.flash.disk OS disk:
+about.flash.os The OS itself, two copies for updates:
+about.heat Temperature
+about.heat.chip ESP32-S31 chip:
 about.time Running for
 about.settings All settings together
 settings.save Save to a file
@@ -473,6 +551,8 @@ form.empty Fill in all the fields
 form.address An address is four numbers with dots, then a slash and the mask: 192.168.1.50/24
 form.time Time looks like 14:30, date like 25.12.2026
 
+ask.share Forget the name and password?
+ask.share? To open access again you will have to choose new ones.
 ask.wifi Forget this network?
 ask.wifi? You will have to type the password again.
 ask.air Forget this device?
@@ -482,13 +562,20 @@ ask.stop? What is not saved will be lost.
 ask.revoke Take the permissions back?
 ask.code Change the code?
 ask.code? Computers with the old one will no longer get in.
+ask.cache Copy the cache from the previous disk?
+ask.cache? “Yes”: the copies of programs move to the new disk. “No”: the OS makes them again when the programs are needed. The cache is removed from the previous disk either way.
 ask.cert Stop trusting it?
 ask.trust Trust this server?
 ask.trust? Say yes only if it is your server.
+ask.certificate Trust this certificate?
+cert.center This is an authority: it signs certificates of others. Name a server to trust it only there, or leave the field empty to trust everyone it signed.
+cert.leaf Name the server to trust with this certificate: its name or address.
 ask.install Install this version?
 ask.install? The OS restarts. If it does not work out, the previous one comes back.
 ask.back Go back to the previous version?
 ask.back? The OS restarts.
+ask.tang Write this core to Tang?
+ask.tang? The screen goes off for half a minute, and open windows close.
 ask.restart Restart the OS?
 ask.restart? What is not saved will be lost.
 ask.reset Put all settings back to normal?
@@ -514,3 +601,8 @@ layout.bad? A text file is needed: each line is a key and its letters.
 save.done Settings saved
 restore.bad This is not a settings file
 restore.done Settings taken from the file
+restore.cut The file is not complete
+restore.cut? The settings are untouched. Take another file.
+restore.same.done Settings are already the same
+restore.failed The settings were not taken
+restore.failed? Everything stayed as it was.

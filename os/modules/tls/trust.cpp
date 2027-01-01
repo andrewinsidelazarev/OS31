@@ -79,7 +79,12 @@ int save() {
   char names[sizeof new_file_name + sizeof file_name];
   memcpy(names, new_file_name, sizeof new_file_name);
   memcpy(names + sizeof new_file_name, file_name, sizeof file_name);
+  // Прежний файл может кто-то читать: чтение недолгое, пережидаем.
   if (status >= 0) status = call(FILES_RENAME, 0, 0, names, sizeof new_file_name + sizeof file_name - 1, nullptr, 0, nullptr);
+  for (int wait = 0; status == OS_E_BUSY && wait < 40; ++wait) {
+    os_sleep_ms(50);
+    status = call(FILES_RENAME, 0, 0, names, sizeof new_file_name + sizeof file_name - 1, nullptr, 0, nullptr);
+  }
   return status < 0 ? status : static_cast<int>(OS_OK);
 }
 
@@ -224,17 +229,37 @@ int find_centers(void*, const mbedtls_x509_crt* child, mbedtls_x509_crt** found)
 
 // ---- Снаружи ----
 
-void trust_begin(int files_service) {
-  files = files_service;
+void trust_begin(int files_service) { files = files_service; }
+
+// Файл целиком: место под него отдаст тот, кто просил. Слишком большой или обрезанный — всё равно ответ: решать, цел ли он, не здесь.
+static int read_all(uint8_t*& image, uint32_t& size) {
   uint32_t ret[4];
   int status = call(FILES_OPEN, FILES_FOR_READ, 0, file_name, sizeof file_name - 1, nullptr, 0, ret);
-  if (status == OS_E_NOT_FOUND) return;   // пользователь ничего не менял
-  const uint32_t file = ret[0], size = ret[1];
-  uint8_t* const image = status >= 0 && size >= sizeof mark && size <= 4u << 20 ? static_cast<uint8_t*>(malloc(size)) : nullptr;
-  uint32_t got = 0;
-  while (image && got < size && (status = call(FILES_READ, file, got, nullptr, 0, image + got, size - got < 16384 ? size - got : 16384, ret)) > 0) got += status;
-  if (status >= 0) call(FILES_CLOSE, file, 0, nullptr, 0, nullptr, 0, nullptr);
-  bool good = image && got == size && !memcmp(image, mark, sizeof mark);
+  if (status < 0) return status;
+  const uint32_t file = ret[0], whole = ret[1] <= 4u << 20 ? ret[1] : 0;
+  size = 0;
+  if (!(image = static_cast<uint8_t*>(malloc(whole ? whole : 1)))) status = OS_E_NO_MEMORY;
+  while (status >= 0 && size < whole) {
+    status = call(FILES_READ, file, size, nullptr, 0, image + size, whole - size < 16384 ? whole - size : 16384, ret);
+    if (!status) break;                   // кончился раньше, чем обещал
+    if (status > 0) size += status;
+  }
+  call(FILES_CLOSE, file, 0, nullptr, 0, nullptr, 0, nullptr);
+  if (status < 0) { free(image); image = nullptr; }
+  return status < 0 ? status : static_cast<int>(OS_OK);
+}
+
+// НЕ ПРОЧЛОСЬ — НЕ ЗНАЧИТ «НИЧЕГО НЕ МЕНЯЛ». Нет файла — значит. А при любой другой ошибке соединений нет, списка тоже, и в следующий раз файл читается
+// снова: иначе ОС верила бы центру, который человек отключил, а первая же новая запись стёрла бы на диске все прежние.
+int trust_ready() {
+  static bool ready;
+  if (ready) return OS_OK;
+  uint8_t* image = nullptr;
+  uint32_t size = 0;
+  int status = read_all(image, size);
+  if (status == OS_E_NOT_FOUND) { ready = true; return OS_OK; }
+  if (status != OS_OK) { os_print(OS_LOG_WARNING, "%s was not read: error %d", file_name, status); return status; }
+  bool good = size >= sizeof mark && !memcmp(image, mark, sizeof mark);
   for (uint32_t at = sizeof mark; good && at < size; ) {
     Record r;
     good = size - at >= sizeof r;
@@ -246,12 +271,19 @@ void trust_begin(int files_service) {
     char host[sizeof Own::host] = {};
     memcpy(host, image + at, r.host_size);
     const uint8_t* const body = image + at + r.host_size;
-    if (r.kind == record_own) good = add_own(host, body, r.body_size) == OS_OK;
+    if (r.kind == record_own) good = (status = add_own(host, body, r.body_size)) == OS_OK;
     else if (r.kind == record_off && r.body_size == 32) { const int root = find_root(body); if (root >= 0) off[root] = true; }
     at += r.host_size + r.body_size;
   }
   free(image);
+  if (status == OS_E_NO_MEMORY) {         // места не хватило посередине: половина списка хуже, чем подождать
+    while (own_count) remove_own(own_count - 1);
+    memset(off, 0, sizeof off);
+    return status;
+  }
   if (!good) os_print(OS_LOG_ERROR, "%s is damaged: not all user certificates were read", file_name);
+  ready = true;
+  return OS_OK;
 }
 
 void trust_attach(mbedtls_ssl_config* config) { mbedtls_ssl_conf_ca_cb(config, find_centers, nullptr); }

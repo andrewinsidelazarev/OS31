@@ -1,0 +1,6 @@
+kind sound
+format flac FLAC
+mime audio/flac
+names flac
+trust name
+starts 66 4C 61 43

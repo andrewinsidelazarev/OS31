@@ -20,9 +20,14 @@ create_generated_clock -name clk_mem -source [get_pins {pll_sd/pll/CLKOUT}] -div
 # раньше 8 тактов SCK), домен clk_mem берёт их после переключателя через три триггера.
 set_clock_groups -asynchronous -group [get_clocks {clk_mem clk_sd}] -group [get_clocks {pixel_clk clk_serial}] -group [get_clocks {link_sck}] -group [get_clocks {cp_sck}]
 
-# Асинхронные входы: LINK, CS и MOSI BL616 (их берут триггеры по cp_sck — путь от вывода внешний),
-# MISO карты (берётся из регистра входа, полупериод SCK — десятки тактов clk_mem)
-set_false_path -from [get_ports {link_cs_n link_io[*] cp_cs_n cp_mosi sd_miso}]
+# Асинхронные входы: LINK, CS и MOSI BL616 (их берут триггеры по cp_sck — путь от вывода внешний).
+# SD: SCK и MOSI выходят через триггеры одного clk_mem, меняются вместе на спаде SCK.
+# До выборки картой минимум 16,46 нс минус перекос двух выходов и дорожек (см. README.md).
+# MISO идёт только в IDDR. Фаза возврата от карты заранее неизвестна. S31 выбирает одну
+# из четырёх проб с шагом 8,23 нс по CRC. Статический входной бюджет для всех четырёх
+# сразу невозможен. Исключён лишь участок от площадки до IDDR, за ним обычный clk_mem.
+set_false_path -from [get_ports {link_cs_n link_io[*] cp_cs_n cp_mosi}]
+set_false_path -from [get_ports {sd_miso}]
 
 # Сброс сериализаторов TMDS снимается раз после захвата PLL — статический
 set_false_path -to [get_pins {serializer/ser0/RESET serializer/ser1/RESET serializer/ser2/RESET serializer/serclk/RESET}]
@@ -32,3 +37,10 @@ report_timing -setup -max_paths 20 -max_common_paths 1 -from_clock [get_clocks {
 report_timing -setup -max_paths 20 -max_common_paths 1 -from_clock [get_clocks {pixel_clk}] -to_clock [get_clocks {pixel_clk}]
 report_timing -setup -max_paths 20 -max_common_paths 1 -from_clock [get_clocks {clk_sd}] -to_clock [get_clocks {clk_mem}]
 report_timing -setup -max_paths 20 -max_common_paths 1 -from_clock [get_clocks {clk_mem}] -to_clock [get_clocks {clk_sd}]
+
+# Дополнительные отчёты: регистры SCK и MOSI в ячейках IOT6[B] и IOT17[A], LINK и BL616.
+report_timing -setup -max_paths 5 -to [get_pins {core/sdspi/sd_sck*/D core/sdspi/sd_mosi*/D}]
+report_timing -hold -max_paths 5 -to [get_pins {core/sdspi/sd_sck*/D core/sdspi/sd_mosi*/D}]
+report_timing -setup -max_paths 5 -from_clock [get_clocks {link_sck}] -to_clock [get_clocks {link_sck}]
+report_timing -setup -max_paths 5 -from_clock [get_clocks {cp_sck}] -to_clock [get_clocks {cp_sck}]
+report_timing -hold -max_paths 25 -max_common_paths 1

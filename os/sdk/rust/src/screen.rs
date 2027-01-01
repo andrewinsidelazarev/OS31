@@ -3,8 +3,11 @@
 //! Рисунок — список шагов ([`Steps`]): заливка, прямоугольник с круглыми углами, текст, контур, значок. Цвета берут из темы ([`Look`]):
 //! тогда программа выглядит, как вся ОС, и меняется вместе с ней.
 use crate::{Call, Event, Port, Result, Service, abi::*, icons::Icon};
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
-use core::cell::RefCell;
+use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use core::{
+    cell::RefCell,
+    ops::{Deref, DerefMut},
+};
 
 // ---- Место ----
 
@@ -37,6 +40,24 @@ impl Rect {
     }
     pub fn moved(&self, dx: i32, dy: i32) -> Rect {
         Rect::new(self.x + dx, self.y + dy, self.w, self.h)
+    }
+    /// Общая часть двух мест. Нет её — `None`.
+    pub fn cut(&self, by: &Rect) -> Option<Rect> {
+        let (x, y) = (self.x.max(by.x), self.y.max(by.y));
+        let common = Rect::new(x, y, self.right().min(by.right()) - x, self.bottom().min(by.bottom()) - y);
+        (common.w > 0 && common.h > 0).then_some(common)
+    }
+    /// Что останется от места, если закрыть `by`: полосы сверху и снизу во всю ширину, куски слева и справа. Пустых среди них нет.
+    pub fn around(&self, by: &Rect) -> impl Iterator<Item = Rect> + use<> {
+        let hole = self.cut(by).unwrap_or(Rect::new(self.x, self.y, 0, 0));
+        [
+            Rect::new(self.x, self.y, self.w, hole.y - self.y),
+            Rect::new(self.x, hole.y, hole.x - self.x, hole.h),
+            Rect::new(hole.right(), hole.y, self.right() - hole.right(), hole.h),
+            Rect::new(self.x, hole.bottom(), self.w, self.bottom() - hole.bottom()),
+        ]
+        .into_iter()
+        .filter(|piece| piece.w > 0 && piece.h > 0)
     }
 }
 
@@ -205,14 +226,103 @@ impl Steps {
             }
         }
     }
+    /// Дальше рисовать только внутри этого места; `None` — снова везде. Только для окон и листов с картинкой; на готовые точки не действует.
+    pub fn clip(&mut self, to: Option<Rect>) {
+        self.step(SCREEN_CLIP, size_of::<screen_clip>(), to.unwrap_or_default());
+    }
     /// Готовые точки RGB565, строка за строкой, каждая дополнена до четырёх байтов. Только для окон и листов с картинкой.
     pub fn pixels(&mut self, at: Rect, pixels: &[u8]) {
         self.step(SCREEN_PIXELS, size_of::<screen_pixels>() + pixels.len(), at);
         self.0.extend_from_slice(pixels);
     }
+    /// То же, но строки берутся по одной: каждая дополняется до четырёх байтов здесь.
+    pub fn rows<'p>(&mut self, at: Rect, rows: impl Iterator<Item = &'p [u8]>) {
+        let line = (at.w.max(0) as usize * 2).next_multiple_of(4);
+        let size = size_of::<screen_pixels>() + line * at.h.max(0) as usize;
+        self.0.reserve(size);
+        let end = self.0.len() + size;
+        self.step(SCREEN_PIXELS, size, at);
+        for row in rows {
+            self.0.extend_from_slice(row);
+            self.0.resize(self.0.len().next_multiple_of(4), 0);
+        }
+        debug_assert_eq!(self.0.len(), end);
+    }
+    /// То же, но строки считаются на месте: `make` дописывает точки строки, `at.w` штук. Так большую картинку незачем держать в памяти целиком.
+    pub fn make_rows(&mut self, at: Rect, mut make: impl FnMut(i32, &mut Vec<u8>)) {
+        let line = (at.w.max(0) as usize * 2).next_multiple_of(4);
+        let size = size_of::<screen_pixels>() + line * at.h.max(0) as usize;
+        self.0.reserve(size);
+        let end = self.0.len() + size;
+        self.step(SCREEN_PIXELS, size, at);
+        for row in 0..at.h {
+            make(row, &mut self.0);
+            self.0.resize(self.0.len().next_multiple_of(4), 0);
+        }
+        debug_assert_eq!(self.0.len(), end);
+    }
+    /// Сколько байтов займут точки такого места: см. `rows`.
+    pub fn dots(at: Rect) -> usize {
+        size_of::<screen_pixels>() + (at.w.max(0) as usize * 2).next_multiple_of(4) * at.h.max(0) as usize
+    }
+    pub fn size(&self) -> usize {
+        self.0.len()
+    }
     /// Готовые шаги другого рисунка.
     pub fn add(&mut self, other: &Steps) {
         self.0.extend_from_slice(&other.0);
+    }
+}
+
+/// Рисунок, который уходит на экран частями, пока его рисуют. Точки фона во всё окно — это больше мегабайта, и копить их вместе
+/// ради одного вызова незачем: на экран они всё равно попадают кусками. Память нужна только под один кусок.
+pub struct Paper<'s> {
+    screen: &'s Screen,
+    window: u32,
+    steps: Steps,
+    done: Result,
+}
+impl<'s> Paper<'s> {
+    pub fn new(screen: &'s Screen, window: u32) -> Paper<'s> {
+        Paper { screen, window, steps: Steps::new(), done: Ok(()) }
+    }
+    /// Дальше пойдут `size` байтов рисунка, и появиться на экране они должны вместе. Экран показывает окно после каждого
+    /// вызова: уйди фон в одном, а то, что на нём, — в другом, человек увидел бы между ними пустое место, и рисунок мигал бы.
+    /// Поэтому накопленное отправляем раньше, если вместе с этой частью оно в один вызов не поместится.
+    pub fn room(&mut self, size: usize) {
+        if self.steps.0.len() + size > SCREEN_STEPS as usize {
+            self.send();
+        }
+    }
+    fn send(&mut self) {
+        if self.done.is_ok() && !self.steps.0.is_empty() {
+            self.done = self.screen.draw(self.window, &self.steps);
+        }
+        self.steps.clear();
+    }
+    /// Отправить остаток. Отказ — экран пропал.
+    pub fn finish(mut self) -> Result {
+        self.send();
+        self.done
+    }
+    /// Отметить последний пакет изображения. Несколько пакетов и перерисовки панели не завышают FPS.
+    pub fn finish_frame(self) -> Result {
+        self.done?;
+        if self.steps.0.is_empty() {
+            return Ok(());
+        }
+        self.screen.service.call(Call::new(SCREEN_DRAW).args([self.window, 1, 0, 0]).send(&self.steps.0)).map(drop)
+    }
+}
+impl Deref for Paper<'_> {
+    type Target = Steps;
+    fn deref(&self) -> &Steps {
+        &self.steps
+    }
+}
+impl DerefMut for Paper<'_> {
+    fn deref_mut(&mut self) -> &mut Steps {
+        &mut self.steps
     }
 }
 
@@ -235,7 +345,11 @@ pub struct Window {
     pub number: u32,
     pub front: bool,
     pub hidden: bool,
+    /// Где на экране его внутренность, без рамки.
+    pub at: (i32, i32),
     pub title: String,
+    /// Имя значка, которое назвало само окно: `os::icons::named`. Пусто — не назвало.
+    pub icon: String,
 }
 
 pub struct Screen {
@@ -254,6 +368,39 @@ impl Screen {
         self.service.call(Call::new(code).args(args)).map(|answer| answer.ret)
     }
 
+    /// Скопировать строки внутри своего полноэкранного окна (screen 1.9).
+    /// Если служба отказала, программа перерисовывает их сама.
+    pub fn scroll(&self, number: u32, from: u32, to: u32, lines: u32) -> Result {
+        self.ask(SCREEN_SCROLL, [number, from, to, lines]).map(drop)
+    }
+    /// Лента полноэкранного окна (screen 1.10). Без номера — начать, без кадров —
+    /// подготовить строки, с кадрами — сместить начало развёртки в гашении.
+    pub fn pan(&self, number: u32, strip: u32, y: u32, frames: u32, pixels: &[u16]) -> Result<u32> {
+        // SAFETY: читаем только представление инициализированных RGB565 до возврата из call.
+        let data = unsafe { core::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), core::mem::size_of_val(pixels)) };
+        Ok(self.service.call(Call::new(SCREEN_PAN).args([number, strip, y, frames]).send(data))?.ret[0])
+    }
+    /// Экранные координаты неподвижного слоя. Пиксели предумножены на альфу.
+    pub fn pin(&self, number: u32, strip: u32, area: Rect, pixels: &[u32]) -> Result {
+        let args = [number, strip, two(area.x, area.y), two(area.w, area.h)];
+        // SAFETY: весь срез инициализирован и живёт до конца синхронного вызова.
+        let bytes = unsafe { core::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), core::mem::size_of_val(pixels)) };
+        self.service.call(Call::new(SCREEN_PIN).args(args).send(bytes)).map(drop)
+    }
+    /// Кадр RGB565 без увеличения на стороне приложения. Вызов с None снимает видеоплоскость.
+    pub fn video(&self, number: u32, frame: Option<(Rect, (i32, i32), &[u8])>) -> Result {
+        let Some((at, (width, height), pixels)) = frame else {
+            return self.ask(SCREEN_VIDEO, [number, 0, 0, 0]).map(drop);
+        };
+        let args = [number, two(at.x, at.y), two(at.w, at.h), two(width, height)];
+        self.service.call(Call::new(SCREEN_VIDEO).args(args).send(pixels)).map(drop)
+    }
+    /// Полный кадр из jpeg.hw в командах 16×8. Нижние строки могут быть закрыты панелью.
+    pub fn video_tiles(&self, number: u32, at: Rect, width: i32, rows: i32, height: i32, data: &[u8]) -> Result {
+        let size = two(width, rows) | 0x8000_0000 | ((height as u32 / 8) << 10);
+        let args = [number, two(at.x, at.y), two(at.w, at.h), size];
+        self.service.call(Call::new(SCREEN_VIDEO).args(args).send(data)).map(drop)
+    }
     pub fn state(&self) -> Result<State> {
         self.told().map(|told| told.0)
     }
@@ -311,9 +458,35 @@ impl Screen {
         }
         String::from(text[..ends.get(low).copied().unwrap_or(0)].trim_end()) + "…"
     }
+    /// Имя файла, которое помещается в `width`: сокращаем середину — расширение и последние цифры важнее («…0042.xm»).
+    pub fn fit_file(&self, font: u32, whole: &str, width: i32) -> String {
+        if self.width(font, whole) <= width {
+            return whole.into();
+        }
+        let Some((stem, tail)) = whole.rsplit_once('.').filter(|(stem, tail)| !stem.is_empty() && tail.chars().count() <= 8) else {
+            return self.fit(font, whole, width);
+        };
+        let digits = stem.len() - stem.trim_end_matches(|sign: char| sign.is_ascii_digit()).len();
+        self.fit_ends(font, stem, &[format!("{}.{tail}", &stem[stem.len() - digits..]), format!(".{tail}")], width)
+            .unwrap_or_else(|| self.fit(font, whole, width))
+    }
+    /// Адрес сервера, который помещается в `width`. Чей он, говорит конец — «example.org», поэтому сокращаем то, что перед ним.
+    pub fn fit_host(&self, font: u32, whole: &str, width: i32) -> String {
+        if self.width(font, whole) <= width {
+            return whole.into();
+        }
+        let owner = whole.rmatch_indices('.').nth(1).map(|(at, _)| at).filter(|at| *at > 0);
+        owner.and_then(|at| self.fit_ends(font, &whole[..at], &[whole[at..].into()], width)).unwrap_or_else(|| self.fit(font, whole, width))
+    }
+    /// Начало с многоточием и первый из концов, рядом с которым от начала хоть что-то останется.
+    fn fit_ends(&self, font: u32, start: &str, ends: &[String], width: i32) -> Option<String> {
+        let fits = |end: &&String| width - self.width(font, end) >= self.width(font, "Wi…");
+        ends.iter().find(fits).map(|end| self.fit(font, start, width - self.width(font, end)) + end)
+    }
 
     // ---- Окна ----
 
+    /// Перед заголовком можно назвать значок окна для панели задач: `"folder\tФайлы"`. Имена — в `os::icons::named`.
     pub fn window(&self, width: i32, height: i32, title: &str, port: &Port) -> Result<u32> {
         self.window_with(width, height, title, 0, port)
     }
@@ -323,12 +496,26 @@ impl Screen {
         self.service.call(call).map(|answer| answer.ret[0])
     }
     /// Окно на весь экран, без рамки.
+    /// Программа на весь экран со своими пунктами в меню правой кнопки: `SCREEN_FULL` и `SCREEN_MENUS`.
+    pub fn full_with_menus(&self, title: &str, port: &Port) -> Result<u32> {
+        let call = Call::new(SCREEN_OPEN).args([0, 0, SCREEN_FULL | SCREEN_MENUS, 0]).send(title.as_bytes()).events_to(port);
+        Ok(self.service.call(call)?.ret[0])
+    }
     pub fn full(&self, title: &str, port: &Port) -> Result<u32> {
         let call = Call::new(SCREEN_OPEN).args([0, 0, SCREEN_FULL, 0]).send(title.as_bytes()).events_to(port);
         self.service.call(call).map(|answer| answer.ret[0])
     }
+    /// Новый заголовок у своего окна: на рамке, на панели задач и по Alt + Tab. Значок не назван — остаётся прежний.
+    pub fn title(&self, number: u32, title: &str) -> Result {
+        self.service.call(Call::new(SCREEN_TITLE).args([number, 0, 0, 0]).send(title.as_bytes())).map(drop)
+    }
     pub fn close(&self, number: u32) -> Result {
         self.ask(SCREEN_CLOSE, [number, 0, 0, 0]).map(drop)
+    }
+    /// Закрыть своё окно, чтобы тут же открыть вместо него другое — иного размера. Оно встанет на то же место среди остальных, а свёрнутое
+    /// останется свёрнутым.
+    pub fn close_to_reopen(&self, number: u32) -> Result {
+        self.ask(SCREEN_CLOSE, [number, SCREEN_AGAIN, 0, 0]).map(drop)
     }
     /// Нарисовать в окне. Длинный рисунок уходит по частям, и каждая появляется целиком.
     pub fn draw(&self, number: u32, steps: &Steps) -> Result {
@@ -350,8 +537,16 @@ impl Screen {
     pub fn pointer(&self, number: u32, shape: u32) -> Result {
         self.ask(SCREEN_POINTER, [number, shape, 0, 0]).map(drop)
     }
+    pub fn shown_frames(&self, number: u32) -> Result<u32> {
+        Ok(self.service.call(Call::new(SCREEN_DRAW).args([number, 0, 0, 0]))?.ret[0])
+    }
     pub fn raise(&self, number: u32) -> Result {
         self.ask(SCREEN_RAISE, [number, 0, 0, 0]).map(drop)
+    }
+    /// Оболочке: где сейчас указатель на экране. Рядом с ним она ставит подсказку у кнопки.
+    pub fn aim(&self) -> Result<(i32, i32)> {
+        let place = self.service.call(Call::new(SCREEN_AIM))?.ret[0];
+        Ok((i32::from(place as i16), (place as i32) >> 16))
     }
     /// Место для окон: без панелей оболочки.
     pub fn room(&self) -> Result<Rect> {
@@ -370,6 +565,10 @@ impl Screen {
         let call = Call::new(SCREEN_SHEET).args([floor as u32, two(at.x, at.y), two(at.w, at.h), 0]);
         self.service.call(call.events_to(port)).map(|answer| answer.ret[0])
     }
+    /// Лист из шагов, сквозь который мышь проходит к тому, что под ним: тень, например.
+    pub fn veil(&self, floor: i32, at: Rect) -> Result<u32> {
+        self.ask(SCREEN_SHEET, [floor as u32, two(at.x, at.y), two(at.w, at.h), 0]).map(|ret| ret[0])
+    }
     /// Лист с картинкой, мышь его не замечает. `spare` — не хватит памяти окну, и лист закроется сам: `SCREEN_SPARE`.
     pub fn picture(&self, floor: i32, at: Rect, spare: bool) -> Result<u32> {
         self.ask(SCREEN_SHEET, [floor as u32, two(at.x, at.y), two(at.w, at.h), if spare { SCREEN_SPARE } else { SCREEN_PICTURE }]).map(|ret| ret[0])
@@ -381,9 +580,10 @@ impl Screen {
     pub fn show(&self, number: u32, at: Rect, steps: &Steps) -> Result {
         self.service.call(Call::new(SCREEN_SHOW).args([number, two(at.x, at.y), two(at.w, at.h), 0]).send(&steps.0)).map(drop)
     }
-    /// Клавиши — этому листу; 0 — снова окнам.
-    pub fn keys(&self, number: u32) -> Result {
-        self.ask(SCREEN_KEYS, [number, 0, 0, 0]).map(drop)
+    /// Клавиши — этому листу; 0 — снова окнам. `light` — лист можно бросить: Alt + Tab уведёт к другой задаче, а листу придёт эта клавиша,
+    /// чтобы он закрылся.
+    pub fn keys(&self, number: u32, light: bool) -> Result {
+        self.ask(SCREEN_KEYS, [number, light.into(), 0, 0]).map(drop)
     }
     /// Все окна снизу вверх.
     pub fn windows(&self) -> Vec<Window> {
@@ -391,8 +591,11 @@ impl Screen {
         let mut title = [0; SCREEN_TITLE_SIZE as usize];
         while let Ok(answer) = self.service.call(Call::new(SCREEN_LIST).args([found.len() as u32, 0, 0, 0]).receive(&mut title)) {
             let marks = answer.ret[1];
-            let title = String::from_utf8_lossy(&title[..answer.size]).into_owned();
-            found.push(Window { number: answer.ret[0], front: marks & SCREEN_FRONT != 0, hidden: marks & SCREEN_HIDDEN != 0, title });
+            let at = (i32::from(answer.ret[2] as i16), (answer.ret[2] as i32) >> 16);
+            let named = String::from_utf8_lossy(&title[..answer.size]);
+            let (icon, title) = named.split_once('\t').unwrap_or(("", &named));
+            let (icon, title) = (icon.into(), title.into());
+            found.push(Window { number: answer.ret[0], front: marks & SCREEN_FRONT != 0, hidden: marks & SCREEN_HIDDEN != 0, at, title, icon });
         }
         found
     }
@@ -465,6 +668,11 @@ impl Key {
             sign: char::from_u32(sign).filter(|sign| *sign >= ' ' && *sign != '\u{7F}'),
         }
     }
+    /// Помощница: сама по себе ничего не печатает и не приказывает. Это Shift, Ctrl, Alt, Windows, Caps Lock, Num Lock и Scroll Lock. Их
+    /// нажимают ради следующей клавиши, поэтому набранное и выбранное они не сбрасывают.
+    pub fn helper(&self) -> bool {
+        matches!(self.code, INPUT_KEY_LEFT_CTRL..=INPUT_KEY_RIGHT_GUI | INPUT_KEY_CAPS | INPUT_KEY_NUM_LOCK | INPUT_KEY_SCROLL)
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Input {
@@ -472,17 +680,41 @@ pub enum Input {
     Left(u32),
     Key(Key),
     Focus(u32, bool),
+    /// Окно убрали с экрана (`false`) или вернули.
+    Shown(u32, bool),
     Close(u32),
     /// Окну со своими пунктами меню: человек его просит. Где в окне; `None` — клавишей. Ответить — `Shell::menu`.
     Items(u32, Option<(i32, i32)>),
     /// Оболочке: клавиша Windows; меню на пустом месте или над окном; окна переменились.
     Start,
-    /// Меню: где на экране; окно или 0; спросили ли само окно о его пунктах.
-    Menu(i32, i32, u32, bool),
+    /// Меню: где на экране (по клавише — угол окна); окно или 0; спросили ли само окно о его пунктах; просили ли клавишей.
+    Menu {
+        at: (i32, i32),
+        window: u32,
+        asked: bool,
+        by_key: bool,
+    },
     Windows,
+    /// Оболочке: указатель встал на кнопку рамки окна или ушёл с неё. Где указатель на экране; окно; какая кнопка
+    /// (`SCREEN_HINT_CLOSE`), 0 — ушёл.
+    Hint(i32, i32, u32, u32),
     /// Экран появился, пропал или стал другим.
     Changed,
+    /// Язык ввода стал другим или клавиши достались нам: каким языком печатают, знает `typing`. Программе с полем ввода
+    /// остаётся нарисовать окно заново.
+    Language,
 }
+
+/// Язык ввода, о котором служба экрана сказала последним: метка и сколько языков выбрано.
+static TYPING: crate::Mutex<([u8; INPUT_MARK_SIZE as usize], u32)> = crate::Mutex::new(([0; INPUT_MARK_SIZE as usize], 0));
+
+/// Каким языком сейчас печатают: `RU`. `None` — язык один, и писать о нём нечего.
+pub fn typing() -> Option<String> {
+    let (mark, count) = *TYPING.lock();
+    let mark = String::from_utf8_lossy(&mark).trim_end_matches('\0').to_uppercase();
+    (count > 1 && !mark.is_empty()).then_some(mark)
+}
+
 impl Input {
     /// Событие службы `screen`.
     pub fn of(event: Event) -> Option<Input> {
@@ -499,14 +731,23 @@ impl Input {
             SCREEN_EV_LEFT => Input::Left(number),
             SCREEN_EV_KEY => Input::Key(Key::of(number, a, b)),
             SCREEN_EV_FOCUS => Input::Focus(number, a != 0),
+            SCREEN_EV_SHOWN => Input::Shown(number, a != 0),
             SCREEN_EV_CLOSE => Input::Close(number),
             SCREEN_EV_START => Input::Start,
-            SCREEN_EV_MENU => {
-                let (x, y) = half(number);
-                Input::Menu(x, y, a, b != 0)
-            }
+            SCREEN_EV_MENU => Input::Menu { at: half(number), window: a, asked: b & 1 != 0, by_key: b & 2 != 0 },
             SCREEN_EV_ITEMS => Input::Items(number, (a != u32::MAX).then(|| half(a))),
             SCREEN_EV_WINDOWS => Input::Windows,
+            SCREEN_EV_LANGUAGE => {
+                let mut mark = [0; INPUT_MARK_SIZE as usize];
+                mark[..4].copy_from_slice(&a.to_le_bytes());
+                mark[4..].copy_from_slice(&b.to_le_bytes());
+                *TYPING.lock() = (mark, c);
+                Input::Language
+            }
+            SCREEN_EV_HINT => {
+                let (x, y) = half(number);
+                Input::Hint(x, y, a, b)
+            }
             _ => return None,
         })
     }
@@ -515,6 +756,28 @@ impl Input {
 // ---- Значки файлов ----
 
 /// Значок по имени файла.
+/// Сколько места значок этого размера занимает по ширине на самом деле: где он начинается и где кончается внутри своего квадрата. У узкой
+/// паузы и широкого предупреждения поля разные, а отступ слева должен быть один.
+pub fn reach_of(icon: Icon, size: i32) -> (i32, i32) {
+    let (mut low, mut high) = (i32::MAX, 0);
+    for part in icon {
+        let mut at = 0;
+        while at < part.numbers.len() {
+            let count = match part.numbers[at] as u32 {
+                SCREEN_BEZIER => 6,
+                SCREEN_CURVE => 4,
+                _ => 2,
+            };
+            for x in part.numbers[at + 1..=at + count].iter().step_by(2) {
+                (low, high) = (low.min(i32::from(*x)), high.max(i32::from(*x)));
+            }
+            at += count + 1;
+        }
+    }
+    // Контур — в 1/64 клетки сетки 24×24.
+    const GRID: i32 = 24 * 64;
+    (low.min(high) * size / GRID, (high * size + GRID - 1) / GRID)
+}
 pub fn icon_of(name: &str, folder: bool) -> Icon {
     use crate::icons::*;
     if folder {
@@ -528,9 +791,13 @@ pub fn icon_of(name: &str, folder: bool) -> Icon {
         "elf" | "bin" | "rom" => &CODE,
         "txt" | "ini" | "md" | "log" | "nfo" | "me" => &TEXT,
         "jpg" | "jpeg" | "png" | "webp" | "bmp" | "gif" | "svg" | "scr" => &PICTURE,
-        "avi" | "mp4" | "mkv" | "tgv" | "mpg" => &MOVIE,
-        "mp3" | "flac" | "wav" | "ogg" | "aac" | "m4a" | "mod" | "xm" | "s3m" | "it" | "pt3" | "pt2" | "stc" | "ym" | "ay" | "mid" | "sid" | "m3u" => &MUSIC,
-        "zip" | "rar" | "7z" | "gz" => &ARCHIVE,
+        "avi" | "mp4" | "mkv" | "mjpg" | "mjpeg" | "tgv" | "v31" | "mpg" => &MOVIE,
+        // Расширения из всех `formats/*/format.txt`, где `kind sound`, и списки песен.
+        "aac" | "adts" | "aif" | "aifc" | "aiff" | "as0" | "asc" | "ay" | "cop" | "dro" | "flac" | "fls" | "ftc" | "fxm" | "gtr" | "imf" | "it" | "kar"
+        | "m3u" | "m3u8" | "m4a" | "m4b" | "m4r" | "mfm" | "mid" | "midi" | "mod" | "mp3" | "mtc" | "mwm" | "oga" | "ogg" | "pls" | "psc" | "psg" | "psid"
+        | "psm" | "pt1" | "pt2" | "pt3" | "rcp" | "rmi" | "s3m" | "s98" | "saa" | "sid" | "sqt" | "st3" | "stc" | "stp" | "tfc" | "tfd" | "tfe" | "ts"
+        | "vgm" | "vgz" | "vtx" | "wav" | "wave" | "wlf" | "xm" | "ym" => &MUSIC,
+        "zip" | "rar" | "7z" | "gz" | "tgz" | "taz" | "lha" | "lzh" | "tar" => &ARCHIVE,
         "iso" | "img" => &DISC,
         code if code.starts_with('$') => &CODE,
         _ => &FILE,

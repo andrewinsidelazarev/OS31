@@ -44,17 +44,21 @@ class Evo(Service):
             if r.code == A["SPI_PUT"]:
                 self.buffer[r.arg[0]:r.arg[0] + len(data)] = data
                 self.lock.notify_all()
+            if r.code == A["SPI_SEND"]:
+                self.block = bytes(data)                                                # блок, выставленный для DMA
             return 0, (), self.portion if r.code == A["SPI_TAKE"] else b""
 
-    def turn(self, data: bytes = b"", flags: int = 0) -> bytes:
-        """Один обмен: отдать до 54 байтов и забрать, что есть."""
+    def turn(self, data: bytes = b"", flags: int = 0, echo: bytes | None = None) -> int:
+        """Один обмен: отдать до 54 байтов и забрать, что есть. echo — что Evo перед этим вернула через DMA: прочитанный блок."""
         self.number = (self.number + 1) & 0xFF
         request = bytes([0xC3, self.number, flags, len(data), 54]) + data
         with self.lock:
             assert self.lock.wait_for(lambda: self.waiting is not None, 5), "служба не ждёт Evo"
             waiting, self.waiting = self.waiting, None
             self.buffer[:len(request) + 1] = request + bytes([total(request)])
-            self.reply(waiting, 0, (0, 0, 0), bytes(self.buffer))
+            if echo is not None:
+                self.portion = echo
+            self.reply(waiting, 0, (A["SPI_GOT"], len(echo), 0) if echo is not None else (0, 0, 0), bytes(self.buffer))
             assert self.lock.wait_for(lambda: self.buffer[0] == 0x3C and self.buffer[1] == self.number, 5), "служба не ответила"
             _, _, status, size, taken = self.buffer[:5]
             assert taken == len(data) and self.buffer[5 + size] == total(self.buffer[:5 + size])
@@ -157,14 +161,16 @@ class OrdersTest(unittest.TestCase):
         self.disk.call(self.service, A["WATCH"], give=port)
         self.assertEqual(self.state()[0], 0)
         self.assertEqual(self.evo.hello(0x0102, A["SMUC_MASTER"]), 0)
-        self.assertEqual(self.state(), [1, A["SMUC_MASTER"], 0x0102])
+        first = self.state()[0]                                                         # с чего начать, решают часы: у прежнего запуска службы номера были другие
+        self.assertEqual(self.state(), [first, A["SMUC_MASTER"], 0x0102])
+        self.assertNotEqual(first, 0)
         request, _ = self.disk.receive(port, 5000)
-        self.assertEqual((request.code, list(request.arg)[:2]), (A["CHANGED"], [1, A["SMUC_MASTER"]]))
+        self.assertEqual((request.code, list(request.arg)[:2]), (A["CHANGED"], [first, A["SMUC_MASTER"]]))
         self.assertEqual(self.evo.hello(), 0)
-        self.assertEqual(self.state(), [2, SD, 0x0003])
+        self.assertEqual(self.state(), [first + 1, SD, 0x0003])
         self.assertEqual(self.evo.hello(protocol=2), 1)                                 # чужой протокол
         self.assertEqual(self.state()[0], 0)
-        self.assertEqual([list(self.disk.receive(port, 5000)[0].arg)[0] for _ in range(2)], [2, 0])
+        self.assertEqual([list(self.disk.receive(port, 5000)[0].arg)[0] for _ in range(2)], [first + 1, 0])
         self.evo.say(0x48)
         self.assertEqual(self.evo.hear(), (0xC8, b"\1"))                                # «ESP тебя не знает»
 
@@ -172,23 +178,24 @@ class OrdersTest(unittest.TestCase):
         guest = Client("guest", host.PROGRAM, "")
         service = guest.open("evo")
         self.evo.hello()
-        self.assertEqual(guest.call(service, A["STATE"])[0][0], 1)
-        for code in ("ORDER", "READ", "WRITE", "INPUT"):
+        self.assertEqual(guest.call(service, A["STATE"])[0][0], self.state()[0])
+        for code in ("ORDER", "READ", "WRITE", "STORE", "INPUT"):
             self.refused(lambda: guest.call(service, A[code], A["ORDER_CELLS_GET"], data=b"\0"), "DENIED")
         self.refused(lambda: guest.call(service, 77), "NO_OPERATION")
         self.refused(lambda: guest.call(service, A["WATCH"]), "BAD_VALUE")
         guest.stop()
         for args, data in (((A["ORDER"], A["ORDER_READ"]), b""), ((A["ORDER"], A["ORDER_WRITE"]), b""), ((A["ORDER"], A["ORDER_START"] + 1), b""), ((A["ORDER"], A["ORDER_PORTS"]), bytes(1024)),
                            ((A["READ"], A["SERIAL"], 0, 1), b""), ((A["READ"], A["DEVICES"], 0, 1), b""), ((A["READ"], SD, 0, 0), b""), ((A["READ"], SD, 0, 16), b""), ((A["READ"], SD, 0, 2), b""),
-                           ((A["WRITE"], SD, 0, 2), bytes(512)), ((A["WRITE"], SD, 0, 0), b"")):
+                           ((A["WRITE"], SD, 0, 2), bytes(512)), ((A["WRITE"], SD, 0, 0), b""), ((A["STORE"], SD, 0, 2), bytes(512)), ((A["STORE"], SD, 0, 0), b"")):
             self.refused(lambda: self.disk.call(self.service, *args, data=data, room=1023), "BAD_VALUE")
         self.refused(lambda: self.disk.call(self.service, A["WRITE"], SD, 0, 16, data=bytes(16 * 512)), "TOO_BIG")
+        self.refused(lambda: self.disk.call(self.service, A["STORE"], SD, 0, 16, data=bytes(16 * 512)), "TOO_BIG")
         self.assertIsNone(self.evo.hear(0.1))                                           # до Evo ничего из этого не дошло
 
     def test_order_and_answer(self) -> None:
         self.refused(self.order(A["ORDER_CELLS_GET"], b"\0").result, "IO", A["E_SESSION"])
         self.evo.hello()
-        call = self.order(A["ORDER_CELLS_GET"], b"\xB2\xB0", 1)
+        call = self.order(A["ORDER_CELLS_GET"], b"\xB2\xB0", self.state()[0])
         code, number, data = self.evo.order()
         self.assertEqual((code, data), (A["ORDER_CELLS_GET"], b"\xB2\xB0"))
         self.evo.done(number, 0, b"\0\1")
@@ -209,13 +216,126 @@ class OrdersTest(unittest.TestCase):
         sums = struct.pack("<2H", 0xA55A + 256, 0xA55A + 512)
         self.sectors(number, 0x12345, b"\1\0" * 256 + b"\2\0" * 256, sums)
         self.assertEqual(call.result()[1], b"\1\0" * 256 + b"\2\0" * 256)
-        call = self.later(A["WRITE"], SD, 9, 1, 1, data=b"w" * 512)
+        call = self.later(A["WRITE"], SD, 9, 1, self.state()[0], data=b"w" * 512)
         code, number, data = self.evo.order()
         self.assertEqual((code, data), (A["ORDER_WRITE"], struct.pack("<BIB", SD, 9, 1)))
         self.evo.say(PULL, bytes([2, 0, 0, number]))
         self.assertEqual(self.evo.hear(), (0xC9, b"w" * 512))
         self.evo.done(number)
         call.result()
+
+    def test_store(self) -> None:
+        """Записать и сверить. OS.SPG 0.5 — один приказ: она сама просит блоки (запрос с признаком 20: [номер приказа][номер блока]),
+        а потом присылает то, что прочитала с диска. Совпало с тем, что просили записать, — исполнено, нет — «записалось не то»."""
+        self.evo.hello(0x0005)
+        data = bytes(range(256)) * 2 + bytes(reversed(range(256))) * 2
+        nemo = A["NEMO_MASTER"]
+        for back, result in ((data, 0), (data[:700] + b"?" + data[701:], A["E_VERIFY"])):
+            call = self.later(A["STORE"], nemo, 9, 2, 0, data=data)
+            code, number, body = self.evo.order()
+            self.assertEqual((code, body), (A["ORDER_STORE"], struct.pack("<BIB", nemo, 9, 2)))
+            self.assertEqual(self.evo.turn(bytes([number, 0]), 0x20) & 0x0A, 0x02)                  # блок 0 выставлен
+            self.assertEqual(self.evo.block[:512], data[:512])
+            self.assertEqual(self.evo.turn(bytes([number, 1]), 0x20, echo=b"x" * 512) & 0x0A, 0x0A)    # вернулся не таким — он же ещё раз
+            self.assertEqual(self.evo.block[:512], data[:512])
+            self.assertEqual(self.evo.turn(bytes([number, 1]), 0x20, echo=data[:512]) & 0x0A, 0x02)    # дошёл — выставлен блок 1
+            self.assertEqual(self.evo.block[:512], data[512:])
+            self.assertEqual(self.evo.turn(bytes([number, 2]), 0x20, echo=data[512:]) & 0x0A, 0)       # «за последним» блока нет: дошёл и он
+            self.sectors(number, 9, back, b"")                                                      # прочитанное с диска, сумм нет
+            if result:
+                self.refused(call.result, "IO", result)
+            else:
+                call.result()
+        self.assertEqual(self.evo.turn(bytes([number, 0]), 0x20) & 0x0A, 0)                         # приказа уже нет — нет и блоков
+        call = self.later(A["STORE"], nemo, 9, 1, 0, data=data[:512])                               # блок трижды вернулся не таким
+        number = self.evo.order()[1]
+        self.assertEqual(self.evo.turn(bytes([number, 0]), 0x20) & 0x0A, 0x02)
+        for want in (0x0A, 0x0A, 0x08):
+            self.assertEqual(self.evo.turn(bytes([number, 1]), 0x20, echo=b"y" * 512) & 0x0A, want)
+        self.evo.done(number, A["E_PULL"])                                                          # и Evo отказывается от приказа
+        self.refused(call.result, "IO", A["E_PULL"])
+
+    def test_sd_store(self) -> None:
+        """На обеих картах проверяем целиком эхо, затем прочитанное с карты. В 0.8 окно 8 КБ, в 0.9 — 16 КБ."""
+        for version, count in ((8, 16), (9, 32)):
+            with self.subTest(version=version):
+                self.evo.hello(version)
+                self.sd_store(count)
+
+    def sd_store(self, count: int) -> None:
+        data = bytes(range(256)) * (2 * count)
+        self.refused(lambda: self.disk.call(self.service, A["STORE"], A["NEMO_MASTER"], 0, 16, data=data[:8192]), "TOO_BIG")
+        self.refused(lambda: self.disk.call(self.service, A["STORE"], SD, 0, count + 1, data=data + bytes(512)), "TOO_BIG")
+        for device, back in ((SD, data), (A["SD2"], data[:-1] + b"?")):
+            call = self.later(A["STORE"], device, 0x123456, count, 0, data=data)
+            code, number, body = self.evo.order()
+            self.assertEqual((code, body), (A["ORDER_STORE_SD"], struct.pack("<BIB", device, 0x123456, count)))
+            ask = bytes([number]) + body
+            confirm = ask[:-1] + b"\0"
+            self.assertFalse(self.evo.turn(confirm, 0x40) & 0x20)                            # без передачи данных разрешения нет
+            self.assertFalse(self.evo.turn(bytes([number, 0]), 0x20) & 2)                   # старый формат не подходит
+            self.assertEqual(self.evo.turn(ask, 0x40) & 0x7E, 2)
+            self.assertEqual(self.evo.block, data + bytes(4))
+            self.assertEqual(self.evo.turn(confirm, 0x40, echo=data[:-1]) & 0x7E, 0x0A)      # оборвалось перед последним байтом
+            self.assertEqual(self.evo.turn(confirm, 0x40, echo=data) & 0x7E, 0x20)
+            self.evo.number -= 1
+            self.assertEqual(self.evo.turn(confirm, 0x40) & 0x7E, 0x20)                     # потерялся ответ
+            self.sectors(number, 0x123456, back, b"")
+            if back == data:
+                call.result()
+            else:
+                self.refused(call.result, "IO", A["E_VERIFY"])
+            self.evo.number -= 1
+            self.assertFalse(self.evo.turn(confirm, 0x40) & 0x20)                            # номер от PORTION_DONE, ответ чужой
+            self.assertFalse(self.evo.turn(ask, 0x40) & 2)
+            self.assertFalse(self.evo.turn(confirm, 0x40, echo=data) & 0x20)
+
+    def test_store_sd_series(self) -> None:
+        """Между полными порциями по 16 КиБ приходят короткие. DMA выдаёт только данные текущего приказа."""
+        self.evo.hello(9)
+        for i in range(66):
+            count = 16 if i % 11 == 0 else 32
+            data = bytes([i]) * (count * 512)
+            call = self.later(A["STORE"], SD, i * 32, count, 0, data=data)
+            _, number, body = self.evo.order()
+            ask = bytes([number]) + body
+            self.assertEqual(self.evo.turn(ask, 0x40) & 0x7E, 2)
+            self.assertEqual(self.evo.block, data + bytes(4))
+            self.assertEqual(self.evo.turn(ask[:-1] + b"\0", 0x40, echo=data) & 0x7E, 0x20)
+            self.sectors(number, i * 32, data, b"")
+            call.result()
+
+    def test_sd_store_needs_confirmation(self) -> None:
+        """Данные до выдачи разрешения на запись не принимаются даже с верным номером и адресом."""
+        self.evo.hello(8)
+        data = b"x" * 512
+        call = self.later(A["STORE"], SD, 9, 1, 0, data=data)
+        _, number, body = self.evo.order()
+        ask = bytes([number]) + body
+        self.assertEqual(self.evo.turn(ask, 0x40) & 0x7E, 2)
+        self.assertFalse(self.evo.turn(ask[:2] + struct.pack("<IB", 10, 0), 0x40, echo=data) & 0x20)
+        self.sectors(number, 9, data, b"")
+        self.evo.done(number, A["E_PULL"])
+        self.refused(call.result, "IO", A["E_PULL"])
+
+    def test_store_with_an_older_agent(self) -> None:
+        """OS.SPG до 0.5 приказа STORE не знает: с ней — приказ записи и приказ чтения, сверяет служба."""
+        self.evo.hello()
+        nemo, data = A["NEMO_MASTER"], b"\1\0" * 256
+        for back, total_, result in ((data, 256, 0), (b"\2\0" * 256, 512, A["E_VERIFY"])):
+            call = self.later(A["STORE"], nemo, 9, 1, 0, data=data)
+            code, number, body = self.evo.order()
+            self.assertEqual((code, body), (A["ORDER_WRITE"], struct.pack("<BIB", nemo, 9, 1)))
+            self.evo.say(PULL, bytes([2, 0, 0, number]))
+            self.assertEqual(self.evo.hear(), (0xC9, data))
+            self.evo.done(number)
+            code, number, body = self.evo.order()
+            self.assertEqual((code, body), (A["ORDER_READ"], struct.pack("<BIB", nemo, 9, 1)))
+            self.sectors(number, 9, back, struct.pack("<H", 0xA55A + total_))
+            if result:
+                self.refused(call.result, "IO", result)
+            else:
+                call.result()
 
     def sectors(self, number: int, first: int, data: bytes, sums: bytes) -> None:
         """Больше килобайта кадром не передать: служба ждёт порцию через DMA. Здесь её заменяет драйвер: порция «пришла»."""
@@ -259,14 +379,14 @@ class OrdersTest(unittest.TestCase):
         for name in ("PUT", "FETCH", "CALL", "START"):
             self.refused(self.order(A[f"ORDER_{name}"], bytes(12)).result, "IO", A["E_ORDER"])
         self.assertIsNone(self.evo.hear(0.1))
-        self.assertEqual(self.state()[0], 1)
+        self.assertNotEqual(self.state()[0], 0)                                         # разговор при этом не кончился
 
     def test_started_program_ends_the_session(self) -> None:
         port = self.disk.port()
         self.disk.call(self.service, A["WATCH"], give=port)
-        for number, (code, result, silent) in enumerate(((A["ORDER_START"], 0, False), (A["ORDER_RUN_WC"], 0, False), (A["ORDER_START"], 0, True)), 1):
+        for code, silent in ((A["ORDER_START"], False), (A["ORDER_RUN_WC"], False), (A["ORDER_START"], True)):
             self.evo.hello()
-            self.assertEqual(list(self.disk.receive(port, 5000)[0].arg)[:2], [number, SD])
+            self.assertEqual(list(self.disk.receive(port, 5000)[0].arg)[:2], [self.state()[0], SD])
             call = self.order(code, bytes(4))
             order = self.evo.order()
             if silent:                                                                  # ответ пропал: считаем, что ушла
@@ -283,7 +403,7 @@ class OrdersTest(unittest.TestCase):
         call = self.order(A["ORDER_START"], bytes(4))
         self.evo.done(self.evo.order()[1], A["E_ORDER"])                                # отказ: OS.SPG осталась
         self.refused(call.result, "IO", A["E_ORDER"])
-        self.assertEqual(self.state()[0], 4)
+        self.assertNotEqual(self.state()[0], 0)
 
     def test_text_does_not_take_the_monitor_from_tang(self) -> None:
         self.evo.hello()

@@ -1,0 +1,7 @@
+kind archive
+format zip ZIP
+mime application/zip application/x-zip-compressed
+names zip
+starts 50 4B 03 04
+or
+starts 50 4B 05 06

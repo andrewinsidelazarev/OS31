@@ -20,23 +20,13 @@ use os::{
     abi::*,
     alloc::{format, string::String, vec::Vec},
     evorun::{self, Choice},
-    icons::{self, Icon},
+    icons::Icon,
+    passport::{Passport, app_icon},
     settings::Settings,
     words::Words,
 };
 
-/// Темы в том порядке, в каком их группы стоят в «Пуске». Имена придумала служба `programs`, последняя — для тех, у кого темы нет.
-pub const THEMES: [(&str, Icon); 8] = [
-    ("games", &icons::GAME),
-    ("media", &icons::MUSIC),
-    ("pictures", &icons::PICTURE),
-    ("internet", &icons::GLOBE),
-    ("documents", &icons::TEXT),
-    ("tools", &icons::TUNE),
-    ("demo", &icons::MOVIE),
-    (OTHER, &icons::PLAY),
-];
-pub const OTHER: &str = "other";
+pub use os::passport::{OTHER, THEMES};
 /// Не группа, но в «Пуске» стоит под таким же заголовком: последние запущенные.
 pub const LAST: &str = "last";
 /// Группа тех, кого человек видеть в «Пуске» не хочет. Помним и их: иначе спрашивали бы при каждом запуске.
@@ -57,6 +47,8 @@ pub struct App {
     pub mark: Mark,
     /// С чем запускать дискету: так её запустили в прошлый раз.
     pub choice: Choice,
+    /// Что она рассказала о себе. Не записывается: спросим снова.
+    pub papers: Passport,
 }
 impl App {
     /// Имя для человека — имя папки или файла.
@@ -64,6 +56,14 @@ impl App {
         let file = self.path.rsplit('/').next().unwrap_or("");
         let short = if self.evo() == 0 { app_name(file) } else { file.rsplit_once('.').map(|(name, _)| name) };
         short.filter(|name| !name.is_empty()).unwrap_or(file)
+    }
+    /// Имя, которым она назвалась на языке человека. Но если её папку переименовали, человек назвал её сам, и его имя важнее.
+    pub fn title(&self, words: &Words) -> String {
+        let folder = self.name();
+        let same = |name: &str| name.to_lowercase() == folder.to_lowercase();
+        let own = self.papers.title(words.mark());
+        let renamed = !self.papers.titles().chain([self.program.as_str(), self.papers.get("name")]).any(same);
+        if own.is_empty() || renamed { folder.into() } else { own.into() }
     }
     /// Вид программы Evo, `EVORUN_SPG` и другие; 0 — это приложение ОС.
     pub fn evo(&self) -> u32 {
@@ -77,11 +77,8 @@ impl App {
         THEMES.iter().map(|(theme, _)| *theme).find(|theme| *theme == self.theme).unwrap_or(OTHER)
     }
     pub fn icon(&self) -> Icon {
-        icon(self.theme())
+        self.papers.own_icon().unwrap_or_else(|| app_icon(self.theme(), self.evo() != 0))
     }
-}
-pub fn icon(group: &str) -> Icon {
-    THEMES.iter().find(|(theme, _)| *theme == group).map_or(&icons::APPS, |(_, icon)| *icon)
 }
 /// Название группы для человека.
 pub fn title(words: &Words, group: &str) -> String {
@@ -97,6 +94,7 @@ pub enum Place {
     /// Диск на месте, а её на нём нет.
     Gone,
 }
+#[derive(Clone)]
 pub struct Link {
     /// Номер в имени настройки.
     number: u32,
@@ -118,7 +116,7 @@ impl Link {
         let (path, group, mark) = (lines.next()?, lines.next()?, from_letters(&lines.next()?)?);
         let (program, theme) = (lines.next()?, lines.next()?);
         let choice = lines.next().and_then(|text| u32::from_str_radix(&text, 16).ok()).map_or_else(Choice::default, Choice::of);
-        let app = App { path, mark, program, theme, choice };
+        let app = App { path, mark, program, theme, choice, papers: Passport::default() };
         app.path.starts_with('/').then_some(Link { number, app, group })
     }
 }
@@ -142,18 +140,45 @@ pub struct Shelf {
     folded: Vec<String>,
     /// Группы, которые стоят на панели.
     pins: Vec<String>,
+    /// Что программы рассказали о себе: имена на разных языках, теги, жанр. По пути.
+    papers: Vec<(String, Passport)>,
+    /// Ярлыки прочитаны. Пока нет, новых не заводим: их номера легли бы поверх прежних.
+    loaded: bool,
+    /// Что-то не записалось, и человек об этом ещё не знает.
+    pub failed: bool,
+    /// Диски уже просмотрены: пустой список — это «программ нет», а не «ещё не знаем».
+    pub scanned: bool,
 }
 impl Shelf {
+    /// Приложение по имени его модуля: так его зовут службы.
+    pub fn called(&self, module: &str) -> Option<&App> {
+        self.found.iter().find(|app| app.papers.get("name") == module || app.program == module)
+    }
+    /// Значок программы, о которой известны путь и категория: собственный знак важнее.
+    pub fn icon(&self, path: &str, theme: &str) -> Icon {
+        self.papers(path).and_then(Passport::own_icon).unwrap_or_else(|| app_icon(theme, evorun::kind(path) != 0))
+    }
+    pub fn papers(&self, path: &str) -> Option<&Passport> {
+        self.papers.iter().find(|(known, _)| known == path).map(|(_, papers)| papers)
+    }
+    /// Имя программы для человека: то, которым она назвалась на его языке. Но если её папку переименовали, человек назвал её сам, и его имя важнее.
+    pub fn name(&self, words: &Words, app: &App) -> String {
+        self.papers(&app.path).map_or_else(|| app.title(words), |papers| App { papers: papers.clone(), ..app.clone() }.title(words))
+    }
     pub fn load(&mut self, settings: &Settings) {
-        if let Ok(all) = settings.list("shell.app.") {
-            self.links = all.iter().filter_map(|one| Link::read(&one.key, &one.value)).collect();
+        match settings.list("shell.app.") {
+            Ok(all) => {
+                self.links = all.iter().filter_map(|one| Link::read(&one.key, &one.value)).collect();
+                self.loaded = true;
+            }
+            Err(error) => os::error!("cannot read the shortcuts: {error}"),
         }
         let lines = |key| settings.get(key).unwrap_or_default().lines().map(String::from).collect();
         (self.last, self.folded, self.pins) = (lines("shell.last"), lines("shell.folded"), lines("shell.pins"));
     }
     /// Что нашлось на дисках.
-    pub fn seen(&mut self, found: Vec<App>, places: Vec<(String, Place)>) {
-        (self.found, self.places) = (found, places);
+    pub fn seen(&mut self, found: Vec<App>, places: Vec<(String, Place)>, papers: Vec<(String, Passport)>) {
+        (self.found, self.places, self.papers, self.scanned) = (found, places, papers, true);
     }
     /// Пути всех ярлыков: проверить, на месте ли программы.
     pub fn paths(&self) -> Vec<String> {
@@ -242,32 +267,53 @@ impl Shelf {
 
     // ---- Что изменить ----
 
-    fn save(settings: &Settings, link: &Link) {
-        if let Err(error) = settings.set(&link.key(), &link.text()) {
+    // Меняется сначала запись, потом то, что на экране. Записать не вышло — «Пуск» остаётся прежним и сейчас, и после перезапуска, а человеку об
+    // этом говорит оболочка (`failed`).
+
+    fn save(&mut self, settings: &Settings, link: &Link) -> bool {
+        let done = settings.set(&link.key(), &link.text());
+        if let Err(error) = &done {
             os::error!("cannot save the shortcut of {}: {error}", link.app.path);
+            self.failed = true;
         }
+        done.is_ok()
     }
     fn remove(&mut self, settings: &Settings, gone: impl Fn(&Link) -> bool) {
-        self.links.retain(|link| {
-            let goes = gone(link);
-            if goes && let Err(error) = settings.remove(&link.key()) {
+        let failed = &mut self.failed;
+        self.links.retain(|link| match gone(link).then(|| settings.remove(&link.key())) {
+            None => true,
+            Some(Ok(()) | Err(Error::NOT_FOUND)) => false,
+            Some(Err(error)) => {
                 os::error!("cannot remove the shortcut of {}: {error}", link.app.path);
+                *failed = true;
+                true
             }
-            !goes
         });
     }
     /// Положить программу в группу; ярлыка у неё ещё нет — завести.
     pub fn put(&mut self, settings: &Settings, app: &App, group: &str) {
-        let at = self.links.iter().position(|link| link.app.path == app.path).unwrap_or_else(|| {
-            let number = self.links.iter().map(|link| link.number + 1).max().unwrap_or(1);
-            self.links.push(Link { number, app: App::default(), group: String::new() });
-            self.links.len() - 1
-        });
-        let link = &mut self.links[at];
-        if link.app != *app || link.group != group {
-            (link.app, link.group) = (app.clone(), group.into());
-            Self::save(settings, link);
+        let _ = self.replace(settings, &app.path, app, group);
+    }
+    /// То же, но прежний ярлык ищется по пути `path`. Номер ярлыка; `None` — не записался.
+    fn replace(&mut self, settings: &Settings, path: &str, app: &App, group: &str) -> Option<u32> {
+        if !self.loaded {
+            self.load(settings);
+            if !self.loaded {
+                self.failed = true;
+                return None;
+            }
         }
+        let at = self.links.iter().position(|link| link.app.path == path);
+        let number = at.map(|at| self.links[at].number).or_else(|| self.links.iter().map(|link| link.number + 1).max()).unwrap_or(1);
+        let link = Link { number, app: app.clone(), group: group.into() };
+        if at.is_none_or(|at| self.links[at].text() != link.text()) && !self.save(settings, &link) {
+            return None;
+        }
+        match at {
+            Some(at) => self.links[at] = link,
+            None => self.links.push(link),
+        }
+        Some(number)
     }
     /// Программа запустилась. `group` — куда её велели положить, если спрашивали.
     pub fn started(&mut self, settings: &Settings, app: &App, group: Option<&str>) {
@@ -290,9 +336,10 @@ impl Shelf {
     pub fn moved(&mut self, settings: &Settings, from: &str, to: &str) {
         let Some(app) = self.app(from).cloned() else { return };
         let group = self.link(from).map_or_else(|| app.theme().into(), |link| link.group.clone()); // убранная из «Пуска» и останется убранной
-        self.remove(settings, |link| link.app.path == from || link.app.path == to);
+        // Тот же ярлык получает новый путь: одна запись, и между «прежнего уже нет» и «нового ещё нет» ничего не потеряется.
+        let Some(number) = self.replace(settings, from, &App { path: to.into(), ..app }, &group) else { return };
+        self.remove(settings, |link| link.app.path == to && link.number != number);
         self.found.retain(|app| app.path != from);
-        self.put(settings, &App { path: to.into(), ..app }, &group);
         if let Some(path) = self.last.iter_mut().find(|path| *path == from) {
             *path = to.into();
             keep(settings, "shell.last", &mut self.last);
@@ -314,9 +361,17 @@ impl Shelf {
         if to == Some(from) {
             return;
         }
+        let before: Vec<Link> = self.links.iter().filter(|link| link.group == from).cloned().collect();
+        for (at, old) in before.iter().enumerate() {
+            let link = Link { group: to.unwrap_or(old.app.theme()).into(), ..old.clone() };
+            if !self.save(settings, &link) {
+                // Группа не делится надвое: те, кто уже записан с новым именем, возвращаются.
+                before[..at].iter().for_each(|link| _ = self.save(settings, link));
+                return;
+            }
+        }
         for link in self.links.iter_mut().filter(|link| link.group == from) {
             link.group = to.unwrap_or(link.app.theme()).into();
-            Self::save(settings, link);
         }
         for (key, list) in [("shell.folded", &mut self.folded), ("shell.pins", &mut self.pins)] {
             if let Some(at) = list.iter().position(|one| one == from) {
@@ -341,6 +396,12 @@ impl Shelf {
 fn usual(path: &str) -> bool {
     let folders: Vec<&str> = path[1..].split('/').collect();
     app_name(path).is_some() && (folders.len() == 2 || folders.len() == 3 && folders[1].eq_ignore_ascii_case("APPS"))
+}
+/// Программа самой ОС — «Просмотр», «Музыка»: они лежат в папке `SYSTEM31/APPS`, и открывает их сама оболочка. Ни спрашивать, куда такую
+/// положить, ни ставить её в «Пуск» ярлыком не нужно.
+pub fn system(path: &str) -> bool {
+    let mut folders = path[1..].split('/').skip(1);
+    folders.next() == Some("SYSTEM31") && folders.next() == Some("APPS")
 }
 /// Было в списке — убрать, не было — добавить.
 fn turn(list: &mut Vec<String>, what: &str) {

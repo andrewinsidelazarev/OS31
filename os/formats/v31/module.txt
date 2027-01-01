@@ -1,0 +1,8 @@
+name v31
+about Потоковое видео OS31, 24 кадра в секунду
+kind program
+version 0.1.0
+needs codec.video 1.0
+memory 8M
+stack 48K
+priority 5

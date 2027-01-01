@@ -77,13 +77,31 @@ impl Error {
     /// Программа собрана для более новой ОС.
     pub const NEWER: Error = Error(abi::OS_E_NEWER);
 
+    /// Человек не пускает программу так далеко в сеть (`abi/net.h`, «Кому можно в сеть»). У ядра ошибок с такими числами нет: их ставит этот SDK,
+    /// чтобы запрет не выглядел молчащим сервером.
+    pub(crate) fn closed(wanted: u32) -> Error {
+        Error(CLOSED - wanted.min(abi::NET_ACCESS_ALL) as i32)
+    }
+    /// Какого доступа к сети программе не хватило; `None` — дело не в нём.
+    pub fn barred(self) -> Option<crate::net::Access> {
+        u32::try_from(CLOSED - self.0).ok().filter(|wanted| *wanted <= abi::NET_ACCESS_ALL).map(crate::net::Access::from)
+    }
+
     /// Число для ответа клиенту или кода завершения.
     pub fn code(self) -> i32 {
         self.0
     }
+    /// Ошибка по её числу `OS_E_...`: так её пересылают через службу. Число не отрицательное — это не ошибка: тогда `BAD_VALUE`.
+    pub fn of(code: i32) -> Error {
+        if code < 0 { Error(code) } else { Error::BAD_VALUE }
+    }
 }
+const CLOSED: i32 = -1000;
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.barred().is_some() {
+            return f.write_str("the user does not let it use the network");
+        }
         match abi::ERRORS.iter().find(|known| known.0 == self.0) {
             Some(known) => f.write_str(known.1),
             None => write!(f, "error {}", self.0),

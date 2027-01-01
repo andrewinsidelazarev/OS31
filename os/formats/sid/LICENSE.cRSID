@@ -1,0 +1,14 @@
+Кривые микросхем SID, смешанные волны (waves.bin) и устройство огибающих, фильтра и таймеров взяты из проигрывателя cRSID,
+а сам код написан заново. / The SID level curves, the combined waveforms (waves.bin) and the way the envelopes, the filter and
+the timers work come from the cRSID player; the code itself was written from scratch.
+
+  cRSID by Hermit (Mihaly Horvath), http://hermit.sidrip.com
+  License: WTF - do what the frick you want with this code, but please mention me as the original author
+
+Таблица громкостей 8580 для восьмибитного звука / The table of 8580 volume levels for 8-bit samples:
+
+  Pex 'Mahoney' Tufvesson, 2014, https://livet.se/mahoney/ (free to use)
+
+Длины песен (disk/lengths.bin) / The song lengths (disk/lengths.bin):
+
+  High Voltage SID Collection, DOCUMENTS/Songlengths.md5, https://hvsc.c64.org

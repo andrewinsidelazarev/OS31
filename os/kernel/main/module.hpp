@@ -14,9 +14,11 @@ struct Need {
   bool for_programs;             // provides у драйвера: интерфейс открыт и программам
 };
 
+constexpr int interface_limit = 128;  // столько имён интерфейсов у всех модулей вместе
+
 // Описание модуля — текст module.txt, который сборка кладёт внутрь его файла.
 struct Description {
-  static constexpr int need_limit = 32, provide_limit = 8;
+  static constexpr int need_limit = 32, provide_limit = 12;  // отсюда же их берёт tools/build.py
   char name[OS_NAME_SIZE] = {};
   uint32_t kind = 0, version = 0;
   Need needs[need_limit], provides[provide_limit];
@@ -61,6 +63,7 @@ Port* find_port(const char* interface_name);  // под замком
 Module* module_at(uint32_t index);         // под замком
 int module_from_file(const Memory& file, bool listed, Module** result, const char** error);  // разобрать описание файла
 const Need* missing_need(const Description& description);  // под замком: какого из нужных интерфейсов в ОС нет; nullptr — все есть
+bool needs_others(const Description& description, const Module* module);  // под замком: просит ли он интерфейсы, которые даёт не module
 void module_delete(Module* module);
 bool name_is_taken(const char* name);      // под замком: так зовут службу или драйвер ОС
 

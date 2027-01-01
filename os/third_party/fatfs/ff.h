@@ -165,9 +165,10 @@ typedef struct {
 #endif
 #if !FF_FS_READONLY
 	DWORD	last_clst;	/* Last allocated cluster (invalid if >=n_fatent) */
-	DWORD	free_clst;	/* Number of free clusters (invalid if >=fs->n_fatent-2) */
+	DWORD	free_clst;	/* Number of free clusters (invalid if >fs->n_fatent-2) */
 	DWORD	count_next;	/* VDAC4 OS: free clusters are being counted step by step, clusters below this one are done (0: not counting) */
 	DWORD	count_free;	/* VDAC4 OS: free ones among them */
+	BYTE	fsi_pending;	/* VDAC4 OS: a write committed an unknown FAT32 count, replace it when counting finishes */
 #endif
 #if FF_FS_RPATH
 	DWORD	cdir;		/* Current directory start cluster (0:root) */
@@ -294,6 +295,7 @@ typedef struct {
 	UINT align;			/* Data area alignment (sector) */
 	UINT n_root;		/* Number of root directory entries */
 	DWORD au_size;		/* Cluster size (byte) */
+	const char* label;	/* VDAC4 OS: optional validated upper-case ASCII, 1..11 characters */
 } MKFS_PARM;
 
 

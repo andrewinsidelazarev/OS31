@@ -1,0 +1,25 @@
+# Как называются диски и папки медиатеки. Эти слова нужны всем, кто подключает places.rs: «Файлам», оболочке и «Настройкам».
+disk.sys Диск ОС
+disk.tang Карта Tang
+disk.media Медиатека
+disk.pictures Картинки
+disk.documents Документы
+disk.programs Программы
+disk.evo Карта Evo
+disk.part раздел
+shelf.every Все
+shelf.nogenre Без жанра
+shelf.music Музыка
+shelf.video Видео
+shelf.unknown Не подписано
+shelf.artists Исполнители
+shelf.albums Альбомы
+shelf.songs Все песни
+shelf.playlists Списки песен
+shelf.all Все файлы
+shelf.recent Недавние
+shelf.folders По папкам
+shelf.types По расширениям
+shelf.categories По категориям
+shelf.os31 Приложения OS31
+shelf.evo Программы Evo

@@ -7,39 +7,55 @@
 //!
 //! **Обратно.** Evo сбросили — Tang сама возвращается в TS-Config. Заново экран поднимется с новым сеансом Evo.
 //!
-//! **Как устроено.** Поток [`keep`] поднимает экран и следит, что он жив. Главный поток исполняет вызовы, принимает мышь и клавиши: они
-//! меняют стол ([`desk`]), а на монитор ничего не выводят. Выводит поток [`show`]: собирает невидимый кадр, показывает его и ждёт, пока
-//! ускоритель закончит. Сколько бы за это время ни случилось — букв, движений мыши, — всё уйдёт одним следующим кадром, поэтому указатель
-//! не отстаёт от руки. Замков два: `board` — линия и стол, он занят, пока идёт загрузка ядра (секунды) или рисование (миллисекунды);
-//! `status` — состояние словами, его отвечают сразу.
+//! **Как устроено.** Потоков пять, и ни один не ждёт другого дольше, чем нужно:
+//!
+//! - главный исполняет вызовы программ: они меняют стол ([`desk`]) и рисуют в картинки окон;
+//! - [`show`] собирает невидимый кадр и показывает его. Сколько бы ни случилось, пока ускоритель занят, — всё уйдёт одним следующим кадром;
+//! - [`hands`] принимает мышь и клавиши. Он важнее остальных и двигает указатель сам: указатель — отдельная плоскость, кадра она не ждёт;
+//! - [`care`] следит за настройками и часами: тема, размер картинки, погашенный экран;
+//! - [`keep`] поднимает экран и следит, что он жив.
+//!
+//! Замков четыре. `link` — линия к Tang: он занят, пока идут команды (миллисекунды) или грузится ядро (секунды). `board` — стол: он нужен
+//! и мыши, поэтому пока команды идут по линии, стол уже свободен ([`send`]). `status` — состояние словами, его отвечают сразу. `parcel` — новое ядро
+//! для Tang, пока его присылают.
 //!
 //! | файл | что в нём |
 //! |---|---|
 //! | `link` | провод к Tang и ядро ОС в ней |
+//! | `flash` | её микросхема flash: прочитать и записать слот 4 |
+//! | `renew` | новое ядро ОС: принять, записать, попробовать |
 //! | `commands` | слова команд ускорителя |
 //! | `steps` | шаги рисования и буквы → команды |
 //! | `desk` | окна, листы, указатель, два кадра |
+//! | `record` | запись окна: по ней оно рисуется без своей картинки в Tang |
 //! | `mice` | движение мышей → точки экрана |
 //! | `fonts`, `shapes` | созданы `tools/fonts.py` и `tools/icons.py` |
 #![no_std]
 
 mod commands;
 mod desk;
+mod flash;
 #[rustfmt::skip]
 mod fonts;
 mod link;
+mod mailbox;
 mod mice;
+mod record;
 mod rect;
+mod renew;
 #[rustfmt::skip]
 mod shapes;
 mod steps;
 
-use core::time::Duration;
+use core::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use desk::{Desk, Pointer};
 use link::{Done, Link, Timer};
 use mice::{Habits, Mice};
 use os::{
-    Bell, Error, Event, FOREVER, Message, Mutex, Port, Request, Result, Watchers,
+    Bell, Error, Event, FOREVER, Message, Mutex, MutexGuard, Port, Request, Result, Watchers,
     abi::*,
     alloc::{borrow::ToOwned, format, string::String, vec},
     evo::Evo,
@@ -60,38 +76,43 @@ const CHECK: Duration = Duration::from_secs(1);
 const LASTED: u64 = 10_000;
 /// Не реже этого, мс, смотрим, не пора ли сменить тему по времени суток.
 const MINUTE: u64 = 60_000;
-/// Сколько слов места держим под команды постоянно: больше бывает нужно только в начале, под буквы.
-const SPARE_WORDS: usize = 16 * 1024;
+/// Не чаще этого, мкс, поток мыши сам двигает указатель: быстрее 250 раз в секунду монитор всё равно не покажет.
+const GLIDE: u64 = 4000;
 
-/// Линия и стол.
+/// Стол и вид картинки.
 struct Board {
-    link: Link,
     desk: Desk,
     /// Кадров в секунду; размер картинки, %.
     hz: u32,
     size: u32,
 }
 impl Board {
-    /// Отправить в Tang команды, которые накопил стол.
-    fn flush(&mut self) {
-        let words = &mut self.desk.commands.0;
-        self.link.feed(words);
-        words.clear();
-        words.shrink_to(SPARE_WORDS);
-    }
-    fn set_mode(&self) {
-        if !self.link.mode(self.hz, self.size) {
+    fn set_mode(&self, link: &Link) {
+        if !link.mode(self.hz, self.size) {
             warn!("the size and the rate of the picture are not set");
         }
     }
-    /// В Tang ядро ОС: пустой стол.
-    fn begin(&mut self) -> Done {
-        self.link.start()?;
-        self.set_mode();
-        self.desk.begin(self.size);
-        self.flush();
-        self.link.broken().map_or(Ok(()), Err)
-    }
+}
+/// В Tang ядро ОС: пустой стол.
+fn begin(link: &mut Link) -> Done {
+    link.start()?;
+    let mut board = SHARED.board.lock();
+    board.set_mode(link);
+    let size = board.size;
+    board.desk.begin(size);
+    send(link, board);
+    link.broken().map_or(Ok(()), Err)
+}
+/// Отправить в Tang команды, которые накопил стол. Стол отдаём сразу, как только забрали их: пока они идут по линии, мыши он нужен, и
+/// ждать конца большой картинки указатель не должен. Порядок команд при этом цел: линия всё это время наша. Ответ — цел ли экран.
+fn send(link: &mut Link, mut board: MutexGuard<Board>) -> bool {
+    core::mem::swap(&mut board.desk.commands.0, &mut link.words);
+    let video = board.desk.playing_video();
+    drop(board);
+    SHARED.feeding.store(true, Ordering::Relaxed);
+    link.feed(video);
+    SHARED.feeding.store(false, Ordering::Relaxed);
+    link.broken().is_none()
 }
 
 struct Status {
@@ -103,10 +124,20 @@ struct Status {
     /// Тема светлая.
     light: bool,
 }
-/// Общее у трёх потоков.
+/// Общее у четырёх потоков. Кому нужны и линия, и стол, берёт сначала линию.
 struct Shared {
+    link: Mutex<Link>,
+    /// По линии сейчас идут команды: это может быть долго.
+    feeding: AtomicBool,
     board: Mutex<Board>,
+    habits: Mutex<Habits>,
+    /// Когда человек в последний раз что-то делал, мс.
+    active: Mutex<u64>,
     status: Mutex<Status>,
+    /// Новое ядро ОС, которое присылают.
+    parcel: Mutex<renew::Parcel>,
+    /// Образцы слота, из которого загрузилось ядро ОС.
+    slot: Mutex<Option<flash::Samples>>,
     watchers: Mutex<Watchers>,
     /// У Evo новый сеанс или экран пропал — потоку keep.
     news: Bell,
@@ -114,8 +145,14 @@ struct Shared {
     touched: Bell,
 }
 static SHARED: Shared = Shared {
-    board: Mutex::new(Board { link: Link::new(), desk: Desk::new(), hz: 60, size: 100 }),
+    link: Mutex::new(Link::new()),
+    feeding: AtomicBool::new(false),
+    board: Mutex::new(Board { desk: Desk::new(), hz: 60, size: 100 }),
+    habits: Mutex::new(Habits { speed: 5, accel: true, reverse: false, lines: 3, left_hand: false }),
+    active: Mutex::new(0),
     status: Mutex::new(Status { state: SCREEN_SEARCHING, text: String::new(), raised: 0, size: (0, 0), light: false }),
+    parcel: Mutex::new(renew::Parcel::new()),
+    slot: Mutex::new(None),
     watchers: Mutex::new(Watchers::new()),
     news: Bell::new(),
     touched: Bell::new(),
@@ -178,7 +215,7 @@ fn find_tang(first: bool) -> Result<(), Trouble> {
     }
     let timer = Timer::start();
     loop {
-        let Err(why) = SHARED.board.lock().link.find() else { return Ok(()) };
+        let Err(why) = SHARED.link.lock().find() else { return Ok(()) };
         if !first || timer.passed(PATIENCE) {
             return Err(Trouble::Missing(0, format!("Tang is not found: {why}")));
         }
@@ -190,7 +227,7 @@ fn find_tang(first: bool) -> Result<(), Trouble> {
 fn raise(evo: &Evo, session: u32, first: bool) -> Result<(), Trouble> {
     find_tang(first)?;
     let (version, khz) = {
-        let link = &SHARED.board.lock().link;
+        let link = SHARED.link.lock();
         (link.version(), link.khz())
     };
     let core = version >> 24;
@@ -202,21 +239,25 @@ fn raise(evo: &Evo, session: u32, first: bool) -> Result<(), Trouble> {
         return Ok(());
     }
     {
-        let board = &mut *SHARED.board.lock();
+        let link = &mut *SHARED.link.lock();
         let mut start = || -> Result<(), String> {
             if core == TANG_CORE_TS {
-                board.link.boot()?;
-                board.link.find()?;
+                renew::look(link);
+                link.boot()?;
+                link.find()?;
             }
-            Ok(board.begin()?)
+            Ok(begin(link)?)
         };
         if let Err(why) = start() {
-            board.link.leave();
+            link.leave();
             return Err(Trouble::Refused(format!("the OS screen is not started: {why}")));
         }
         if !monitor_to_tang(evo, true, session) {
-            board.link.leave();
-            return Ok(());
+            link.leave();
+            if evo.session().number != session {
+                return Ok(()); // Evo сбросили: придёт новый сеанс, с ним и начнём
+            }
+            return Err(Trouble::Missing(0, "Evo did not hand the monitor over to Tang".into())); // попробуем ещё раз
         }
     }
     tell_ready(None);
@@ -225,14 +266,14 @@ fn raise(evo: &Evo, session: u32, first: bool) -> Result<(), Trouble> {
 /// Экран работает. Живой ли он? Встал только ускоритель — начать с чистого стола. Ошибка — экрана больше нет, и почему.
 fn check() -> Result<(), String> {
     {
-        let board = &mut *SHARED.board.lock();
-        let broken = board.link.broken();
-        if broken.is_none() && board.link.healthy() {
+        let link = &mut *SHARED.link.lock();
+        let broken = link.broken();
+        if broken.is_none() && link.healthy() {
             return Ok(());
         }
-        let again = if board.link.runs(TANG_CORE_OS) {
+        let again = if link.runs(TANG_CORE_OS) {
             warn!("{}: the screen starts again", broken.unwrap_or("the accelerator stopped"));
-            board.begin()
+            begin(link)
         } else {
             Err("Tang left the OS core")
         };
@@ -245,25 +286,43 @@ fn keep(evo: Evo) {
     let mut done = 0; // сеанс Evo, с которым начали
     let mut missing = None; // в нём ищем Tang: какая версия чужого ядра в ней была, 0 — молчала
     let mut up = Timer::start(); // когда поднят экран
+    let mut trial: Option<renew::Trial> = None; // новое ядро записано, но экрана ещё не показало
     loop {
         let heard = SHARED.news.count();
         let session = evo.session().number;
+        if SHARED.parcel.lock().came() {
+            trial = renew::take(&evo, session, trial);
+            (done, missing) = (0, None); // экран поднимаем заново
+        }
         if session == 0 {
-            missing = None;
+            (done, missing) = (0, None);
+            trial.iter_mut().for_each(renew::Trial::later);
             tell(SCREEN_SEARCHING, "");
             SHARED.news.wait(heard, FOREVER);
         } else if session != done || missing.is_some() {
             let first = session != done;
             done = session;
-            if !first && missing.is_some_and(|core| core != 0 && SHARED.board.lock().link.version() == core) {
+            if !first && missing.is_some_and(|core| core != 0 && SHARED.link.lock().version() == core) {
                 SHARED.news.wait(heard, CHECK); // чужое ядро всё ещё там
                 continue;
             }
             missing = None;
-            match raise(&evo, session, first) {
+            let raised = raise(&evo, session, first);
+            if ready() {
+                trial.take().map(renew::Trial::works);
+            }
+            match raised {
                 Ok(()) => up = Timer::start(),
-                Err(Trouble::Refused(line)) => tell(SCREEN_ABSENT, &line),
+                Err(Trouble::Refused(line)) => match trial.take() {
+                    Some(trial) => {
+                        tell(SCREEN_SEARCHING, &line);
+                        trial.back();
+                        done = 0;
+                    }
+                    None => tell(SCREEN_ABSENT, &line),
+                },
                 Err(Trouble::Missing(core, line)) => {
+                    trial.iter_mut().for_each(renew::Trial::lost);
                     missing = Some(core);
                     if first {
                         tell(SCREEN_ABSENT, &line);
@@ -290,32 +349,34 @@ fn keep(evo: Evo) {
 // ---- Показывать ----
 
 fn show() {
+    let mut drawn = false;
     loop {
+        // Кадр сменится в гашении; до тех пор следующий не начинаем. Больше двух кадров это не длится, а встал ускоритель — заметит keep.
+        // Спрашиваем ускоритель не сразу за кадром, а когда есть что рисовать дальше: столбики в «Музыке» меняются 25 раз в секунду, и к
+        // новой перемене прошлый кадр давно показан. Раньше его ждали, спрашивая тысячу раз в секунду, и всё это время занимали процессор.
+        let timer = Timer::start();
+        while drawn && !timer.passed(100) {
+            {
+                let link = SHARED.link.lock();
+                if link.broken().is_some() || link.idle() {
+                    break;
+                }
+            }
+            os::sleep(Duration::from_millis(1));
+        }
         let heard = SHARED.touched.count();
-        let drawn = ready() && {
-            let board = &mut *SHARED.board.lock();
-            board.link.broken().is_none() && {
+        drawn = ready() && {
+            let link = &mut *SHARED.link.lock();
+            link.broken().is_none() && {
+                let mut board = SHARED.board.lock();
                 let drawn = board.desk.paint();
-                board.flush();
-                if board.link.broken().is_some() {
+                if !send(link, board) {
                     SHARED.news.ring(); // поднимет экран заново поток keep
                 }
                 drawn
             }
         };
-        if !drawn {
-            SHARED.touched.wait(heard, FOREVER);
-            continue;
-        }
-        // Кадр сменится в гашении; до тех пор следующий не начинаем. Больше двух кадров это не длится, а встал ускоритель — заметит keep.
-        let timer = Timer::start();
-        while !timer.passed(100) {
-            os::sleep(Duration::from_millis(1));
-            let link = &SHARED.board.lock().link;
-            if link.broken().is_some() || link.idle() {
-                break;
-            }
-        }
+        SHARED.touched.wait(heard, FOREVER);
     }
 }
 
@@ -323,7 +384,6 @@ fn show() {
 
 /// Что главный поток помнит из настроек; остальное — у стола и у линии.
 struct Taste {
-    habits: Habits,
     theme: Theme,
     /// Столько мс никого нет — картинка гаснет; 0 — никогда.
     idle: u64,
@@ -353,7 +413,8 @@ fn read_settings(settings: &Settings) -> Taste {
         scale: number("screen.pointer.size", 1..=3, 1) as i32 + 1,
     };
     let resized = {
-        let board = &mut *SHARED.board.lock();
+        let link = &mut *SHARED.link.lock();
+        let mut board = SHARED.board.lock();
         let ready = ready(); // экран ещё поднимут — возьмут новые
         board.desk.habits(pointer, number("screen.doubleclick", 150..=1000, 500), ready);
         board.desk.apart = word("screen.language") == "window";
@@ -361,28 +422,28 @@ fn read_settings(settings: &Settings) -> Taste {
         let was = (board.hz, board.size);
         (board.hz, board.size) = (hz, size);
         if ready && was != (hz, size) {
-            board.set_mode();
+            board.set_mode(link);
         }
         ready && was.1 != size && {
             board.desk.begin(size); // стол другого размера — новый
-            board.flush();
-            if board.link.broken().is_some() {
+            let sent = send(link, board);
+            if !sent {
                 SHARED.news.ring();
             }
-            board.link.broken().is_none()
+            sent
         }
     };
     if resized {
         tell_ready(None);
     }
+    *SHARED.habits.lock() = Habits {
+        speed: number("screen.mouse", 1..=9, 5) as i32,
+        accel: word("screen.mouse.accel") != "no",
+        reverse: word("screen.wheel") == "reverse",
+        lines: number("screen.wheel.lines", 1..=20, 3) as i32,
+        left_hand: word("screen.buttons") == "left",
+    };
     Taste {
-        habits: Habits {
-            speed: number("screen.mouse", 1..=9, 5) as i32,
-            accel: word("screen.mouse.accel") != "no",
-            reverse: word("screen.wheel") == "reverse",
-            lines: number("screen.wheel.lines", 1..=20, 3) as i32,
-            left_hand: word("screen.buttons") == "left",
-        },
         theme: match word("screen.theme").as_str() {
             "light" => Theme::Light,
             "auto" => Theme::Auto,
@@ -418,26 +479,71 @@ fn choose_theme(theme: Theme, clock: &mut Option<Clock>, ticks: &Port) {
 
 // ---- Мышь и клавиши ----
 
-/// Мышь или клавиатура. `true` — это сделал человек.
+/// Мышь и клавиши — отдельный поток, важнее рисования: указатель идёт за рукой, даже когда окна рисуются долго.
+fn hands(devices: Devices, port: Port) {
+    let (mut mice, mut last) = (Mice::default(), 0);
+    listen(&devices, &port);
+    loop {
+        change_language(&devices);
+        // Окно не успело забрать события: скоро предложим их снова, даже если человек больше ничего не нажмёт.
+        let late = SHARED.board.lock().desk.deliver();
+        let Ok(message) = port.receive(&mut [], Duration::from_millis(if late { 10 } else { 1000 })) else { continue };
+        match message {
+            Message::Event(event) => {
+                let habits = *SHARED.habits.lock();
+                if hand(&event, &mut mice, &devices, &habits) {
+                    *SHARED.active.lock() = os::clock_us() / 1000;
+                }
+                // Указатель — отдельная плоскость ядра Tang, кадра она не ждёт. Линия занята — его подвинет поток show.
+                let now = os::clock_us();
+                if matches!(event.code, INPUT_EV_MOUSE | INPUT_EV_PLACE) && now >= last + GLIDE && ready() && !SHARED.feeding.load(Ordering::Relaxed) {
+                    last = now;
+                    let link = &mut *SHARED.link.lock();
+                    if link.broken().is_none() {
+                        let mut board = SHARED.board.lock();
+                        board.desk.point();
+                        if !send(link, board) {
+                            SHARED.news.ring();
+                        }
+                    }
+                }
+                SHARED.touched.ring();
+            }
+            // Служба ввода перезапустилась и о нас не помнит.
+            Message::Gone(_) => {
+                mice.forget();
+                SHARED.board.lock().desk.let_go();
+                listen(&devices, &port);
+            }
+            Message::Request(..) => {}
+        }
+    }
+}
+/// Одно событие. `true` — это сделал человек.
 fn hand(event: &Event, mice: &mut Mice, devices: &Devices, habits: &Habits) -> bool {
     let time = event.arg[3];
-    let someone = matches!(event.code, INPUT_EV_MOUSE | INPUT_EV_KEY);
+    let someone = matches!(event.code, INPUT_EV_MOUSE | INPUT_EV_PLACE | INPUT_EV_KEY);
     // Картинка погашена: первое движение или нажатие только зажигает её.
     let woken = someone && ready() && SHARED.board.lock().desk.wake();
     match event.code {
-        INPUT_EV_MOUSE => {
+        INPUT_EV_MOUSE | INPUT_EV_PLACE => {
             let moved = mice.moved(devices, event, habits);
             if ready() && !woken {
                 SHARED.board.lock().desk.mouse(moved, time);
             }
         }
         INPUT_EV_KEY if ready() && !woken => SHARED.board.lock().desk.key(event.arg[1], event.arg[2], time),
-        INPUT_EV_LANGUAGE => SHARED.board.lock().desk.language(event.arg[1]),
+        INPUT_EV_LANGUAGE => {
+            SHARED.board.lock().desk.language(event.arg[1]);
+            tell_language(devices);
+        }
         INPUT_EV_DETACHED => mice.detached(event.arg[0]),
-        INPUT_EV_LOST => mice.release(),
+        INPUT_EV_LOST => {
+            mice.release();
+            SHARED.board.lock().desk.let_go();
+        }
         _ => {}
     }
-    SHARED.touched.ring();
     someone
 }
 /// Впереди другое окно, а язык у каждого свой: вернуть тот, на котором в нём печатали. В новом — первый по порядку.
@@ -448,7 +554,18 @@ fn change_language(devices: &Devices) {
         let _ = devices.set_language(language);
     }
 }
+/// Метка языка ввода и сколько языков выбрано — столу: он скажет окну, в которое печатают.
+fn tell_language(devices: &Devices) {
+    let Ok(mark) = devices.mark() else { return };
+    let mut bytes = [0; INPUT_MARK_SIZE as usize];
+    let size = mark.len().min(bytes.len());
+    bytes[..size].copy_from_slice(&mark.as_bytes()[..size]);
+    let [low, high] = [0, 4].map(|at| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]));
+    let chosen = devices.layouts().iter().filter(|layout| layout.place != 0).count() as u32;
+    SHARED.board.lock().desk.tongue([low, high, chosen]);
+}
 fn listen(devices: &Devices, port: &Port) {
+    tell_language(devices);
     if let Err(why) = devices.listen(port) {
         os::error!("the mouse and the keyboard are not available: {why}");
     }
@@ -483,34 +600,70 @@ fn serve(request: &mut Request, data: &[u8]) -> Result<Reply> {
             return Ok(([font.glyph as u32, font.line as u32, width as u32, 0], none()));
         }
         SCREEN_LOOK => return Ok(([u32::from(SHARED.status.lock().light), 0, 0, 0], none())),
-        SCREEN_OPEN..=SCREEN_EDGES => {}
+        SCREEN_OPEN..=SCREEN_EDGES | SCREEN_AIM | SCREEN_TITLE | SCREEN_SCROLL | SCREEN_PAN | SCREEN_PIN | SCREEN_VIDEO => {}
         _ => return Err(Error::NO_OPERATION),
     }
     let shell = request.has_right("screen.shell");
-    if code >= SCREEN_SHELL && !shell {
+    if code >= SCREEN_SHELL && !matches!(code, SCREEN_TITLE | SCREEN_SCROLL | SCREEN_PAN | SCREEN_PIN | SCREEN_VIDEO) && !shell {
         return Err(Error::DENIED);
     }
-    if request.in_size() > SCREEN_STEPS as usize {
+    if request.in_size() > SCREEN_STEPS as usize && code != SCREEN_VIDEO {
         return Err(Error::TOO_BIG);
     }
     if !ready() {
         return Err(Error::ABSENT); // замка не ждём: пока грузится ядро, он занят секунды
     }
-    let board = &mut *SHARED.board.lock();
-    if board.link.broken().is_some() {
+    if code == SCREEN_VIDEO && request.in_size() != 0 {
+        // Пока show не выбрал загруженную половину SDRAM, следующий кадр
+        // попал бы в неё же. Не держим ни LINK, ни стол в ожидании смены.
+        let timer = Timer::start();
+        while SHARED.board.lock().desk.video_pending(client, arg[0]) {
+            if timer.passed(60) { return Err(Error::BUSY) }
+            os::sleep(Duration::from_millis(1));
+        }
+    }
+    let link = &mut *SHARED.link.lock();
+    if link.broken().is_some() {
         return Err(Error::ABSENT);
     }
+    let mut board = SHARED.board.lock();
     let desk = &mut board.desk;
     let (mut ret, mut line) = ([0; 4], String::new());
+    // Заголовок отрезан там, где кончается место, — может быть, и посреди буквы.
+    let text = || String::from(String::from_utf8_lossy(&data[..data.len().min(SCREEN_TITLE_SIZE as usize - 1)]).trim_end_matches('\u{FFFD}'));
     match code {
-        SCREEN_OPEN => {
-            let title = String::from_utf8_lossy(&data[..data.len().min(SCREEN_TITLE_SIZE as usize - 1)]);
-            ret[0] = desk.open(client, request.take_sender(), arg[0], arg[1], arg[2], title.trim_end_matches('\u{FFFD}'))?;
-        }
+        SCREEN_OPEN => ret[0] = desk.open(client, request.take_sender(), arg[0], arg[1], arg[2], &text())?,
+        SCREEN_TITLE => desk.title(client, arg[0], &text())?,
         SCREEN_SHEET => ret[0] = desk.sheet(client, request.take_sender(), arg[0] as i32, place(arg), arg[3])?,
         SCREEN_SHELL => desk.shell(client, request.take_sender())?,
-        SCREEN_CLOSE => desk.close(client, arg[0])?,
-        SCREEN_DRAW => desk.draw(client, arg[0], data)?,
+        SCREEN_CLOSE => desk.close(client, arg[0], arg[1] == SCREEN_AGAIN)?,
+        SCREEN_DRAW => {
+            if !data.is_empty() || arg[1] != 0 {
+                desk.draw(client, arg[0], data)?;
+            }
+            ret[0] = desk.video_mark(client, arg[0], arg[1] == 1 && !data.is_empty())?;
+        }
+        SCREEN_SCROLL => desk.scroll(client, arg[0], arg[1], arg[2], arg[3])?,
+        SCREEN_PAN => ret[0] = desk.pan(client, arg, data)?,
+        SCREEN_PIN => desk.pin(client, arg, data)?,
+        SCREEN_VIDEO => {
+            if !link.video { return Err(Error::NO_OPERATION) }
+            let (src, bands) = if arg[3] >> 31 == 0 {
+                (point(arg[3]), 0)
+            } else {
+                let bands = (arg[3] >> 10 & 63) as usize;
+                if !(1..=60).contains(&bands) { return Err(Error::BAD_VALUE) }
+                (point(arg[3] & 0x7fff_03ff), bands)
+            };
+            desk.video(client, arg[0], place(arg), src, bands, request.in_size(), |frame| {
+                let (head, tail) = frame.split_at_mut(data.len());
+                head.copy_from_slice(data);
+                if !tail.is_empty() && request.fetch(data.len(), tail)? != tail.len() {
+                    return Err(Error::BAD_VALUE);
+                }
+                Ok(())
+            })?;
+        }
         SCREEN_SHOW => desk.show(client, arg[0], place(arg), data)?,
         SCREEN_PLACE => desk.place(client, arg[0], point(arg[1]), arg[3] as i32)?,
         SCREEN_POINTER => desk.pointer(client, arg[0], arg[1])?,
@@ -519,10 +672,14 @@ fn serve(request: &mut Request, data: &[u8]) -> Result<Reply> {
             let room = desk.room();
             ret = [commands::two(room.x0, room.y0), commands::two(room.width(), room.height()), 0, 0];
         }
-        SCREEN_KEYS => desk.keys(client, arg[0])?,
+        SCREEN_KEYS => desk.keys(client, arg[0], arg[1] & 1 != 0)?,
         SCREEN_LIST => {
-            let (number, marks, title) = desk.list(arg[0])?;
-            (ret, line) = ([number, marks, 0, 0], title.to_owned());
+            let (number, marks, place, title) = desk.list(arg[0])?;
+            (ret, line) = ([number, marks, place, 0], title);
+        }
+        SCREEN_AIM => {
+            let (x, y) = desk.pointer_at();
+            ret[0] = commands::two(x, y);
         }
         SCREEN_HIDE => desk.hide(arg[0])?,
         SCREEN_SHUT => desk.shut(arg[0])?,
@@ -533,94 +690,97 @@ fn serve(request: &mut Request, data: &[u8]) -> Result<Reply> {
         }
         _ => return Err(Error::NO_OPERATION),
     }
-    board.flush();
+    let sent = send(link, board);
     SHARED.touched.ring();
-    if board.link.broken().is_some() {
+    if !sent {
         SHARED.news.ring();
         return Err(Error::ABSENT);
     }
     Ok((ret, line))
 }
 
-fn main() -> Result {
-    let (settings, devices, evo) = (Settings::open()?, Devices::open()?, Evo::open()?);
-    let (calls, sessions, changes, hands, ticks) = (Port::serve("screen")?, Port::new()?, Port::new()?, Port::new()?, Port::new()?);
-    let _ = settings.watch("screen.", &changes);
-    let (mut taste, mut clock) = (read_settings(&settings), None);
-    choose_theme(taste.theme, &mut clock, &ticks);
-    SHARED.status.lock().raised = (os::clock_us() / 1000) as u32; // служба перезапустилась — номера не те, что были
-    // У потока своя связь с Evo: одну пришлось бы делить на двоих.
-    let its = Evo::open()?;
-    let _keeping = os::thread::spawn(16 * 1024, 6, move || keep(its))?;
-    let _showing = os::thread::spawn(16 * 1024, 6, show)?;
-    listen(&devices, &hands);
-    let _ = evo.watch(&sessions);
-    SHARED.news.ring();
-
-    let (mut mice, mut buffer) = (Mice::default(), vec![0; SCREEN_STEPS as usize]);
-    // Когда человек что-то делал и когда в последний раз смотрели на часы, мс.
+/// Подписаться на перемены: настройки, сеансы Evo, часы — если их открыли. Порт на всех один.
+fn subscribe(settings: &Settings, evo: &Evo, clock: &Option<Clock>, port: &Port) {
+    let _ = settings.watch("screen.", port);
+    let _ = evo.watch(port);
+    if let Some(clock) = clock {
+        let _ = clock.watch(port);
+    }
+}
+/// Настройки, тема по часам и погашенная картинка — тоже поток: главный занят вызовами программ.
+fn care(settings: Settings, evo: Evo, mut taste: Taste, mut clock: Option<Clock>, mut port: Port) {
+    // Когда в последний раз смотрели на часы, мс.
     let now = || os::clock_us() / 1000;
-    let (mut active, mut looked) = (now(), now());
+    let mut looked = now();
     loop {
-        change_language(&devices);
         if taste.theme == Theme::Auto && now() >= looked + MINUTE {
             looked = now();
-            choose_theme(taste.theme, &mut clock, &ticks);
+            choose_theme(taste.theme, &mut clock, &port);
         }
-        let away = now() - active;
+        let away = now().saturating_sub(*SHARED.active.lock());
         if taste.idle != 0 && away >= taste.idle && ready() {
             SHARED.board.lock().desk.sleep();
             SHARED.touched.ring();
         }
-        let wait = match (taste.idle, taste.theme) {
-            (0, Theme::Dark | Theme::Light) => FOREVER,
-            (idle, _) if idle > away => Duration::from_millis(MINUTE.min(idle - away)),
-            _ => Duration::from_millis(MINUTE),
+        // Память может кончиться при разборе страницы, когда окно давно ничего не рисовало.
+        // Оставляем запас над резервом служб, чтобы программа успела получить освобождённые страницы.
+        if os::memory().is_ok_and(|m| m.pages_free as usize * (m.page_size as usize) < 6 << 20) {
+            SHARED.board.lock().desk.trim();
+        }
+        let wait = if taste.idle > away { CHECK.min(Duration::from_millis(taste.idle - away)) } else { CHECK };
+        let gone = match port.receive(&mut [], wait) {
+            Ok(message) => matches!(message, Message::Gone(_)),
+            Err(_) => continue,
         };
-        let Ok((port, message)) = os::receive_any(&mut buffer, wait) else { continue };
-        let gone = matches!(message, Message::Gone(_)); // служба перезапустилась и о нас не помнит
-        if port == hands.id() {
-            if let Message::Event(event) = message {
-                if hand(&event, &mut mice, &devices, &taste.habits) {
-                    active = now();
+        // Какая-то из служб перезапустилась и о нас не помнит. Подписываемся заново у всех, и порт для этого новый: на прежний
+        // остальные прислали бы каждую перемену дважды.
+        if gone && let Ok(fresh) = Port::new() {
+            port = fresh;
+            subscribe(&settings, &evo, &clock, &port);
+        }
+        SHARED.news.ring();
+        taste = read_settings(&settings);
+        choose_theme(taste.theme, &mut clock, &port);
+    }
+}
+
+fn main() -> Result {
+    let (settings, devices, evo) = (Settings::open()?, Devices::open()?, Evo::open()?);
+    let (calls, changes) = (Port::serve("screen")?, Port::new()?);
+    subscribe(&settings, &evo, &None, &changes);
+    let (taste, mut clock) = (read_settings(&settings), None);
+    choose_theme(taste.theme, &mut clock, &changes);
+    SHARED.status.lock().raised = (os::clock_us() / 1000) as u32; // служба перезапустилась — номера не те, что были
+    *SHARED.active.lock() = os::clock_us() / 1000;
+    // У каждого потока своя связь с Evo и с устройствами ввода: одну пришлось бы делить на двоих.
+    let its = Evo::open()?;
+    let _keeping = os::thread::spawn(16 * 1024, 6, move || keep(its))?;
+    let _showing = os::thread::spawn(16 * 1024, 6, show)?;
+    let (own, port) = (Devices::open()?, Port::new()?);
+    let _moving = os::thread::spawn(24 * 1024, 8, move || hands(own, port))?;
+    let _caring = os::thread::spawn(16 * 1024, 6, move || care(settings, evo, taste, clock, changes))?;
+    SHARED.news.ring();
+
+    let mut buffer = vec![0; SCREEN_STEPS as usize];
+    loop {
+        change_language(&devices);
+        match calls.receive(&mut buffer, FOREVER) {
+            Ok(Message::Request(request, data)) if request.code() == SCREEN_CORE => renew::receive(request, data),
+            Ok(Message::Request(request, _)) if request.code() == SCREEN_SLOT => renew::samples(request),
+            Ok(Message::Request(mut request, data)) => {
+                let _ = match serve(&mut request, data) {
+                    Ok((ret, line)) => request.reply(0, ret, line.as_bytes()),
+                    Err(why) => request.refuse(why),
+                };
+            }
+            Ok(Message::Gone(client)) => {
+                SHARED.watchers.lock().gone(client);
+                if ready() {
+                    SHARED.board.lock().desk.leave(client); // а новый стол и так пуст
+                    SHARED.touched.ring();
                 }
-            } else if gone {
-                mice.forget();
-                listen(&devices, &hands);
             }
-        } else if port == sessions.id() {
-            if gone {
-                let _ = evo.watch(&sessions);
-            }
-            SHARED.news.ring();
-        } else if port == changes.id() {
-            if gone {
-                let _ = settings.watch("screen.", &changes);
-            }
-            taste = read_settings(&settings);
-            choose_theme(taste.theme, &mut clock, &ticks);
-        } else if port == ticks.id() {
-            if let (true, Some(clock)) = (gone, &clock) {
-                let _ = clock.watch(&ticks);
-            }
-            choose_theme(taste.theme, &mut clock, &ticks);
-        } else if port == calls.id() {
-            match message {
-                Message::Request(mut request, data) => {
-                    let _ = match serve(&mut request, data) {
-                        Ok((ret, line)) => request.reply(0, ret, line.as_bytes()),
-                        Err(why) => request.refuse(why),
-                    };
-                }
-                Message::Gone(client) => {
-                    SHARED.watchers.lock().gone(client);
-                    if ready() {
-                        SHARED.board.lock().desk.leave(client); // а новый стол и так пуст
-                        SHARED.touched.ring();
-                    }
-                }
-                Message::Event(_) => {}
-            }
+            _ => {}
         }
     }
 }

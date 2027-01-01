@@ -18,10 +18,11 @@ struct Connection {
   Connection* next;
   uint32_t id, client;                    // client 0 — программа закрыла, досылаем последнее
   Holder holder;                          // но место оно до конца занимает её
+  char whose[OS_NAME_SIZE];               // её имя: его узнаёт и служба net
   uint32_t socket;                        // номер у службы net
   Stage stage;
   waits::Answer error;
-  uint32_t net_error;                     // отказ net: NET_E_...
+  uint32_t net_error, net_detail;         // отказ net: NET_E_... и его подробность, ret1
   bool has_deadline;
   uint32_t deadline;                      // время и рукопожатие сами не бесконечны
   uint32_t began, took;                   // мс
@@ -58,7 +59,7 @@ struct Connection {
 
 bool connections_begin(int net, int port, bool hardware);  // события net придут в этот порт; hardware — шифрует ли микросхема
 Connection* connections_find(uint32_t id, uint32_t client);  // client 0 — чьё угодно
-waits::Answer connection_open(uint32_t client, Holder holder);  // ret0 — номер
+waits::Answer connection_open(uint32_t client, Holder holder, const char* whose);  // ret0 — номер
 void connection_close(Connection& c);
 
 waits::Answer connection_dial(Connection& c, const char* name, uint32_t size, uint32_t port);

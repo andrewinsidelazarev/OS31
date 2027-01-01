@@ -66,8 +66,36 @@ typedef enum {
     OS_ICON_POWER = 20,  /* Питание */
     OS_ICON_WIDGET = 21,  /* Виджет */
     OS_ICON_HDD = 22,  /* Жёсткий диск */
+    OS_ICON_MOON = 23,  /* Ясная ночь */
+    OS_ICON_PARTLY_NIGHT = 24,  /* Облака ночью */
+    OS_ICON_FOG = 25,  /* Туман */
+    OS_ICON_DRIZZLE = 26,  /* Морось */
+    OS_ICON_SLEET = 27,  /* Дождь со снегом */
+    OS_ICON_STORM = 28,  /* Гроза */
+    OS_ICON_WIND = 29,  /* Ветер */
+    OS_ICON_PRESSURE = 30,  /* Давление */
+    OS_ICON_DROP = 31,  /* Осадки */
+    OS_ICON_PIN = 32,  /* Место */
+    OS_ICON_VIEWER = 33,  /* Просмотр */
+    OS_ICON_FULLSCREEN = 34,  /* На весь экран */
+    OS_ICON_WINDOW = 35,  /* Вернуть в окно */
+    OS_ICON_WRAP = 36,  /* Перенос строк */
+    OS_ICON_ENCODING = 37,  /* Кодировка */
+    OS_ICON_LETTERS = 38,  /* Величина букв */
+    OS_ICON_MUSIC_APP = 39,  /* Музыка */
+    OS_ICON_REPEAT = 40,  /* Повтор списка */
+    OS_ICON_REPEAT_ONE = 41,  /* Повтор песни */
+    OS_ICON_SHUFFLE = 42,  /* Вперемешку */
+    OS_ICON_MUTE = 43,  /* Без звука */
+    OS_ICON_DAC = 44,  /* ЦАП */
+    OS_ICON_EVO_CARD = 45,  /* Карта в Evo */
+    OS_ICON_LEVEL = 46,  /* Нормализатор */
+    OS_ICON_MINIMIZE = 47,  /* Свернуть */
     OS_ICON_COUNT
 } os_icon_id_t;
+
+/* music в общем словаре — файл Commander. Для программы искать music_app. */
+#define OS_ICON_MUSIC OS_ICON_MUSIC_APP
 
 extern const cmd_icon_t os_icons[OS_ICON_COUNT];
 

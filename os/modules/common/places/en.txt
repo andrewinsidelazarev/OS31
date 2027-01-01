@@ -1,0 +1,25 @@
+# Names of the disks and of the folders of the media library, for every module that includes places.rs.
+disk.sys OS disk
+disk.tang Tang card
+disk.media Media
+disk.pictures Pictures
+disk.documents Documents
+disk.programs Programs
+disk.evo Evo card
+disk.part partition
+shelf.every All
+shelf.nogenre No genre
+shelf.music Music
+shelf.video Video
+shelf.unknown Not tagged
+shelf.artists Artists
+shelf.albums Albums
+shelf.songs All songs
+shelf.playlists Playlists
+shelf.all All files
+shelf.recent Recent
+shelf.folders By folder
+shelf.types By extension
+shelf.categories By category
+shelf.os31 OS31 apps
+shelf.evo Evo programs

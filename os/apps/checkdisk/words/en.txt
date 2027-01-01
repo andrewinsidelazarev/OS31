@@ -1,0 +1,122 @@
+b B
+kb KB
+mb MB
+gb GB
+point .
+sec s
+volumes Volumes
+volume Volume
+mode Mode
+refresh Refresh
+looking Looking for volumes…
+none No FAT32 or exFAT volumes
+missing Volume unavailable
+check Check
+quick Quick check
+quick_info Check the file system and directories. No writes.
+full Full check
+full_info Also read every sector. No writes.
+repair Repair
+repair_info Check the volume and update the space counter.
+continue Continue…
+start Start check
+confirm Allow changes to this volume?
+warning CheckDisk may write to this volume.
+scope Only the space counter can be repaired.
+files_safe Files will not be deleted or shortened.
+backup Back up important files first.
+power Keep the drive connected.
+apply Repair
+back Back
+stopping Stopping…
+read Data read
+speed Average speed
+files Files
+elapsed Elapsed
+left Est. remaining
+errors Errors
+warnings Warnings
+fixed Fixed
+stop Cancel
+cancelled Check cancelled
+failed Check failed
+write_failed Could not save the report
+partial Incomplete check
+clean No issues found
+finished Check complete
+again New check
+save_as Save report…
+path Full path to a new text file
+another We recommend saving to another drive.
+new_file Existing files will not be overwritten. Format TXT, UTF-8.
+save Save
+saving Saving…
+saved Saved
+not_found Path not found
+locked Read only
+changed Media removed or changed. Refresh the list.
+denied Access denied
+busy Volume busy. Close open files and try again.
+space No space left on the drive
+memory Not enough memory
+exists File already exists. Choose a different name.
+invalid Enter a full path including the file name.
+timeout The service did not respond in time.
+format Format
+protected Formatting unavailable
+system_disk The system and Evo boot volumes are protected.
+filesystem New file system
+label Volume label (optional)
+label_hint Up to 11 characters. A–Z, 0–9, _ and - with spaces inside.
+label_error Invalid label. Check the length and spaces at both ends.
+erase_files Formatting deletes all files on this volume.
+quick_format Quick format leaves old data in unused sectors.
+preparing Checking the volume…
+erase_question Delete all files on this volume?
+no_label No label
+irreversible Once formatting starts, it cannot be cancelled.
+type Type the volume name
+manual Include the slash. Pasting is disabled.
+mismatch The name does not match.
+ready Select Erase. Enter in the field cancels the operation.
+expired Time expired. Go back and try again.
+cancel Cancel
+erase Erase
+format_power Keep the drive connected until verification is complete.
+formatted Format complete
+format_failed Format or verification failed
+unsupported This file system cannot be created on the volume.
+smart S.M.A.R.T.
+surface Surface
+no_drive No drives available
+drive Physical drive
+smart_title Drive health
+smart_info Read the drive’s status and S.M.A.R.T. attributes.
+smart_supported The drive and adapter must support S.M.A.R.T.
+smart_disabled If disabled, S.M.A.R.T. will stay off.
+surface_title Whole drive test
+surface_info Read all sectors, including every partition.
+surface_wait This may take hours. Close files on this drive first.
+surface_stop Press Esc to stop and wait for the report.
+sample_title Quick test
+sample_info Sample up to 512 blocks of 32 KiB.
+sample_edges The sample includes the start and end of the drive.
+sample_scope Results apply only to the sectors tested.
+sampling Reading sample
+sample_sectors Sampled sectors
+sample_done Quick test complete
+no_writes Read only
+read_smart Read S.M.A.R.T.
+reading_smart Reading S.M.A.R.T.…
+smart_missing S.M.A.R.T. is unavailable on this drive.
+smart_failed Could not read S.M.A.R.T.
+test Start test
+checked Sectors tested
+slowest Slowest read
+ms ms
+last_bad Last bad LBA
+unreadable Unreadable sectors
+retries Retried blocks
+surface_failed Surface test failed
+bad_sectors Unreadable sectors found
+surface_done Surface test complete

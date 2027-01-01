@@ -73,7 +73,7 @@ class Evo(test_wc.Evo):
         e = self.machine
         if code == ABI["EVO_READ"]:
             result, out = e.read(*arg[:3], seconds=20)
-        elif code == ABI["EVO_WRITE"]:
+        elif code in (ABI["EVO_WRITE"], ABI["EVO_STORE"]):
             result, out = e.write(arg[0], arg[1], data, 20), b""
         elif arg[0] == O["START"]:                                                      # ответ уходит до запуска; остановиться на первой команде последнего шага
             e.watch_ints = False

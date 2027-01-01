@@ -1,0 +1,24 @@
+kind sound
+format vgm VGM
+mime audio/x-vgm
+names vgm vgz
+starts 56 67 6D 20
+trust name
+file rom SYSTEM31/SOUNDFONTS/YRW801.ROM
+format dro DOSBox OPL
+mime audio/x-dro
+names dro
+starts 44 42 52 41 57 4F 50 4C
+format imf id Software Music
+names imf wlf
+starts 41 44 4C 49 42 01
+trust name
+format mwm MoonBlaster Wave
+names mwm
+starts 4D 42 4D 53 10 08
+file rom SYSTEM31/SOUNDFONTS/YRW801.ROM
+beside mwk
+format mfm MoonBlaster FM
+names mfm
+starts 4D 42 4D 53 10 01
+file rom SYSTEM31/SOUNDFONTS/YRW801.ROM

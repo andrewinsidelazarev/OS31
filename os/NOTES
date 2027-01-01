@@ -1,1 +1,8 @@
-Copying files to the disks of Evo no longer breaks off with "The disk is not in place". The copy window now shows the percent and the size: 37 % - 2.8 MB of 7.6 MB.
+Copy OS.SPG 0.16 to zifi on the Evo boot disk and reset the Evo. Nemo IDE writes up to 32 sectors at a time and reads every byte back for verification.
+CheckDisk checks FAT32 and exFAT, formats volumes and offers S.M.A.R.T. and quick or full surface tests.
+OS31 names the program using a disk and warns before an operation that would interrupt it.
+Video player for AVI, TGV and V31. Music player with playlists, internet radio, MIDI on the SAM2695 and a desktop widget.
+Library views group files across disks. Files supports links, search, a viewer for pictures and text and a system-wide clipboard.
+OS31 can update the Tang core. Weather widget, keyboard hints, password visibility controls and faster windows.
+Console commands include reboot, ping, arp, ipconfig and modules load.
+TSafari and the Texts editor can be installed separately on a card.

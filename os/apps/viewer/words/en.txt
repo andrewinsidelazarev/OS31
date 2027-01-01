@@ -1,0 +1,41 @@
+title Viewer
+of of
+wall Set as wallpaper
+full Full screen
+window Back to a window
+prev Previous
+next Next
+wrap Wrap
+large Large
+find Find
+find.hint Find in the text
+find.back Back
+find.next Next
+find.close Close the search
+find.none Nothing found
+line Line
+read read
+loading Reading the file…
+making Preparing the picture…
+percent #%
+empty The file is empty
+nothing No file chosen
+nothing.how Open a picture or a text in Files: Enter or a double click
+failed The file could not be read
+failed.check Check that the disk is connected and the file is intact
+memory Not enough memory
+memory.check Close other programs and try again
+unknown Nothing can open this file
+retry Try again
+partial The file is too big. Only its beginning is shown.
+torn Damaged, only a part is shown
+key.line By line
+key.page By page
+key.code Encoding
+key.choose Choose
+key.cancel Cancel
+b B
+kb KB
+mb MB
+gb GB
+point .

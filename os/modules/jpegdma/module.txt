@@ -1,0 +1,5 @@
+name jpegdma
+about Аппаратный декодер JPEG ESP32-S31 для видео
+kind driver
+version 0.1.0
+provides jpeg.hw 1.0 programs

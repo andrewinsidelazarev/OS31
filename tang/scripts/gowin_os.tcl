@@ -17,7 +17,7 @@ if {![info exists route_option]} { set route_option 2 }
 set_device GW2AR-LV18QN88C8/I7 -name GW2AR-18C -device_version C
 foreach f {os_top os_core os_cmdq os_gpu os_fast os_draw os_sdf os_path os_paint os_scan os_hdmi_tx
            os_sddma os_cplink os_evo_reset fb_clocking ts_clocking fb_link sd_bridge sdram_burst tmds_encoder
-           tmds_serializer_gowin fb_sdspi cp_spi} {
+           tmds_serializer_gowin os_sdcard cp_spi} {
     add_file rtl/$f.sv
 }
 add_file constraints/ts_fb_hdmi_top.cst
@@ -41,6 +41,8 @@ set_option -use_done_as_gpio 1
 set_option -use_reconfign_as_gpio 1
 set_option -gen_text_timing_rpt 1
 set_option -ioreg_in_iob 1
+# Явно оставляем включённым штатное размещение выходных регистров в IOB (SCK и MOSI).
+set_option -oreg_in_iob 1
 set_option -place_option $place_option
 set_option -route_option $route_option
 run all

@@ -27,6 +27,31 @@ class AddressTest(NetTest):
             answer = self.world.ping(data)
             self.assertEqual((answer[0], answer[8:]), (0, data), size)
 
+    def test_ping_out(self) -> None:
+        """Проба связи изнутри: ОС спрашивает машину и получает время в пути и TTL. Молчащая машина — отказ по сроку."""
+        to = self.app.pack
+        ret, _ = self.app.do("PING", 5000, 7, data=to("93.184.216.34", 0))
+        self.assertLess(ret[0], 2000)                                                   # миллисекунды в пути
+        self.assertEqual(ret[1], 64)                                                    # TTL ответа
+        self.app.do("PING", 5000, 8, data=to("127.0.0.1", 0))                           # и сама себе отвечает
+        self.world.deaf.add(ip("10.0.0.9"))
+        silent = self.aside(lambda: self.app.do("PING", 300, 9, data=to("10.0.0.9", 0)))
+        time.sleep(0.3)
+        advance(400)                                                                    # срок вышел, ответа нет
+        with self.assertRaises(OsError) as late:
+            silent.result()
+        self.assertEqual(late.exception.status, E["TIMEOUT"])
+        self.refused("BAD_VALUE", None, self.app.do, "PING", 300, 1, data=b"short")
+        stranger = self.make_app(rights="")
+        self.refused("DENIED", None, stranger.do, "PING", 300, 1, data=to("10.0.0.1", 0))   # без права net нельзя
+        found = []                                                                      # соседи по сети: роутер, через который шли пробы
+        for index in range(16):
+            try:
+                found.append(self.app.do("NEIGHBOUR", index, room=12)[1])
+            except OsError:
+                break
+        self.assertIn(ip("10.0.0.1") + self.world.mac + b"\0\0", found)
+
     def test_renew(self) -> None:
         self.assertEqual(self.world.dhcp, [1, 3])
         for second in range(3700):                                                      # половина срока аренды — пора продлить
@@ -575,6 +600,82 @@ class ShareTest(NetTest):
         watch = lambda app: app.do("WATCH", 0, give=app.port())                         # noqa: E731
         self.assertEqual(self.take(lambda: watch(self.app)), 8)
         self.assertEqual(self.take(lambda other=self.make_app(name="other"): watch(other)), 6)
+
+
+class FlowTest(NetTest):
+    """Что передаётся прямо сейчас: рассказы программ и счёт байтов там, где программа промолчала."""
+    FORM = "<IBBH2I2III20s24s128s64s"
+
+    def flows(self) -> list[dict]:
+        data = self.app.do("FLOWS", 0, room=20 * struct.calcsize(self.FORM))[1]
+        names = ("number", "way", "state", "pause", "done", "high", "total", "total_high", "speed", "ms", "peer", "client", "name", "host")
+        text = lambda raw: raw.split(b"\0")[0].decode()                                 # noqa: E731
+        return [dict(zip(names, one)) | {"client": text(one[11]), "name": text(one[12]), "host": text(one[13]), "peer": ".".join(map(str, one[10][:4]))}
+                for one in struct.iter_unpack(self.FORM, data)]
+
+    def tell(self, app, number: int = 0, state: str = "RUNS", done: int = 0, total: int = 0, name: str = "song.mp3", way: str = "COMES", pause: int = 0) -> int:
+        peer = app.pack("10.0.0.5", 80)
+        return app.do("FLOW", data=struct.pack(self.FORM, number, N[way], N["FLOW_" + state], pause, done, 0, total, 0, 0, 0, peer, b"", name.encode(), b""))[0][0]
+
+    def test_counts_by_itself(self) -> None:
+        self.assertEqual(self.flows(), [])
+        news = self.app.port()
+        self.app.do("WATCH", 0, give=news)
+        self.world.names["files.example.org"] = "93.184.216.34"
+        self.world.listen(80)
+        number = self.app.socket()
+        self.app.do("CONNECT_TO", number, 20000, 80, data=b"files.example.org")
+        peer = self.world.accept(80)
+        self.assertEqual(self.flows(), [])                                              # соединились, но ничего ещё не передали
+        peer.send(noise(200000, 1))
+        self.app.receive_all(number, 200000)
+        [flow] = self.flows()
+        self.assertEqual((flow["client"], flow["host"], flow["peer"], flow["way"], flow["state"], flow["done"], flow["total"], flow["name"]),
+                         ("app", "files.example.org", "93.184.216.34", N["COMES"], N["FLOW_RUNS"], 200000, 0, ""))
+        self.wait_for(lambda: self.app.receive(news)[0].code == N["FLOWING"])
+        self.app.send(number, noise(300000, 2))
+        self.assertEqual((self.flows()[0]["way"], self.flows()[0]["done"]), (N["GOES"], 300000))
+        advance(3500)                                                                   # соединение цело, но давно молчит: передачи нет
+        self.assertEqual(self.flows(), [])
+
+    def test_told_by_the_program(self) -> None:
+        self.world.listen(80)
+        other = self.make_app(name="other")
+        socket = other.connect("10.0.0.5", 80)
+        self.world.accept(80).send(noise(100000, 3))
+        other.receive_all(socket, 100000)
+        number = self.tell(other, done=100000, total=400000)
+        [flow] = self.flows()                                                           # рассказ заменяет догадку, а не стоит рядом с ней
+        self.assertEqual((flow["number"], flow["client"], flow["name"], flow["done"], flow["total"], flow["peer"]), (number, "other", "song.mp3", 100000, 400000, "10.0.0.5"))
+        advance(1000)
+        self.assertEqual(self.tell(other, number, done=300000, total=400000), number)
+        self.assertAlmostEqual(self.flows()[0]["speed"], 300000, delta=9000)
+        self.assertAlmostEqual(self.flows()[0]["ms"], 1000, delta=30)
+        self.refused("NOT_FOUND", None, self.tell, self.app, number, "DONE")            # чужой рассказ закончить нельзя
+        self.tell(other, number, "DONE", 400000, 400000)
+        self.assertEqual([flow["state"] for flow in self.flows()], [N["FLOW_DONE"]])
+        advance(5500)
+        self.assertNotIn(number, [flow["number"] for flow in self.flows()])
+
+    def test_ends_without_a_word(self) -> None:
+        other = self.make_app(name="other")
+        series, single = self.tell(other, name="1.jpg", pause=2), self.tell(other, name="film.avi")
+        state = lambda number: {flow["number"]: flow["state"] for flow in self.flows()}.get(number)   # noqa: E731
+        advance(2500)                                                                   # череда мелких файлов кончилась, а большой мог и задуматься
+        self.assertEqual((state(series), state(single)), (N["FLOW_DONE"], N["FLOW_RUNS"]))
+        other.stop()                                                                    # программа ушла посреди передачи
+        self.wait_for(lambda: state(single) == N["FLOW_BROKEN"])
+
+    def test_who_may_speak_for_others(self) -> None:
+        self.refused("DENIED", None, self.app.do, "OPEN", TCP, data=b"music")           # выдать себя за другую программу нельзя
+        relay = self.make_app(rights="net net.relay", name="tls")
+        self.world.listen(443)
+        number = relay.do("OPEN", TCP, data=b"music")[0][0]
+        relay.do("CONNECT", number, 20000, data=relay.pack("10.0.0.5", 443))
+        self.world.accept(443).send(noise(70000, 4))
+        relay.receive_all(number, 70000)
+        self.assertEqual([flow["client"] for flow in self.flows()], ["music"])
+        self.refused("DENIED", None, self.make_app(rights="", name="quiet").do, "FLOW", data=bytes(struct.calcsize(self.FORM)))
 
 
 class UdpTest(NetTest):

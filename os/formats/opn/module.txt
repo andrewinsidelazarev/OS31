@@ -1,0 +1,8 @@
+name opn
+about Музыка японских компьютеров: S98
+kind program
+version 0.1.0
+needs codec.sound 1.0
+memory 24M
+stack 32K
+priority 9

@@ -45,7 +45,7 @@
 #define OS_SET_NAV_W 250
 #define OS_SET_NAV_COUNT 13
 #define OS_SET_NAV_L 8
-#define OS_SET_NAV_R 14
+#define OS_SET_NAV_R 16
 #define OS_SET_SEARCH_TOP 12
 #define OS_SET_SEARCH_H 40
 #define OS_SET_SEARCH_ICON 20

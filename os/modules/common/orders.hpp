@@ -16,6 +16,11 @@ inline void put16(uint8_t* p, uint32_t v) { p[0] = static_cast<uint8_t>(v); p[1]
 inline void put32(uint8_t* p, uint32_t v) { put16(p, v); put16(p + 2, v >> 16); }
 
 inline bool is_sd(uint8_t device) { return device == EVO_SD || device == EVO_SD2; }
+inline uint32_t store_limit(uint8_t device, uint16_t version) {
+  if ((device == EVO_NEMO_MASTER || device == EVO_NEMO_SLAVE) && version >= EVO_STORE_NEMO_SINCE) return EVO_NEMO_STORE_SECTORS;
+  if (!is_sd(device) || version < EVO_STORE_SD_SINCE) return EVO_SECTORS;
+  return version < EVO_STORE_SD_16K_SINCE ? EVO_SD_STORE_08_SECTORS : EVO_SD_STORE_SECTORS;
+}
 const char* result_text(uint8_t result);
 
 struct MusicStatus {
@@ -35,6 +40,9 @@ class Orders {
   // Секторы, до EVO_SECTORS. Суммы прочитанных уже сверены; повторов при ошибке нет — это решает тот, кто просит.
   virtual uint8_t read(uint8_t device, uint32_t sector, uint32_t count, uint8_t* data, uint32_t session = 0) = 0;
   virtual uint8_t write(uint8_t device, uint32_t sector, uint32_t count, const uint8_t* data, uint32_t session = 0) = 0;
+  // Записать и сверить: записанное прочитано с диска обратно. На диске не то — EVO_E_VERIFY. Так пишет драйвер дисков: OS.SPG с
+  // версии 0.5 делает это одним приказом. Предел store_limit зависит от устройства и версии OS.SPG.
+  virtual uint8_t store(uint8_t device, uint32_t sector, uint32_t count, const uint8_t* data, uint32_t session = 0) = 0;
 
   struct State { uint32_t session; uint8_t boot_device; uint16_t version; uint32_t age; };
   virtual State state() = 0;

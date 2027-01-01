@@ -1,0 +1,33 @@
+name texts
+about Тексты: документы и простой текст
+kind program
+version 0.5.0
+theme documents
+title Тексты
+title.en Texts
+title.it Testi
+tags текстовый редактор, текстовый процессор, документ, письмо, блокнот, word, docx, rtf, txt, ini
+tags.en text editor, word processor, document, letter, notepad, word, docx, rtf, txt, ini
+tags.it editor di testo, documento, lettera, blocco note, word, docx, rtf, txt, ini
+genre text-editor
+icon texts
+opens docx rtf
+needs screen 1.8
+needs settings 1.0
+needs files 2.2
+wants shell 1.7
+wants clipboard 1.0
+wants picture 1.2
+wants clock 1.0
+wants weather 1.0
+wants audio 1.2
+wants wifi 1.0
+wants evo 1.0
+wants net 1.1
+wants tls 1.0
+right files
+right files.write
+right net
+memory 16M
+stack 64K
+priority 5

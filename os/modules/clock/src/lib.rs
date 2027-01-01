@@ -71,7 +71,7 @@ impl Clock {
                 if !request.has_right("clock") {
                     return Err(Error::DENIED);
                 }
-                if time < CLOCK_EARLIEST.into() || arg[1] > 999_999 || !(CLOCK_FROM_EVO..=CLOCK_FROM_USER).contains(&from) {
+                if !(CLOCK_EARLIEST.into()..=u32::MAX.into()).contains(&time) || arg[1] > 999_999 || !(CLOCK_FROM_EVO..=CLOCK_FROM_USER).contains(&from) {
                     return Err(Error::BAD_VALUE);
                 }
                 if from < self.source && arg[2] & CLOCK_ASKED == 0 {

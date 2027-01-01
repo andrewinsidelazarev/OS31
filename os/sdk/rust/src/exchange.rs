@@ -130,6 +130,12 @@ impl Port {
     pub fn id(&self) -> PortId {
         PortId(self.0.0)
     }
+    /// «Лишнее отдам, когда попросят». Обычно одна программа обязана оставить другим до трёх с половиной мегабайтов; давшая обещание может
+    /// занять и их. Когда памяти не хватит кому-то ещё, сюда придёт событие `code`, а в `arg[0]` — сколько байтов нужно: тогда сразу
+    /// выбрасываем всё, что можно сделать или прочитать заново. Тот, кому не хватило, ждёт полторы секунды.
+    pub fn lend(&self, code: u32) -> Result {
+        unsafe { ask(abi::OS_SYS_LEND, [self.0.number(), code as usize, 0, 0, 0]) }.map(|_| ())
+    }
     /// Дождаться вызова или события. Данные вызова ложатся в `buffer`; что не поместилось — [`Request::fetch`].
     pub fn receive<'a>(&self, buffer: &'a mut [u8], time: Duration) -> Result<Message<'a>> {
         receive(self.0.number(), buffer, time).map(|(_, message)| message)
@@ -213,6 +219,12 @@ impl Request {
     pub fn has_right(&self, right: &str) -> bool {
         let answer = unsafe { ask(abi::OS_SYS_RIGHT, [self.token(), right.as_ptr() as usize, right.len(), 0, 0]) };
         answer == Ok(1)
+    }
+    /// Программа с диска: привезла её не сама ОС. Место есть у каждого приложения (`abi/programs.h`), и у приложений ОС оно на её диске.
+    pub fn is_stranger(&self) -> bool {
+        let mut start = [0u8; 5];
+        let size = unsafe { ask(abi::OS_SYS_PLACE, [self.token(), start.as_mut_ptr() as usize, start.len(), 0, 0]) };
+        size.is_ok_and(|size| size > 0) && start != *b"/sys/"
     }
     /// Порт, который клиент дал для событий.
     pub fn take_sender(&mut self) -> Option<Sender> {

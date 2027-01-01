@@ -3,6 +3,7 @@ start Start
 files File
 console Console
 wc Wild Commander
+music Musica
 settings Impostazioni
 apps Programmi
 opened Aperte
@@ -12,15 +13,12 @@ search Scrivi per cercare
 search.none Nessun risultato
 hint.open apri
 hint.close chiudi
+hint.clear cancella
 kind.app applicazione
 kind.window finestra aperta
 kind.disk disco
 kind.desk sul desktop
 kind.set impostazione
-disk.sys Disco dell’OS
-disk.evo Scheda Evo
-disk.part part.
-disk.tang Scheda Tang
 menu.open Apri
 menu.files Apri in File
 menu.refresh Aggiorna
@@ -29,6 +27,7 @@ menu.hide Riduci a icona
 menu.close Chiudi
 menu.desk Desktop
 menu.desk.set Impostazioni del desktop
+menu.opened Applicazioni aperte
 menu.calendar Calendario
 menu.wifi.off Disattiva Wi-Fi
 menu.wifi.on Attiva Wi-Fi
@@ -36,13 +35,80 @@ menu.here Usa come desktop
 menu.wall Usa come sfondo
 menu.loud Riattiva l’audio
 menu.air.off Disattiva Bluetooth
+menu.air.on Attiva Bluetooth
+form.language Lingua di input:
+hint.peek Mostra la password
+lock.on sì
+lock.off no
 input Lingua di scrittura
+weather Meteo
+weather.choose Scegli un luogo…
+weather.none Nessun luogo scelto
+weather.waiting Aspettiamo le previsioni…
+weather.wait Aspetta…
+weather.mute Nessuna risposta
+weather.silent Il servizio non ha risposto
+weather.refresh Aggiorna
+weather.forecast Previsioni
+weather.wind Vento
+weather.pressure Pressione
+weather.rain Pioggia in un'ora
+weather.wet Pioggia
+weather.low Min
+weather.high Max
+weather.today Oggi
+playing In riproduzione
+playing.on Suona
+playing.paused In pausa
+playing.opening Apertura…
+playing.wait Attesa…
+playing.ended Coda finita
+playing.end Fine
+playing.broken Non suona
+playing.error Errore
+playing.live Diretta
+playing.dac DAC
+playing.ears Cuffie
+playing.speaker Cassa
+playing.evo Evo
+playing.pause Pausa
+playing.play Riproduci
+playing.first Dall’inizio della coda
+playing.again Riprova
+playing.prev Brano precedente
+playing.next Brano successivo
+playing.seek Posizione
+playing.back Torna alla finestra
+key.space Spazio
+unit.wind km/h
+unit.wind.by 10
+unit.pressure hPa
+unit.pressure.by 1000
+unit.rain mm
+decimal ,
+sky.1 Sereno
+sky.2 Poco nuvoloso
+sky.3 Coperto
+sky.4 Nebbia
+sky.5 Pioggia debole
+sky.6 Pioggia
+sky.7 Pioggia mista a neve
+sky.8 Neve
+sky.9 Temporale
 sound Volume
 sound.mute Senza audio
 sound.none Non c’è un’uscita audio
 update.title È uscita una nuova versione di OS31
 update.text Puoi installare la versione
 update.show Mostra
+core.title Scrivere il nuovo core nella Tang?
+core.text È arrivato con questa versione dell'OS, e nella Tang ora ce n'è un altro.
+core.dark Lo schermo si spegne per mezzo minuto e le finestre aperte si chiudono. Salvate ciò che non è salvato.
+core.later Se rispondi no, puoi farlo dopo: Impostazioni, scheda Aggiornamento.
+core.done Il core è scritto nella Tang
+core.done? Lo schermo lo usa già.
+core.failed Il core non è stato scritto nella Tang
+core.failed? Lo schermo usa quello di prima. Puoi riprovare nelle Impostazioni, scheda Aggiornamento.
 back Indietro
 cancel Annulla
 ok OK
@@ -65,11 +131,42 @@ wifi.why.security Protezione non supportata
 wifi.why.other La rete non ha accettato
 wc.title Passare l’Evo a Wild Commander?
 wc.text I dischi, la tastiera e il mouse dell’Evo lasceranno l’OS. RESET sull’Evo li riporta.
+unsaved.title Non tutto è salvato
+unsaved.disk Le ultime cose scritte su «%» non sono state salvate.
+unsaved.lost Se avvii ora, andranno perse.
 ask.title «%» chiede un permesso
 ask.text Chiede di:
+doubt.moved.title «%» ora viene da un altro indirizzo
+doubt.was Prima:
+doubt.now Ora:
+doubt.none nessun indirizzo
+doubt.moved Se non l'hai aggiornato tu, potrebbe essere stato sostituito.
+doubt.altered.title «%» è cambiato
+doubt.altered Versione e build sono le stesse, ma il file no: è rovinato o sostituito.
+doubt.start Avvia comunque
+check.do Verifica
+check.now.title Verifico «%»
+check.now Scarico la copia dell'autore e la confronto con la tua.
+check.host Confrontato con:
+check.same.title «%»: il file è integro
+check.same È identico a quello dell'autore.
+check.other.title «%»: l'autore ha un'altra versione
+check.theirs L'autore ha
+check.ours Sul disco:
+check.other Si possono confrontare solo versioni uguali.
+check.differs.title «%»: il file non è quello dell'autore
+check.differs La versione è la stessa, ma il file no: è rovinato o sostituito. Scaricalo di nuovo.
+check.nothing.title «%»: niente con cui confrontare
+check.nolink L'autore non indica un indirizzo sicuro da cui scaricarlo.
+check.nothing All'indirizzo dell'autore questo programma non c'è.
+check.failed.title «%»: verifica non riuscita
+check.failed Il server dell'autore non ha risposto.
+check.gone Il programma non è stato letto: il disco è stato tolto o la cartella non c'è più.
+check.broken Il sistema non ci è riuscito. Riprova.
 first.title «%» si avvia per la prima volta
 first.add Aggiungi ai programmi
 first.theme In quale gruppo:
+first.net Accesso alla rete:
 first.start Avvia
 disk.title Come avviare «%»
 disk.keep Ricorda
@@ -110,14 +207,6 @@ rename.title Nuovo nome del gruppo «%»
 group.new Nuovo gruppo…
 group.name Nome del gruppo
 group.done Fatto
-theme.games Giochi
-theme.media Musica e video
-theme.pictures Immagini
-theme.internet Internet
-theme.documents Documenti
-theme.tools Strumenti
-theme.demo Demo
-theme.other Altri
 theme.last Recenti
 note.disk manca il disco
 note.gone non trovato
@@ -142,6 +231,7 @@ error.records Impossibile spostare i dati:
 menu.start Avvia
 menu.tune Opzioni di avvio…
 menu.where Mostra in File
+menu.locate Apri percorso file
 menu.hunt Cerca sui dischi
 menu.regroup Sposta in un gruppo…
 menu.away Togli da Start
@@ -156,7 +246,11 @@ menu.group Mostra i programmi
 menu.all Tutti i programmi…
 error.title Non è riuscito
 error.start Non si avvia:
+error.busy Al momento in uso
+error.location Impossibile trovare la destinazione del collegamento
 error.program Non c’è un programma che apre questo file:
+with.title Apri con
+with.more Altri…
 error.picture Questa immagine non si apre:
 error.media Il disco non c’è:
 error.lost Non c’è più:
@@ -164,9 +258,18 @@ error.module Non è un’applicazione di questo OS:
 error.newer Serve un OS più recente:
 error.memory Memoria insufficiente:
 error.denied Non consentito:
+error.needs Al programma serve qualcosa che questo sistema non ha:
+error.never Il programma chiede qualcosa che il sistema non concede mai:
+error.changed Il file del programma è cambiato mentre decidevi. Avvialo di nuovo:
+error.taken Il programma usa un nome che appartiene al sistema:
+error.kept La modifica non è stata salvata: Start resta com'era
+error.rule La regola di rete del programma non è stata letta o salvata:
+error.unpack Il programma è in un archivio. Prima estrailo:
+error.locked Protetto da password:
+error.damaged Danneggiato nell'archivio:
+error.method Compresso in un modo che l'OS non conosce:
 error.wc.evo L’Evo non risponde o non ha un disco di avvio
 error.wc.file Sul disco di avvio non c’è /wc/boot.$C
-error.folder La cartella del desktop non si legge
 net Rete
 share I file di questo OS sui tuoi computer
 share.smb Cartelle Windows (SMB)
@@ -224,3 +327,69 @@ of9 settembre
 of10 ottobre
 of11 novembre
 of12 dicembre
+folder.title Manca la cartella %
+folder.formats Contiene i moduli dei formati. Senza di essi immagini e testi non si aprono; i moduli arrivano con un aggiornamento del sistema.
+folder.fonts Contiene i caratteri.
+folder.cache Il sistema vi tiene le copie dei programmi dei dischi lenti.
+folder.soundfonts Contiene i banchi di strumenti, i file .sf2 che suonano le canzoni MIDI. Mettetene almeno uno.
+folder.other Questa cartella serve al sistema.
+folder.make Crea
+folder.where Crea sul disco
+error.folder La cartella non è stata creata:
+library Raccolta
+library.all Tutti
+library.files File
+library.programs Programmi
+library.themes Per categoria
+library.os31 App di OS31
+library.evo Programmi Evo
+found.here In Start
+found.more Sui dischi · altri
+found.disks Sui dischi
+found.of di
+evo.program Programma Evo
+evo.file.1 file SPG
+evo.file.2 hobeta
+evo.file.3 disco TRD
+evo.file.4 disco SCL
+app.program App di OS31
+app.version versione
+tags.files cartelle, dischi, copiare, explorer, folders, file manager
+tags.console terminale, riga di comando, comandi, terminal, command line
+tags.wc commander, wc, spectrum, spg, trd
+tags.music lettore, canzoni, radio, player, songs
+tags.settings opzioni, options, preferences
+flow.in Ricezione dati
+flow.out Invio dati
+flow.from da {}
+flow.to a {}
+flow.update Aggiornamento
+flow.done fatto
+flow.broken connessione persa
+flow.full disco pieno
+flow.failed non riuscito
+flow.more e altri {}
+flow.hide Nascondi. Il trasferimento continua
+flow.show Mostra il trasferimento in rete
+flow.kb KB
+flow.mb MB
+flow.gb GB
+flow.second /s
+flow.point ,
+flow.title Trasferimento in rete
+guard.all Internet bloccato
+guard.home Rete bloccata
+guard.allow Consenti
+guard.hide Nascondi
+guard.title Accesso alla rete
+guard.rules Accesso alla rete nelle Impostazioni
+spare.title Manca il file %
+spare.yrw801 Al brano servono i suoni OPL4, il file YRW801.ROM. Scaricarlo da MSX Archive?
+spare.get Scarica
+spare.where Su quale disco metterlo
+spare.space Nessun disco ha abbastanza spazio per questo file.
+spare.disk Il file non è stato scritto:
+spare.net Il server non risponde:
+spare.broken Connessione interrotta, file non scaricato:
+spare.gone Il file non è più a questo indirizzo:
+spare.other È arrivato un altro file, la somma di controllo non corrisponde:

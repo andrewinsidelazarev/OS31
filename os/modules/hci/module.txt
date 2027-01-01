@@ -1,5 +1,5 @@
 name hci
 about Bluetooth внутри микросхемы: библиотека Espressif
 kind driver
-version 0.1.0
-provides hci.chip 1.0
+version 0.1.1
+provides hci.chip 1.1

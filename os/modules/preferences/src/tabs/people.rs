@@ -39,7 +39,7 @@ pub fn language(p: &mut Page) {
     let chips = p.words.all.iter().map(|one| Chip::new(one.name, Act::Set("shell.language", Some(one.mark.into()))).on(one.mark == mark)).collect();
     p.segments("lang.system", chips);
 
-    p.head_with("lang.input", vec![Chip::main(p.say("lang.add"), Act::Dialog(Dialog::Languages))]);
+    p.head_with("lang.input", vec![Chip::add(p.say("lang.add"), Act::Dialog(Dialog::Languages))]);
     let marks = chosen(p);
     for (place, mark) in marks.iter().enumerate() {
         let Some(layout) = p.facts.layouts.iter().find(|layout| layout.mark == *mark) else { continue };
@@ -48,12 +48,12 @@ pub fn language(p: &mut Page) {
             if place > 0 {
                 let mut other = marks.clone();
                 other.swap(place, place - 1);
-                chips.push(Chip::icon(&icons::UP, languages(&other)));
+                chips.push(Chip::icon(&icons::UP, "hint.higher", languages(&other)));
             }
             if place + 1 < marks.len() {
                 let mut other = marks.clone();
                 other.swap(place, place + 1);
-                chips.push(Chip::icon(&icons::DOWN, languages(&other)));
+                chips.push(Chip::icon(&icons::DOWN, "hint.lower", languages(&other)));
             }
             let rest: Vec<_> = marks.iter().filter(|one| *one != mark).cloned().collect();
             chips.push(Chip::danger(p.say("remove"), languages(&rest)));
@@ -199,11 +199,11 @@ pub fn bluetooth(p: &mut Page) {
         vec![if searching {
             Chip::new(words.say("air.stop"), Act::Do(Job::AirSearch(false))).on(true)
         } else {
-            Chip::main(words.say("air.find"), Act::Do(Job::AirSearch(true)))
+            Chip::new(words.say("air.find"), Act::Do(Job::AirSearch(true)))
         }],
     );
     for device in air.devices.iter().filter(|device| !has(device, BLUETOOTH_KNOWN) && device.name[0] != 0) {
-        let chip = Chip::main(words.say("air.pair"), Act::Do(Job::AirPair(device.address, device.r#type)));
+        let chip = Chip::new(words.say("air.pair"), Act::Do(Job::AirPair(device.address, device.r#type)));
         p.item(air_icon(device.kind.into()), &named(device), about(device), vec![chip]);
     }
     let shown = air.marks & BLUETOOTH_SHOWN != 0;

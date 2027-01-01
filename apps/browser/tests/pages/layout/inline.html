@@ -1,0 +1,33 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><script src="rects.js"></script><style>
+body { font: 16px "Liberation Sans"; margin: 8px }
+section { border: 1px solid #888; margin: 0 0 10px; width: 400px }
+.b { background: #cde } .ib { display: inline-block; width: 40px; height: 30px; background: #edc }
+</style></head><body>
+<section id="s1">Plain text with <b>bold</b>, <i>italic</i> and <span style="font-size:24px">bigger</span> words that wrap to <span>the second and maybe even the third line of the paragraph</span>.</section>
+<section id="s2">Inline <span class="b" style="padding:3px 8px;border:2px solid;margin:0 5px">padded</span> and <span class="ib"></span> box <span class="ib">txt</span> <span class="ib" style="vertical-align:top"></span> <span class="ib" style="vertical-align:middle"></span> <span class="ib" style="vertical-align:bottom;height:50px"></span></section>
+<section id="s3">x<sup>sup</sup> and x<sub>sub</sub> <span style="vertical-align:5px">up5</span> <span style="vertical-align:-20%">down</span> <span style="vertical-align:text-top;font-size:10px">tt</span> <span style="vertical-align:text-bottom;font-size:10px">tb</span></section>
+<section id="s4" style="text-align:center"><span>centered</span> <span>text</span><br><span>second line</span></section>
+<section id="s5" style="text-align:right"><span>right</span><br><span>aligned text</span></section>
+<section id="s6" style="text-align:justify"><span>Justified</span> text is stretched so <span>that</span> every line but the last one takes the whole <span>width</span> of the box.</section>
+<section id="s7" style="line-height:30px"><span>line height thirty</span> <span style="line-height:50px">fifty</span><br><span style="line-height:10px">ten</span></section>
+<section id="s8" style="white-space:nowrap;width:100px"><span>no wrapping here at all</span> <span>next</span></section>
+<section id="s9" style="white-space:pre"><span>two
+lines   with  spaces</span></section>
+<section id="s10" style="white-space:pre-wrap;width:150px"><span>pre wrap   keeps   spaces and wraps
+newline</span></section>
+<section id="s11" style="white-space:pre-line;width:150px"><span>  pre line   drops   spaces
+   but keeps newline  </span></section>
+<section id="s12" style="width:80px"><span>Supercalifragilistic</span> <span style="overflow-wrap:break-word">Supercalifragilistic</span> <span style="word-break:break-all">Supercalifragilistic word</span></section>
+<section id="s13" style="width:80px"><span>well-known half-done</span> <span>a—b—c–d long—dash</span> <span>soft&shy;hyphen&shy;ated&shy;word</span> <span>zero&#8203;width&#8203;space</span></section>
+<section id="s14" style="text-indent:40px;letter-spacing:2px;word-spacing:5px"><span>indented and</span> <span>spaced text that wraps to the next line</span></section>
+<section id="s15" style="text-transform:uppercase"><span>upper</span> <span style="text-transform:capitalize">capital words</span> <span>Ёжик в тумане</span></section>
+<section id="s16"><div>block one</div>anonymous <span>text</span><div>block two</div><span>tail <div>block in inline</div> after</span></section>
+<section id="s17"><button>Button</button> <input value="text"> <input type="checkbox"> <input type="radio"> <select><option>One<option>Longer option</select> <textarea>area</textarea> <input type="submit" value="Send"></section>
+<section id="s18"><img width="50" height="40"> text <img style="width:30px;height:60px;vertical-align:middle"> <img width="20" height="20" style="margin:5px;border:1px solid;padding:2px"></section>
+<section id="s19" style="width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span>A long line that is cut with dots</span></section>
+<section id="s20" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;width:150px">A long paragraph that is clamped to two lines and then cut off with dots at the end.</section>
+<section id="s21" style="font-family:'Liberation Serif'"><span>serif</span> <code>monospace</code> <small>small</small> <big>big</big> <span style="font-family:'Liberation Mono';font-size:13px">mono 13</span></section>
+<section id="s22"><span class="ib" style="height:auto;width:auto;padding:4px">inline block with text</span> <span style="display:inline-block;width:120px">inline block that wraps its text into lines</span> tail</section>
+<section id="s23" style="font-size:0"><span class="ib"></span><span class="ib"></span></section>
+<section id="s24"><a>link</a><span> </span><a>link</a> <span></span><em>e</em> <q>quote</q></section>
+</body></html>

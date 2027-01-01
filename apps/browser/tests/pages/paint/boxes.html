@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Отрисовка: фоны, рамки, тени, слои</title>
+<style>
+body { margin: 10px; font: 14px "Liberation Sans", sans-serif; background: #f4f4f4 }
+.row { display: flex; gap: 14px; margin-bottom: 14px; align-items: flex-start }
+.b { width: 100px; height: 70px; box-sizing: border-box; flex: none }
+</style>
+<div class="row">
+  <div class="b" style="background: linear-gradient(red, blue)"></div>
+  <div class="b" style="background: linear-gradient(to right, #fff 20%, #000 60%)"></div>
+  <div class="b" style="background: linear-gradient(45deg, gold, green 50%, navy)"></div>
+  <div class="b" style="background: linear-gradient(to top right, red, yellow, lime)"></div>
+  <div class="b" style="background: repeating-linear-gradient(45deg, #888 0 6px, #ddd 6px 12px)"></div>
+  <div class="b" style="background: radial-gradient(circle at 30% 30%, white, teal)"></div>
+  <div class="b" style="background: radial-gradient(ellipse, #fc0, transparent 70%), #246"></div>
+  <div class="b" style="background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red)"></div>
+  <div class="b" style="background: linear-gradient(90deg, #0000 50%, #c33 50%) 0 0 / 20px 20px, #eee"></div>
+  <div class="b" style="background: radial-gradient(#333 2px, transparent 3px) 0 0 / 12px 12px"></div>
+</div>
+<div class="row">
+  <div class="b" style="border: 4px solid #c33; border-radius: 12px; background: #fff"></div>
+  <div class="b" style="border: 4px dashed #36c"></div>
+  <div class="b" style="border: 4px dotted #383"></div>
+  <div class="b" style="border: 9px double #639"></div>
+  <div class="b" style="border-style: solid; border-width: 12px 6px 18px 24px; border-color: red green blue orange"></div>
+  <div class="b" style="width: 0; height: 0; border: 35px solid transparent; border-bottom-color: #c60"></div>
+  <div class="b" style="border: 6px groove #aaa"></div>
+  <div class="b" style="border: 6px inset #aaa"></div>
+  <div class="b" style="border-left: 6px solid #06c; background: #dde; border-radius: 8px"></div>
+  <div class="b" style="border-radius: 50%; background: #484; border: 1px solid #000"></div>
+</div>
+<div class="row">
+  <div class="b" style="background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4)"></div>
+  <div class="b" style="background: #fff; border-radius: 14px; box-shadow: 0 8px 20px rgba(0,0,0,.35)"></div>
+  <div class="b" style="background: #fff; box-shadow: 4px 4px 0 #c33, 8px 8px 0 #36c"></div>
+  <div class="b" style="background: #fff; box-shadow: inset 0 0 12px #06c"></div>
+  <div class="b" style="background: #fff; box-shadow: 0 0 0 4px #fc0; border-radius: 10px"></div>
+  <div class="b" style="background: #fff; outline: 3px solid #0a0; outline-offset: 3px"></div>
+  <div class="b" style="background: #36c; opacity: .4"></div>
+  <div class="b" style="background: #36c; transform: rotate(20deg); color: #fff; padding: 8px">Turned text</div>
+  <div class="b" style="background: #c63; transform: scale(.7, 1.2); color: #fff; padding: 8px">Scaled</div>
+  <div class="b" style="background: #3a6; filter: blur(3px); color: #fff; padding: 8px">Blurred</div>
+</div>
+<div class="row">
+  <div class="b" style="background: #abc; position: relative">
+    <div style="position: absolute; left: 10px; top: 10px; width: 50px; height: 40px; background: #f00; z-index: 2"></div>
+    <div style="position: absolute; left: 30px; top: 25px; width: 60px; height: 40px; background: #0a0; z-index: 1"></div>
+    <div style="position: absolute; left: 60px; top: 5px; width: 30px; height: 60px; background: #00f; z-index: -1"></div>
+  </div>
+  <div class="b" style="background: #fff; overflow: hidden; border-radius: 20px"><div style="background: #c39; width: 90px; height: 90px; margin: 20px"></div></div>
+  <div class="b" style="background: #fff; mix-blend-mode: multiply; background: #fc6"></div>
+  <div class="b" style="filter: grayscale(1); background: linear-gradient(red, lime)"></div>
+  <div class="b" style="filter: brightness(1.5); background: #369"></div>
+  <div class="b" style="filter: drop-shadow(4px 4px 3px #000); background: #fff; border-radius: 35px"></div>
+  <div class="b" style="clip-path: circle(30px at 50px 35px); background: #a4c"></div>
+  <div class="b" style="clip-path: polygon(50% 0, 100% 100%, 0 100%); background: #4ac"></div>
+  <div class="b" style="clip-path: inset(10px 20px round 8px); background: #ca4"></div>
+  <div class="b" style="visibility: hidden; background: red"><div style="visibility: visible; background: #888; width: 50px; height: 30px"></div></div>
+</div>
+<div class="row">
+  <div class="b" style="background: url(dots.png) 0 0 / 32px 32px"></div>
+  <div class="b" style="background: #fff url(dots.png) no-repeat center"></div>
+  <div class="b" style="background: #fff url(dots.png) no-repeat right 5px bottom 5px / contain"></div>
+  <div class="b" style="background: url(dots.png) center / cover; border-radius: 16px"></div>
+  <div class="b" style="background: url(dots.png) repeat-x 0 50%"></div>
+  <img class="b" src="dots.png" style="object-fit: contain; background: #ccc">
+  <img class="b" src="dots.png" style="object-fit: cover">
+  <img class="b" src="dots.png" style="image-rendering: pixelated">
+  <img class="b" src="dots.png" style="object-fit: none; background: #ccc">
+  <img class="b" src="dots.png" style="border-radius: 50%; border: 3px solid #333">
+</div>

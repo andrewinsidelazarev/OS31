@@ -9,8 +9,8 @@ sys.path[:0] = [str(HERE.parent / "host"), str(HERE.parent / "net")]
 
 import host                                                                             # noqa: E402
 from bench import Link                                                                  # noqa: E402
-from fakes import Point, Radio, Serial, Settings                                        # noqa: E402
-from host import Module                                                                 # noqa: E402
+from fakes import Files, Point, Radio, Serial, Settings                                 # noqa: E402
+from host import ABI, Module, Service                                                   # noqa: E402
 from world import World                                                                 # noqa: E402
 
 PROMPT = "os31> "
@@ -39,13 +39,15 @@ class ConsoleTest(unittest.TestCase):
                 self.link.set_up(state == 2)
         self.radio.news = news_and_link
         self.serial = Serial()
+        self.restarts = []                                                              # что просили у службы slots: перезапуск платы
+        self.slots = Service("slots", "slots", lambda request, data: (self.restarts.append(request.code), (0, (), b""))[1])
         self.running = [Module(name) for name in self.modules]
         self.serial.wait("All commands: help")
         self.serial.wait(PROMPT)
 
     def tearDown(self) -> None:
         journal = host.journal()
-        for part in [*reversed(self.running), self.world, self.radio, self.link, self.serial, self.settings]:
+        for part in [*reversed(self.running), self.slots, self.world, self.radio, self.link, self.serial, self.settings]:
             part.stop()
         self.assertFalse([line for line in journal if "secret" in line])
 
@@ -70,10 +72,21 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("Joined \"Дом\". Signal -50 dBm, strong. Channel 6.\nKnown networks: \"Дом\"\n", self.run_command("wifi"))
         self.assertIn("Wi-Fi: address 10.0.0.77, given by the network; main\n  mask 255.255.255.0, router 10.0.0.1, DNS 10.0.0.1\n", self.run_command("net"))
         self.assertEqual(self.run_command("find example.org"), "93.184.216.34\n")
+        self.assertEqual(self.run_command("nslookup example.org"), "93.184.216.34\n")   # имена, к которым привыкли в других системах
+        self.assertIn("Wi-Fi: address 10.0.0.77", self.run_command("ipconfig"))
+        shown = self.run_command("ping example.org")                                    # четыре пробы, по одной в секунду
+        self.assertIn("Pinging example.org [93.184.216.34], 32 bytes:\n", shown)
+        self.assertEqual(shown.count("Reply from 93.184.216.34: time "), 4, shown)
+        self.assertIn("TTL 64", shown)
+        self.assertIn("Sent 4, received 4, lost 0 (0%).", shown)
+        self.assertIn("10.0.0.1         02-00-00-00-00-01\n", self.run_command("arp"))  # роутер: через него шли пробы
+        self.assertIn("Usage: ping", self.run_command("ping"))
+        self.assertIn("no such name", self.run_command("ping nowhere.org"))
+        self.assertRegex(self.run_command("hostname"), r"^\S+\nChange it: set net.name NAME\n$")
         self.assertIn("no such name", self.run_command("find nowhere.org"))
         time.sleep(0.3)
-        self.assertRegex(self.run_command("time"), r"^2026-12-23 15:02:0[345], UTC\+3:00\. Set by: network\.\nChecked with \S+: 2026-12-23 15:02\.\n$")
-        self.assertRegex(self.run_command("time zone rome"), r"^2026-12-23 13:02:0[3456], Rome, UTC\+1:00\. Set by: network\.\nChecked with \S+: 2026-12-23 13:02\.\n$")
+        self.assertRegex(self.run_command("time"), r"^2026-12-23 15:02:\d\d, UTC\+3:00\. Set by: network\.\nChecked with \S+: 2026-12-23 15:02\.\n$")
+        self.assertRegex(self.run_command("time zone rome"), r"^2026-12-23 13:02:\d\d, Rome, UTC\+1:00\. Set by: network\.\nChecked with \S+: 2026-12-23 13:02\.\n$")
         self.assertIn("does not take the time from the internet", self.run_command("time internet off"))
         self.assertIn("Set by: network", self.run_command("time sync"))
         self.assertNotIn("does not take", self.run_command("time internet on"))
@@ -105,6 +118,14 @@ class ConsoleTest(unittest.TestCase):
         self.serial.wait(PROMPT)
         self.serial.type("\x1b[A\x1b[A\x1b[B\r")                                        # вверх, вверх, вниз — последняя
         self.assertIn("127.0.0.1", self.serial.wait(PROMPT))
+        # Курсор ходит по строке: влево четыре раза — и буква встаёт в середину; End — в конец.
+        self.serial.type("mmory\x1b[D\x1b[D\x1b[D\x1b[De\x1b[F\r")
+        self.assertIn("Programs", self.serial.wait(PROMPT))
+        # Home, Delete стирает букву под курсором, End, Backspace — букву слева; и то же с русскими буквами (в них по два байта).
+        self.serial.type("ыmemoryя\x1b[H\x1b[3~\x1b[F\x7f\r")
+        self.assertIn("Programs", self.serial.wait(PROMPT))
+        self.serial.type("emory\x01m\x05\x1b[D\x1b[C\r")                              # Ctrl+A — в начало, Ctrl+E — в конец
+        self.assertIn("Programs", self.serial.wait(PROMPT))
         self.serial.type("mem".encode() + "ж".encode()[:1] + b"ory\r")                    # половина буквы: байт потерялся в пути
         self.assertIn("Programs", self.serial.wait(PROMPT))
         self.serial.type("x" * 400 + "\r")
@@ -121,9 +142,24 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("Usage: set", self.run_command("set net.name"))
         self.assertIn("wifi join", self.run_command("help wifi"))
 
+    def test_reboot(self) -> None:
+        self.addCleanup(Files().stop)
+        self.serial.type("reboot\r")
+        self.serial.wait("Restarting the OS...")
+        self.serial.wait(PROMPT)
+        self.assertEqual(self.restarts, [ABI["SLOTS_RESTART"]])
+        self.run_command("restart")                                                     # то же под другим именем
+        self.assertEqual(len(self.restarts), 2)
+        self.assertIn("Close its window with Alt+F4", self.run_command("exit"))
+
     def test_off(self) -> None:
         self.assertEqual(self.run_command("wifi off"), "Done.\n")
         self.assertIn("Wi-Fi is off", self.run_command("wifi"))
+        self.serial.type("ping 10.0.0.1\r")                                             # команде нужна сеть, а она выключена: предложить включить
+        self.serial.wait("The network is off. Turn Wi-Fi on? (yes/no): ")
+        self.serial.type("no\r")
+        self.assertNotIn("Pinging", self.serial.wait(PROMPT))
+        self.assertIn("Wi-Fi is off", self.run_command("wifi"))                         # ответили «нет» — всё как было
         self.assertIn("stopped or turned off", self.run_command("wifi scan"))
         self.assertEqual(self.run_command("wifi on"), "Done.\n")
         self.assertIn("Usage", self.run_command("wifi dance"))
@@ -134,8 +170,17 @@ class LonelyConsoleTest(ConsoleTest):
     modules = ("console",)
     test_join_from_list = test_open_network_and_wrong_password = test_editing = test_settings = test_off = None
 
+    def test_load(self) -> None:
+        """Кто сколько занимал процессор, пока смотрели: первым — самый занятый, а кто не работал, того нет."""
+        told = self.run_command("modules load 1").splitlines()
+        rows = [line.split() for line in told if "%  " in line]
+        self.assertEqual([row[2] for row in rows], ["idle", "music", "kernel"])
+        self.assertTrue(130 < float(rows[0][0]) <= 150 and 20 < float(rows[1][0]) <= 26, rows)
+        for wrong in ("load 0", "load 31", "load fast"):
+            self.assertIn("Usage: modules load", self.run_command(wrong))
+
     def test_nothing(self) -> None:
-        for command in ("wifi", "wifi scan", "net", "find x.org", "time"):
+        for command in ("wifi", "wifi scan", "net", "find x.org", "time", "ping x.org", "arp", "ipconfig"):
             self.assertIn("this OS has no such service", self.run_command(command), command)
 
 

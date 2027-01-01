@@ -1,0 +1,24 @@
+name checkdisk
+about Проверка дисков, S.M.A.R.T., тест поверхности и форматирование
+kind program
+version 0.4.0
+theme tools
+title CheckDisk
+title.en CheckDisk
+title.it CheckDisk
+tags диски, проверка, ошибки, исправление, форматирование, FAT32, exFAT, SMART, поверхность
+tags.en disks, check, errors, repair, format, FAT32, exFAT, SMART, surface
+tags.it dischi, verifica, errori, riparazione, formattazione, FAT32, exFAT, SMART, superficie
+author Andrew Lazarev
+license MIT
+repository https://github.com/andrewinsidelazarev/OS31
+needs screen 1.5
+needs settings 1.0
+needs files 2.7
+wants clipboard 1.0
+right files
+right files.write
+right disk.format
+memory 2M
+stack 48K
+priority 5

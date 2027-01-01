@@ -22,13 +22,25 @@ static void* os_map(size_t bytes) {
   InterlockedAdd64(&pages_bytes, -(LONG64)bytes);
   return NULL;
 }
+static void* os_map_now(size_t bytes) { return os_map(bytes); }
 static int os_unmap(void* memory, size_t bytes) {
-  MEMORY_BASIC_INFORMATION info;
-  if (!VirtualQuery(memory, &info, sizeof info) || info.AllocationBase != memory || info.RegionSize != ((bytes + 4095) & ~(size_t)4095)) {
-    fprintf(stderr, "os_unmap: возвращают не то, что брали\n");
-    fflush(stderr);
-    __fastfail(1);
+  bytes = (bytes + 4095) & ~(size_t)4095;
+  /* Возвращают любую часть взятого, но только то, что ещё у модуля: каждая страница должна быть занята. */
+  for (char* at = memory; at < (char*)memory + bytes;) {
+    MEMORY_BASIC_INFORMATION info;
+    if (((size_t)at & 4095) || !VirtualQuery(at, &info, sizeof info) || info.State != MEM_COMMIT || info.Protect != PAGE_READWRITE) {
+      fprintf(stderr, "os_unmap: возвращают не то, что брали\n");
+      fflush(stderr);
+      __fastfail(1);
+    }
+    at = (char*)info.BaseAddress + info.RegionSize;
   }
   InterlockedAdd64(&pages_bytes, -(LONG64)bytes);
-  return VirtualFree(memory, 0, MEM_RELEASE) ? 0 : -1;
+  MEMORY_BASIC_INFORMATION whole;
+  VirtualQuery(memory, &whole, sizeof whole);
+  if (whole.AllocationBase == memory && whole.RegionSize == bytes) {
+    MEMORY_BASIC_INFORMATION next;
+    if (!VirtualQuery((char*)memory + bytes, &next, sizeof next) || next.State == MEM_FREE || next.AllocationBase != memory) return VirtualFree(memory, 0, MEM_RELEASE) ? 0 : -1;
+  }
+  return VirtualFree(memory, bytes, MEM_DECOMMIT) ? 0 : -1;
 }

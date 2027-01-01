@@ -13,6 +13,7 @@ bool links_info(uint32_t index, net_info& info);
 bool links_online();
 bool links_reach(const ip_addr_t& address);  // есть ли туда дорога
 bool links_near(const ip_addr_t& address);   // это адрес нашей же сети: дорога без роутера
+bool links_beside(const ip_addr_t& address);  // и сеть эта — обычная домашняя: в маске не меньше шестнадцати единиц
 bool links_changed();                     // с прошлого вызова сеть появилась, пропала или сменила адрес
 bool links_have_dns();
 void read_setting(const char* key, char* value, uint32_t size);  // настройка; нет её — пустая строка

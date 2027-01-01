@@ -21,15 +21,17 @@
 #![no_std]
 use os::Result;
 
-#[path = "../../common/share.rs"]
-mod share;
 mod connection;
 mod hash;
 mod info;
 mod login;
+#[path = "../../common/moving.rs"]
+mod moving;
 mod names;
 mod outbox;
 mod pipe;
+#[path = "../../common/share.rs"]
+mod share;
 mod tree;
 mod watch;
 mod wire;

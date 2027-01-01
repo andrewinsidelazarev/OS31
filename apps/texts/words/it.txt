@@ -1,0 +1,321 @@
+title Testi
+new Nuovo documento
+fonts.reading Lettura dei caratteri…
+fonts.none Nessun carattere trovato
+fonts.where Metti i file .ttf nella cartella SYSTEM31/FONTS di un disco
+opening Lettura del file…
+saved Salvato
+page Pag.
+of di
+memory Memoria insufficiente: chiudi altri programmi
+undo.none Niente da annullare
+redo.none Niente da ripristinare
+saved.plain Salvato. Il TXT non conserva la formattazione: resta solo sullo schermo
+chosen Selezione:
+size Grandezza
+head.text Testo
+head.para Paragrafo
+head.insert Inserisci
+head.view Vista
+state.saved Salvato
+state.changed Modificato
+style.normal Normale
+later Non ancora fatto
+tip.pin Fissa i comandi perché non si nascondano
+tip.unpin Sblocca i comandi
+tip.close Chiudi
+tip.first I comandi sono qui: porta il puntatore al bordo sinistro o
+tip.first.key premi F10
+tip.new Nuovo documento
+tip.open Apri
+tip.save Salva
+tip.saveas Salva con nome
+tip.page Impostazioni della pagina
+tip.undo Annulla
+tip.redo Ripristina
+tip.find Trova e sostituisci
+tip.keys Tutti i tasti
+tip.style Stile del paragrafo
+tip.font Carattere
+tip.size Grandezza delle lettere
+tip.bold Grassetto
+tip.italic Corsivo
+tip.underline Sottolineato
+tip.strike Barrato
+tip.clear Togli la formattazione
+tip.super Apice
+tip.sub Pedice
+tip.ink Colore delle lettere
+tip.marker Evidenziatore
+tip.left Allinea a sinistra
+tip.center Allinea al centro
+tip.right Allinea a destra
+tip.justify Allinea ai due bordi
+tip.para Rientri e spazi del paragrafo
+tip.bullets Elenco puntato
+tip.numbers Elenco numerato
+tip.outdent Meno rientro
+tip.indent Più rientro
+tip.spacing Interlinea
+tip.picture Inserisci un'immagine
+tip.table Inserisci una tabella
+tip.break Interruzione di pagina
+tip.link Inserisci un collegamento
+tip.sign Segno speciale
+tip.smaller Più piccolo
+tip.zoom Scegli lo zoom
+tip.bigger Più grande
+tip.gaps Margini tra le pagine
+tip.ruler Righello
+tip.marks Segni nascosti
+tip.theme Tema del programma
+tip.window In finestra
+keys.undo Annulla / ripeti
+keys.clip Taglia / copia / incolla
+keys.all Seleziona tutto
+keys.find Trova / sostituisci
+keys.bold Grassetto / corsivo / sottolineato
+keys.index Apice / pedice
+keys.ink Colore / evidenziatore
+keys.align Sinistra / centro / destra / giustifica
+keys.indent Riduci / aumenta rientro
+keys.lists Elenco puntato / numerato
+keys.zoom Più piccolo / più grande
+zoom.between Tra le colonne
+zoom.sheet Larghezza foglio
+zoom.text Larghezza testo
+zoom.least Di meno non si può
+zoom.most Di più non si può
+pin.over I comandi coprono il testo: si possono fissare con uno zoom minore
+keys.wheel.key Ctrl / Shift + rotella
+keys.wheel Zoom / foglio di lato
+keys.window Schermo intero / finestra
+keys.bar Mostra i comandi
+keys.menu.key Alt destro / tasto destro
+keys.menu Menu delle azioni
+keys.esc Chiudi ciò che è aperto sopra
+cancel Annulla
+name Nome del file
+name.hint Come chiamare il file
+kind Tipo di file
+kind.txt Testo semplice .txt
+kind.docx Documento Word .docx
+kind.rtf Testo formattato .rtf
+kind.all Tutti i file
+codec.guess Codifica: auto
+unit.kb KB
+unit.mb MB
+disk.evo Scheda Evo
+disk.tang Scheda Tang
+disk.part part.
+disk.documents Documenti
+shelf.recent Recenti
+shelf.folders Per cartella
+shelf.types Per tipo
+folder.reading Leggo la cartella…
+folder.empty Nessun file adatto qui
+folder.name Scrivi il nome della cartella
+tip.up Cartella superiore
+tip.folder Nuova cartella
+tip.kind Quali file mostrare
+tip.codec.open Codifica delle lettere. Se il testo è illeggibile, scegline un’altra
+tip.codec.save Codifica delle lettere. UTF-8 va quasi sempre bene, DOS 866 è per i programmi ZX Spectrum
+no.disks Nessun disco: inserisci una scheda o una chiavetta
+no.media Il disco è stato tolto
+no.folder Questa cartella non esiste
+no.file Qui non c’è un file con questo nome
+not.text Non è un testo ma un programma, un’immagine o un archivio
+name.empty Scrivi il nome del file
+name.bad Il nome non può contenere / \ : * ? " < > |
+file.empty Scegli un file
+exists Esiste già un file o una cartella con questo nome
+disk.locked Su questo disco non si può scrivere: scegline un altro
+disk.full Il disco è pieno: scegline un altro
+disk.failed Il disco non risponde: riprova o scegline un altro
+ask.changes.title Salvare le modifiche?
+ask.changes Il documento «%» è stato modificato.
+ask.drop Non salvare
+ask.replace.title Sostituire il file?
+ask.replace Il file «%» esiste già. Il suo testo andrà perso e al suo posto ci sarà il tuo.
+ask.replace.yes Sostituisci
+ask.loss.title Alcune lettere andranno perse
+ask.loss Caratteri assenti in {codec}: {count}. Al posto di ognuno ci sarà «?». In UTF-8 ci sono tutti.
+ask.lose Scrivi comunque
+ask.utf8 Scrivi in UTF-8
+ask.make Crea
+saved.lost Salvato. Alcune lettere sono state scritte come «?»
+fonts.net Si possono scaricare
+fonts.instead mostrato con %
+fonts.stop Interrompi lo scaricamento
+fonts.hide Nascondi il messaggio
+fonts.again Riprova
+fonts.again.tip Scarica di nuovo
+fonts.ready è pronto
+fonts.free Scarica. Carattere libero di %
+fonts.theirs Scarica. Il carattere appartiene a %: prima le condizioni
+fonts.bad Il file scaricato non è un carattere leggibile dal programma
+fonts.ask.title Carattere %
+fonts.ask Il carattere appartiene a %. È gratuito, ma non si può vendere a parte né modificare.
+fonts.licence Licenza in inglese:
+fonts.agree Accetto, scarica
+size.limits La dimensione va da 4 a 200
+size.short Corpo
+net.none rete assente
+net.none.more La scheda non è collegata. La rete si attiva nelle Impostazioni
+net.silent server muto
+net.silent.more Il server non ha risposto. Riprova più tardi
+net.gone non trovato
+net.gone.more A questo indirizzo il file non c'è più
+net.broken linea caduta
+net.broken.more Il collegamento si è interrotto a metà. Sulla scheda non è rimasto nulla
+net.wrong file sbagliato
+net.wrong.more Il file non è quello descritto nel catalogo. Non è stato messo sulla scheda
+net.card nessun disco
+net.card.more Inserisci una scheda o una chiavetta scrivibile: i caratteri stanno in SYSTEM31/FONTS
+net.full disco pieno
+net.full.more Sui dischi non c'è spazio per questo carattere
+net.disk errore disco
+net.disk.more La scheda o la chiavetta non ha accettato il file. Controlla che sia inserita bene
+net.memory poca memoria
+net.memory.more Chiudi altri programmi e riprova
+unit.point ,
+plural 2
+word.one parola
+word.few parole
+word.many parole
+menu.here Al cursore
+menu.select Seleziona…
+menu.cut Taglia
+menu.copy Copia
+menu.paste Incolla
+menu.delete Elimina
+menu.dress Formato…
+menu.shape Paragrafo…
+menu.word Parola
+menu.para Paragrafo
+menu.all Tutto il testo
+menu.none Annulla selezione
+saving Salvo…
+kind.docs Documenti e testi: .docx, .rtf, .txt, .ini e altri
+kind.other Il programma non apre questi file. Lavora con DOCX, RTF e testo semplice
+kind.doc È un vecchio documento Word: salvalo in Word come DOCX e si aprirà
+file.broken Il file è danneggiato e non si può leggere
+file.locked Il documento ha una password: toglila in Word e riprova
+tip.kind.save Come salvare. DOCX e RTF conservano formato e immagini, TXT solo le lettere
+ask.old.title Sostituire il file precedente?
+ask.old Contiene cose che il programma non mostra: %. Nel nuovo file non ci saranno.
+ask.old.yes Sostituisci comunque
+ask.old.other Salva come…
+ask.dress.title Salvare come testo semplice?
+ask.dress In TXT si perde: %. Per conservare tutto scegli un documento DOCX.
+dress.look formato
+dress.pictures immagini
+dress.tables bordi delle tabelle
+dress.heads intestazioni e piè di pagina
+dress.remarks commenti
+ask.dress.yes TXT comunque
+ask.dress.other Salva come documento…
+notice.lost Il documento contiene cose che il programma non mostra: %. Se lo salvi nello stesso posto, si perderanno.
+notice.ok Capito
+notice.hide Nascondi il messaggio
+photo.blind Questa immagine non si può mostrare, ma resta nel documento
+lost.tail la fine del documento (il file si interrompe)
+lost.letters lettere in una codifica sconosciuta
+lost.tables bordi delle tabelle più grandi
+lost.headers intestazioni e piè di pagina di singole sezioni
+lost.notes note dentro altre note
+lost.shapes linee, frecce e altre forme
+lost.objects fogli Excel e formule
+lost.hidden testo nascosto
+lost.comments commenti senza le parole a cui si riferiscono
+lost.changes revisioni registrate
+lost.columns colonne
+lost.fields aggiornamento di indici e numeri
+lost.trifles bordi, sfondi e altri dettagli
+fonts.miss Nel documento c’è
+fonts.miss.name il carattere %.
+fonts.miss.now Ora si vede %.
+fonts.miss.same Le lettere sono larghe uguali. Le righe non si spostano.
+fonts.miss.ask Scaricare, %?
+fonts.miss.yes Scarica
+fonts.miss.no No, grazie
+fonts.miss.later Non proporre più. Il carattere resta nell’elenco, si può scaricare dopo
+page.long Pagina
+blank Foglio bianco
+thousands .
+date {day} {month}
+date.long {day} {month} {year}
+tip.language Lingua di scrittura. Clic: la successiva
+tip.sound Volume: %
+tip.mute Audio disattivato
+tip.wifi.off Wi-Fi spento
+tip.wifi.none Wi-Fi: nessuna rete
+months gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre
+menu.insert Inserisci…
+menu.cells Seleziona celle…
+menu.rows Righe e colonne…
+menu.back Torna al testo
+cells.cell Cella
+cells.row Riga
+cells.column Colonna
+cells.table Tutta la tabella
+rows.above Inserisci riga sopra
+rows.below Inserisci riga sotto
+rows.before Inserisci colonna a sinistra
+rows.after Inserisci colonna a destra
+rows.merge Unisci celle
+rows.split Dividi cella
+rows.head Ripeti fino a questa riga in ogni pagina
+rows.drop.row Elimina riga
+rows.drop.column Elimina colonna
+rows.drop.table Elimina tabella
+insert.frame Casella di testo
+insert.note Nota a piè di pagina
+insert.endnote Nota di chiusura
+insert.remark Commento
+insert.top Intestazione
+insert.foot Piè di pagina
+insert.page Numero di pagina
+insert.pages Numero di pagine
+head.drop Togli intestazione
+note.drop Togli nota
+frame.drop Elimina casella
+remark.title Commento
+remark.edit Modifica commento
+remark.drop Togli commento
+remark.done Fatto
+remark.none Il commento va su una parola: metti il cursore su una
+break.here Solo il testo principale può iniziare una nuova pagina
+table.title Tabella
+unit.cm cm
+head.cell Punti per carattere
+head.file Formato del file
+plain.wrap A capo
+plain.lines Numeri di riga
+plain.tab Tabulazione
+plain.ends Fine riga
+plain.theme Tema
+plain.window Finestra
+plain.full Schermo
+plain.none Il testo semplice contiene solo lettere: per formattare e inserire serve un documento DOCX o RTF
+tip.cell Quanti punti occupa un carattere
+tip.wrap Manda a capo le righe lunghe
+tip.lines Mostra i numeri di riga
+tip.tabs Larghezza della tabulazione, in caratteri
+tip.ends Fine riga nel file: CRLF per Windows e DOS, LF per Unix
+wrap.on Le righe lunghe vanno a capo
+wrap.off Le righe lunghe continuano a destra: Shift + rotella
+spot.long Riga {line}, colonna {column}
+spot Riga {line}, col. {column}
+codec.title Un'altra codifica
+codec.ask Se le lettere sono sbagliate, rileggi il file come %. Se sono giuste e il file serve in questa codifica, scrivilo.
+codec.read Rileggi
+codec.write Scrivi
+ends.later I fine riga cambieranno quando salvi il file
+ends.same I fine riga restano come nel file
+paste.none Negli appunti non c'è testo
+saved.sheet Salvato. Ora è un documento e puoi formattarlo
+keys.wheel.plain Dimensione caratteri / di lato
+keys.cell Dimensione normale dei caratteri
+keys.codec Codifica del file
+keys.ends Fine riga

@@ -1,0 +1,17 @@
+[package]
+name = "music"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+os = { path = "../../sdk/rust" }
+
+# «Музыка» обрабатывает каждый отсчёт звука: здесь скорость важнее размера, а проверка переполнения в таких циклах стоит заметно.
+[profile.release.package.music]
+opt-level = 3
+overflow-checks = false
+[profile.release.package.os]
+opt-level = 3
+overflow-checks = false

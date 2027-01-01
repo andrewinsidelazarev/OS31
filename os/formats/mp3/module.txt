@@ -1,0 +1,8 @@
+name mp3
+about MP3: MPEG-1, MPEG-2 и MPEG-2.5, слой III
+kind program
+version 0.1.0
+needs codec.sound 1.0
+memory 4M
+stack 32K
+priority 9

@@ -1,5 +1,5 @@
 /*
- * Интерфейс files, версия 2.2: файлы всех дисков ОС. Даёт служба files.
+ * Интерфейс files, версия 2.8: файлы всех дисков ОС. Даёт служба files.
  *
  * ПУТЬ — UTF-8, начинается с имени тома: /sys/settings.txt, /evo/GAMES/boot.$C. Нуль в конце не нужен: длина
  * известна. «/» — список томов. Точки «.» и «..», двойные и последние черты служба убирает сама. На томах FAT32 и
@@ -8,9 +8,18 @@
  * ТОМА. /sys — диск самой ОС во flash (LittleFS). Остальные появляются, когда дисковый модуль сообщает о своём
  * диске (FILES_ATTACH): первый раздел диска evo — том /evo, второй — /evo-p2. Читаются FAT12, FAT16, FAT32 и exFAT.
  *
+ * ПОЛКИ. Том с признаком FILES_VOLUME_SHELF — не диск: на нём только папки и ссылки на файлы других дисков. Такие тома держит библиотека:
+ * /media, /pictures, /documents, /programs. Программе это всё равно, путь на полке открывается как любой другой. Но тому, кто обходит все
+ * диски, полки надо пропускать: всё, что на них стоит, он и так встретит. Менять полку нельзя: OS_E_READ_ONLY. С версии 2.3.
+ *
+ * АРХИВЫ. Архив — это ещё и папка: /evo/GAMES.ZIP/ELITE/readme.txt открывается, как любой другой путь, а FILES_LIST показывает, что в архиве
+ * лежит. Сам архив при этом остаётся файлом: FILES_STAT говорит «файл», и тот, кто обходит все папки, внутрь не зайдёт.
+ * Менять архив так нельзя: OS_E_READ_ONLY. Кто распаковывает — в inside.h. С версии 2.4.
+ *
  * СВОИ ПАПКИ. У приложения с диска их две, и прав для них не нужно. /app — само приложение: программа, картинки, уровни; только читать.
  * /data — его записи и настройки: и читать, и писать. Папка на диске появляется, когда приложение записывает туда первый файл, а до
- * этого выглядит пустой. Где эти папки на самом деле, решает служба programs (programs.h). Она может сделать копию приложения на диске
+ * этого выглядит пустой. Лежит она рядом с приложением, на том же диске, а у приложений самой ОС — в /sys/data. Где эти папки на самом
+ * деле, решает служба programs (programs.h). Она может сделать копию приложения на диске
  * побыстрее: тогда /app — это копия, а пропала она или диск с ней — снова само приложение; файлы, открытые в тот миг, ответят
  * OS_E_NO_MEDIA, и их надо открыть заново. С версии 2.2.
  *
@@ -38,7 +47,7 @@
 enum {
   FILES_OPEN = 1,     /* in: путь; arg0: FILES_FOR_...            → ret0 номер, ret1–2 размер */
   FILES_CLOSE = 2,    /* arg0: номер */
-  FILES_READ = 3,     /* arg0: номер, arg1–2: смещение; ответ — данные, меньше просимого — конец файла */
+  FILES_READ = 3,     /* arg0: номер, arg1–2: смещение, arg3: режим чтения; ответ — данные, меньше просимого — конец файла */
   FILES_WRITE = 4,    /* arg0: номер, arg1–2: смещение; in: данные → ret0 сколько записано. Между прежним концом файла и
                          смещением — нули */
   FILES_RESIZE = 5,   /* arg0: номер, arg1–2: новый размер. Добавленное — нули */
@@ -65,13 +74,80 @@ enum {
                          arg2: признаки FILES_READ_ONLY, FILES_HIDDEN, FILES_SYSTEM. Файл может быть открыт. Следующая запись в
                          файл поставит время сама. На /sys времени и признаков нет: OS_E_NO_OPERATION. С версии 2.1 */
   FILES_LINK = 20,    /* in: путь новой ссылки, нуль, куда она ведёт — до 1024 байтов. Цели может ещё и не быть. С версии 2.2 */
-  FILES_REAL = 21     /* in: путь; ответ — он же, но пройдены все ссылки. arg0: FILES_ITSELF — что записано в самой ссылке. С версии 2.2 */
+  FILES_REAL = 21,    /* in: путь; ответ — он же, но пройдены все ссылки. arg0: FILES_ITSELF — что записано в самой ссылке. С версии 2.2 */
+  FILES_SHELF = 22,   /* модуль: есть полка (выше). in: имена её томов через нуль, не больше восьми; pass: порт, где модуль отвечает на вызовы shelf.h
+                                                                 → ret0 номер для FILES_DETACH. Нужно право disk.source. С версии 2.3 */
+  FILES_INSIDE = 23,  /* модуль: умею показывать, что внутри файлов. pass: порт, где модуль отвечает на вызовы inside.h → ret0 номер для
+                         FILES_DETACH. Такой модуль один: второму — OS_E_EXISTS. Нужно право disk.source. С версии 2.4 */
+  FILES_AUDIT_START = 24,  /* с 2.5. in: /том, arg0: FILES_AUDIT_FULL, FILES_AUDIT_REPAIR → ret0 номер проверки */
+  FILES_AUDIT_POLL = 25,   /* in: тот же /том, arg0: номер → struct files_audit. Повторять до done */
+  FILES_AUDIT_CANCEL = 26, /* in: тот же /том, arg0: номер. Дождаться done, прежде чем извлекать носитель */
+  FILES_FORMAT_PREPARE = 27, /* с 2.6. in: /том, arg0: FILES_FAT32 или FILES_EXFAT, arg1..3: метка → ret0 билет */
+  FILES_FORMAT_START = 28,   /* in: тот же /том, arg0: билет → ret0 номер. Дождаться done через FILES_AUDIT_POLL */
+  FILES_SMART = 29,          /* in: /том → struct block_smart из block.h для всего диска, право files */
+  FILES_BUSY = 30,           /* с 2.7. in: /том, arg0: 0 или FILES_BUSY_INCLUDE_OPEN → struct files_busy, право files */
+  FILES_GUARD = 31           /* с 2.8. arg0: FILES_GUARD_... — подготовиться к прерыванию работы ОС */
+};
+/* Кто сейчас занял физический диск целиком на время проверки или форматирования.
+ * После отказа начать такую операцию можно передать FILES_BUSY_INCLUDE_OPEN:
+ * если диск не занят целиком, назвать одного из владельцев открытых на нём файлов.
+ * Это касается всех разделов диска. Нет владельца — OS_E_NOT_FOUND. */
+enum { FILES_BUSY_INCLUDE_OPEN = 1 };
+enum { FILES_BUSY_CHECK = 1, FILES_BUSY_REPAIR = 2, FILES_BUSY_SURFACE = 3, FILES_BUSY_FORMAT = 4,
+       FILES_BUSY_READ = 5, FILES_BUSY_WRITE = 6, FILES_BUSY_RESTART = 7, FILES_BUSY_UPDATE = 8,
+       FILES_BUSY_CORE = 9, FILES_BUSY_EVO = 10, FILES_BUSY_WC = 11, FILES_BUSY_SYSTEM = 12 };
+struct files_busy {
+  uint32_t process, operation, permille; /* номер процесса, FILES_BUSY_..., прогресс 0…1000 (0 для открытого файла) */
+  char name[OS_NAME_SIZE];              /* имя модуля клиента с нулём в конце */
+};
+/* Для служб с правом system.update, disk или screen.core. Только STOP требует system.update.
+ * LOOK → struct files_guard, OS_E_NOT_FOUND — препятствий сейчас нет. Снимок ничего не резервирует.
+ * TAKE arg1: причина (FILES_BUSY_RESTART…FILES_BUSY_SYSTEM). OS_E_BUSY — отложить действие.
+ * FILES_BUSY_SYSTEM — любое другое действие, которое может прервать работу системы.
+ * После успешного TAKE новые конфликтующие работы не начнутся до DROP или закрытия связи.
+ * STOP arg1: cookie показанного человеку задания. Запросить отмену только этой проверки.
+ * После отмены дождаться освобождения и снова вызвать TAKE. Запись и форматирование не прерываются. */
+enum { FILES_GUARD_LOOK = 0, FILES_GUARD_TAKE = 1, FILES_GUARD_DROP = 2, FILES_GUARD_STOP = 3 };
+struct files_guard {
+  uint32_t process, operation, permille, cookie, count, can_stop;
+  char name[OS_NAME_SIZE]; /* имя модуля, запустившего работу */
+  char volume[32];         /* имя тома без начальной черты, пусто для самой операции TAKE */
+};
+/* Проверка держит весь физический диск до окончания работы. Если на нём открыты файлы,
+ * START отвечает OS_E_BUSY. Клиент ушёл — проверку останавливаем. Для проверки требуется
+ * files, для исправления ещё и files.write. Сырые секторы клиенту не выдаются. */
+/* Быстрое форматирование требует files, files.write и disk.format. PREPARE не меняет диск.
+ * Метка — до 11 байтов [A-Za-z0-9 _-] без концевых пробелов, остаток из 12 байтов нулевой.
+ * Получить подтверждение пользователя между PREPARE и START. Билет одного клиента на
+ * один том годен 120 с. После START не прерывать запись. За ней следует проверка.
+ * FILES_AUDIT_FORMAT бывает только в отчёте, передавать его в AUDIT_START нельзя. */
+/* SURFACE проверяет чтение всего физического диска, включая остальные разделы.
+ * С 2.7 SURFACE | SAMPLE проверяет до 512 участков по 32 КиБ от начала до конца диска.
+ * Носитель до 16 МиБ читается целиком. В обоих режимах total_sectors — размер диска,
+ * scanned — число проверенных секторов, complete — выполнен весь план, при отмене 0.
+ * Другие флаги с SURFACE несовместимы. SAMPLE без SURFACE недопустим. */
+enum { FILES_AUDIT_FULL = 1, FILES_AUDIT_REPAIR = 2, FILES_AUDIT_FORMAT = 4, FILES_AUDIT_SURFACE = 8, FILES_AUDIT_SAMPLE = 16 };
+struct files_audit {
+  int32_t status;    /* отрицательное — ошибка ОС или OS_E_STOPPED при отмене */
+  uint32_t done, phase, permille; /* 0 подготовка, 1 загрузочная запись, 2 таблицы, 3 дерево, 4 поиск потерь, 5 поверхность, 6 ремонт, 7 конец, 8 форматирование */
+  uint32_t elapsed_ms, read_kb, total_sectors, sector_size, cluster_size;
+  uint32_t clusters, free, bad, lost, cross_links, cycles, broken, sizes, names;
+  uint32_t files, dirs, mismatch, boot_errors, bitmap_errors;
+  uint32_t fsinfo, fsinfo_errors, unreadable, first_bad; /* fsinfo, first_bad — 0xFFFFFFFF, если неизвестны */
+  uint32_t errors, warnings, fixed, system, complete, flags; /* complete — завершён обход метаданных либо план SURFACE */
+  uint32_t first_cluster, dirty, upcase_errors, bytes_lo, bytes_hi, first_issue; /* first_issue от начала тома, иначе 0xFFFFFFFF */
+  uint32_t scanned, retries, max_ms, last_bad; /* с 2.6. Секторов проверено, порций с повтором, мс самой долгой порции, последний сбойный сектор */
 };
 enum { FILES_FOR_READ = 1, FILES_FOR_WRITE = 2, FILES_CREATE = 4, FILES_NEW = 8, FILES_EMPTY = 16 };  /* NEW — файла ещё не должно быть, EMPTY — начать с пустого */
+enum { FILES_OUTSIDE = 64 };  /* в arg0 у OPEN и STAT: только настоящий файл на диске, внутрь архивов не заглядывать. С версии 2.4 */
 enum { FILES_ITSELF = 32 };  /* в arg0 у OPEN, STAT, SET и REAL: последнее имя пути — сама ссылка, а не то, на что она указывает */
 enum { FILES_SET_TIME = 1, FILES_SET_MARKS = 2 };
 enum { FILES_LATER = 1 };  /* не читать диск, пока к нему не обратятся */
 
+/* Режим одного FILES_READ. Ноль — обычное точное чтение с проверками
+   драйвера. FAST разрешает упростить контроль полезных данных. При отсутствии
+   поддержки действует EXACT. Метаданные ФС, запись и проверки не меняются. */
+enum { FILES_READ_EXACT = 0, FILES_READ_FAST = 1 };
 /* Вид — младшие 4 разряда, выше — признаки. */
 enum { FILES_IS_FILE = 1, FILES_IS_FOLDER = 2, FILES_IS_LINK = 3, FILES_KIND = 15, FILES_READ_ONLY = 16, FILES_HIDDEN = 32, FILES_SYSTEM = 64 };
 
@@ -89,8 +165,8 @@ enum {                      /* что с томом */
   FILES_VOLUME_EMPTY = 2,   /* нет носителя или он не отвечает */
   FILES_VOLUME_STRANGE = 3  /* носитель есть, а знакомой файловой системы на нём нет */
 };
-enum { FILES_LITTLEFS = 1, FILES_FAT12 = 2, FILES_FAT16 = 3, FILES_FAT32 = 4, FILES_EXFAT = 5 };
-enum { FILES_VOLUME_READ_ONLY = 1, FILES_VOLUME_REMOVABLE = 2, FILES_VOLUME_SLOW = 4 };  /* SLOW — читает меньше мегабайта в секунду; с версии 2.2 */
+enum { FILES_LITTLEFS = 1, FILES_FAT12 = 2, FILES_FAT16 = 3, FILES_FAT32 = 4, FILES_EXFAT = 5, FILES_SHELVES = 6 /* полка */ };
+enum { FILES_VOLUME_READ_ONLY = 1, FILES_VOLUME_REMOVABLE = 2, FILES_VOLUME_SLOW = 4, FILES_VOLUME_SHELF = 8 };  /* SLOW — читает меньше мегабайта в секунду; с версии 2.2 */
 struct files_volume {
   uint32_t state;           /* FILES_VOLUME_... */
   uint32_t system;          /* файловая система */

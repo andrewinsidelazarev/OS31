@@ -1,0 +1,77 @@
+# Categories and genres of programs, shared by Start and Files: one for a program, many for a folder.
+theme.games Giochi
+theme.media Musica e video
+theme.pictures Immagini
+theme.internet Internet
+theme.documents Documenti
+theme.tools Strumenti
+theme.demo Demo
+theme.other Altri
+one.games Gioco
+one.media Musica e video
+one.pictures Immagini
+one.internet Internet
+one.documents Documenti
+one.tools Strumento
+one.demo Demo
+one.other Programma
+genre.arcade arcade
+genre.adventure avventura
+genre.strategy strategia
+genre.puzzle rompicapo
+genre.racing corse
+genre.role-playing gioco di ruolo
+genre.sport sport
+genre.platformer platform
+genre.shooter sparatutto
+genre.logic logica
+genre.simulator simulatore
+genre.board da tavolo
+genre.player lettore
+genre.music-editor editor musicale
+genre.video-player lettore video
+genre.viewer visore
+genre.graphics-editor editor grafico
+genre.browser browser
+genre.messenger messaggi
+genre.network-tool strumento di rete
+genre.text-editor editor di testo
+genre.spreadsheet foglio di calcolo
+genre.reader lettura
+genre.archiver archiviatore
+genre.file-manager gestore di file
+genre.system di sistema
+genre.programming programmazione
+genre.intro intro
+genre.music-disk disco musicale
+genre.magazine rivista
+genres.arcade Arcade
+genres.adventure Avventure
+genres.strategy Strategici
+genres.puzzle Rompicapo
+genres.racing Corse
+genres.role-playing Giochi di ruolo
+genres.sport Sport
+genres.platformer Platform
+genres.shooter Sparatutto
+genres.logic Logica
+genres.simulator Simulatori
+genres.board Da tavolo
+genres.player Lettori
+genres.music-editor Editor musicali
+genres.video-player Lettori video
+genres.viewer Visori
+genres.graphics-editor Editor grafici
+genres.browser Browser
+genres.messenger Messaggi
+genres.network-tool Strumenti di rete
+genres.text-editor Editor di testo
+genres.spreadsheet Fogli di calcolo
+genres.reader Lettura
+genres.archiver Archiviatori
+genres.file-manager Gestori di file
+genres.system Di sistema
+genres.programming Programmazione
+genres.intro Intro
+genres.music-disk Dischi musicali
+genres.magazine Riviste

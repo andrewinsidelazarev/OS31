@@ -7,3 +7,9 @@ crate-type = ["staticlib"]
 
 [dependencies]
 os = { path = "../../sdk/rust" }
+
+# Обработка пикселей и звука в реальном времени на S31.
+[profile.release.package.screen]
+opt-level = 3
+[profile.release.package.os]
+opt-level = 3

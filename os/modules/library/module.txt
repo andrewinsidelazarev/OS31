@@ -1,0 +1,20 @@
+name library
+about Музыка, картинки, видео, документы и программы всех дисков
+kind service
+version 0.3.0
+provides library 1.4
+needs files 2.3
+needs formats 1.0
+needs music 1.0
+wants settings 1.0
+wants programs 1.4
+right files
+right files.write
+right disk.source
+right system.write
+right programs
+memory 24M
+stack 32K
+priority 4
+start boot
+restart always

@@ -1,0 +1,26 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><script src="rects.js"></script><style>
+body { font: 16px/20px "Liberation Sans"; margin: 8px }
+section { display: grid; border: 1px solid #888; margin: 0 0 10px; width: 600px }
+section > * { background: #cde }
+</style></head><body>
+<section id="s1" style="grid-template-columns:100px 1fr 2fr;gap:10px"><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div></section>
+<section id="s2" style="grid-template-columns:repeat(auto-fill,140px);gap:10px;justify-content:center"><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div></section>
+<section id="s3" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px"><div>1</div><div>2</div></section>
+<section id="s4" style="grid-template-columns:auto auto 1fr"><div>short</div><div>a bit longer</div><div>rest</div><div>longer first</div><div>x</div><div>y</div></section>
+<section id="s5" style="grid-template-areas:'head head' 'menu main' 'foot foot';grid-template-columns:120px 1fr;grid-template-rows:auto 80px 30px"><div style="grid-area:main">main</div><div style="grid-area:head">head</div><div style="grid-area:foot">foot</div><div style="grid-area:menu">menu</div></section>
+<section id="s6" style="grid-template-columns:repeat(4,1fr);grid-auto-rows:40px"><div style="grid-column:1/3">1/3</div><div style="grid-column:span 2">s2</div><div style="grid-row:span 2">r2</div><div style="grid-column:2/-1">2/-1</div><div>a</div><div>b</div></section>
+<section id="s7" style="grid-template-columns:200px 200px;justify-items:center;align-items:end;grid-auto-rows:60px"><div>ce</div><div style="justify-self:end;align-self:start">es</div><div style="justify-self:stretch;align-self:center">sc</div><div style="width:50%;height:50%">50</div></section>
+<section id="s8" style="grid-template-columns:repeat(5,minmax(0,1fr));gap:4px"><div>averyveryverylongword</div><div>2</div><div>3</div><div>4</div><div>5</div></section>
+<section id="s9" style="grid-template-columns:1fr 1fr"><div>averyveryverylongwordthatdoesnotfitintohalfofthegrid</div><div>2</div></section>
+<section id="s10" style="grid-template-columns:min-content max-content fit-content(100px) auto"><div>min content</div><div>max content</div><div>fit content is long</div><div>auto</div></section>
+<section id="s11" style="grid-template-columns:100px 100px;grid-auto-flow:column;grid-auto-columns:50px"><div>1</div><div>2</div><div>3</div></section>
+<section id="s12" style="grid-template-columns:repeat(3,100px);grid-auto-flow:dense"><div style="grid-column:span 2">1</div><div style="grid-column:span 2">2</div><div>3</div><div>4</div></section>
+<section id="s13" style="height:150px;grid-template-rows:auto 1fr auto"><div>head</div><div>main</div><div>foot</div></section>
+<section id="s14" style="grid-template-columns:auto 1fr"><div style="grid-column:1/-1">a wide heading across</div><div>k</div><div>v</div></section>
+<section id="s15" style="grid-template-columns:[a] 100px [b] 100px [c] 100px [d]"><div style="grid-column:b/d">b/d</div><div style="grid-column:a">a</div></section>
+<section id="s16"><div>one</div><div style="margin:10px">margin</div><div style="margin:0 auto">auto</div></section>
+<section id="s17" style="align-content:space-between;height:120px;grid-template-columns:50% 50%"><div>1</div><div>2</div><div>3</div></section>
+<section id="s18" style="grid-template-columns:1fr auto"><div><div style="display:grid;grid-template-columns:1fr 1fr"><span>in</span><span>ner</span></div></div><img width="60" height="40"></section>
+<section id="s19" style="display:inline-grid;width:auto;grid-template-columns:auto auto;gap:5px"><div>in</div><div>line</div></section>
+<section id="s20" style="grid-template-columns:minmax(100px,200px) minmax(50px,1fr) minmax(auto,300px)"><div>1</div><div>2</div><div>3</div></section>
+</body></html>

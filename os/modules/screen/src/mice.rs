@@ -26,8 +26,11 @@ struct Mouse {
 pub struct Mice(Vec<Mouse>);
 
 /// Что сделали мышами: сдвиг в точках экрана, колесо, кнопки, нажатые на всех вместе.
+#[derive(Default)]
 pub struct Move {
     pub by: (i32, i32),
+    /// Мышь назвала место сама, `INPUT_EV_PLACE`: доля экрана, 65536 — весь.
+    pub to: Option<(i32, i32)>,
     pub wheel: i32,
     /// На сколько строк прокрутить.
     pub lines: i32,
@@ -35,7 +38,7 @@ pub struct Move {
 }
 
 impl Mice {
-    /// Событие `INPUT_EV_MOUSE`.
+    /// Событие `INPUT_EV_MOUSE` или `INPUT_EV_PLACE`.
     pub fn moved(&mut self, devices: &Devices, event: &Event, habits: &Habits) -> Move {
         let [number, shift, rest, _] = event.arg;
         let half = |word: u32| i32::from(word as u16 as i16);
@@ -50,12 +53,16 @@ impl Mice {
         let mouse = &mut self.0[i];
         mouse.buttons = rest >> 16 & 0xFF;
         let go = |counts, rest: &mut i32| far(counts, mouse.coarse, habits, rest);
-        let by = (go(half(shift), &mut mouse.rest.0), go(half(shift >> 16), &mut mouse.rest.1));
+        let (by, to) = if event.code == INPUT_EV_PLACE {
+            ((0, 0), Some(((shift & 0xFFFF) as i32, (shift >> 16) as i32)))
+        } else {
+            ((go(half(shift), &mut mouse.rest.0), go(half(shift >> 16), &mut mouse.rest.1)), None)
+        };
         let buttons = self.0.iter().fold(0, |all, mouse| all | mouse.buttons);
         let buttons = if habits.left_hand { buttons & !3 | (buttons & 1) << 1 | buttons >> 1 & 1 } else { buttons };
         let small = |value: i32| value.clamp(-127, 127); // в событии на это по восемь разрядов
         let wheel = if habits.reverse { -half(rest) } else { half(rest) };
-        Move { by, wheel: small(wheel), lines: small(wheel * habits.lines), buttons }
+        Move { by, to, wheel: small(wheel), lines: small(wheel * habits.lines), buttons }
     }
     pub fn detached(&mut self, number: u32) {
         self.0.retain(|mouse| mouse.number != number);

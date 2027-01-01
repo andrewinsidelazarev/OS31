@@ -122,4 +122,8 @@ RunPtr:         dw 0                    ; следующий кусок в RunTa
 RunLeft:        dw 0                    ; секторов осталось в текущем куске
 ReadTries:      db 0
 CrcScratch:     ds 2
-RunTable:       ds RUNS_MAX*6           ; список кусков файла
+        IFDEF RUNS_IN_REQUEST
+RunTable        equ ProtoBuf+3          ; RUN_WC: номер, устройство, число кусков, затем сам список
+        ELSE
+RunTable:       ds RUNS_MAX*6           ; загрузчик строит свой список по FAT
+        ENDIF

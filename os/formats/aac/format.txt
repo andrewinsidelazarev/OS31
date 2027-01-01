@@ -1,0 +1,20 @@
+kind sound
+format aac AAC
+mime audio/aac audio/aacp audio/x-aac audio/x-aacp
+plays live
+names aac adts
+trust name
+starts FF F1
+or
+starts FF F9
+or
+starts FF F0
+or
+starts FF F8
+format m4a M4A
+mime audio/mp4 audio/x-m4a
+names m4a m4b m4r
+trust name
+starts ?? ?? ?? ?? 66 74 79 70 4D 34 41 20
+or
+starts ?? ?? ?? ?? 66 74 79 70 4D 34 42 20

@@ -12,6 +12,7 @@
 #pragma once
 #include "env.hpp"
 #include "files.h"
+#include "guard.hpp"
 #include "links.hpp"
 #include "os.h"
 #include "places.hpp"
@@ -23,11 +24,19 @@ constexpr uint32_t chunk = 32768;
 
 struct Route;                                     // путь вызова (files.cpp): как его назвал клиент и куда он ведёт
 
+struct Wall {                                     // путь упёрся в файл: дальше он, может быть, идёт внутри архива (box.hpp)
+  uint32_t length;                                // сколько букв пути занимает сам файл; 0 — ни во что не упёрлись
+  uint32_t about[3];                              // размер файла, младшая и старшая половина, и когда он изменён
+  int was;                                        // чем ответил диск
+};
+
 struct Job {                                      // вызов клиента, отданный хранилищу
   Job* next;
+  Activity* activity;
   os_request request;                             // code, номер вызова и клиент; нет token — ответа не ждут
   uint64_t round;                                 // в каком круге очереди
   uint32_t part;                                  // какой том диска: 0 — первый
+  uint32_t ticket;                                // только FILES_FORMAT_PREPARE
   uint32_t done;                                  // сколько уже передано
   uint64_t size_before, size_expected;            // для отката, если места не хватило
   bool growing;
@@ -37,21 +46,32 @@ struct Job {                                      // вызов клиента, 
   Route* route;                                   // у вызовов с путём; память принадлежит работе
   const char* path;                               // путь внутри тома: /папка/файл
   const char* second;                             // новое имя при переименовании или текст новой ссылки
+  Wall wall;                                      // у диска: во что упёрся путь
+  Wall box;                                       // у Box: где в пути кончается архив; path здесь — настоящий путь целиком, вместе с томом
   size_t own;                                     // путь, куда пишут, — внутри /data: сколько его букв занимает она сама. На диске её может ещё не быть
 };
 
 constexpr int later = 1;                          // ответит хранилище
+constexpr int not_yet = -1000;                    // open и get: ещё не готово, спросить снова, когда опять дойдёт очередь. Клиенту такое не отвечают
 // Отдать вызов тому диску, куда теперь ведёт путь: later — отдан, иначе — ошибка. Зовут и потоки дисков.
 int dispatch(Route* route);
 // В path (which 0) или second (1) — ссылка с текстом target; end — где кончается её имя. Меняет путь.
 int follow(Route* route, int which, const char* end, const char* target);
+void go_inside(Route* route, const Job& job, int was);  // путь упёрся в файл job.wall: дальше его ищет Box
 void leave_copy(Route* route);                    // копии приложения больше не верить
 const char* seen(const Route* route);             // путь, каким его видит клиент
 void forget(Route* route);
 
+struct FileUser {
+  uint32_t process;
+  char name[OS_NAME_SIZE];
+};
+
 struct File {
   File* next;
+  Activity* activity;
   uint32_t number, client, how;                   // how — FILES_FOR_...
+  FileUser opened_by;
   int row;                                        // в Places
   int dead;                                       // файла больше нет: чем отвечать (OS_E_NO_MEDIA)
   bool dirty;                                     // писали после последнего сохранения
@@ -74,7 +94,7 @@ class Listing {
 
 class Store {
  public:
-  Store(const char* name, uint32_t id, uint32_t owner, Holder holder);
+  Store(const char* name, uint32_t id, uint32_t owner, Holder holder, bool physical = false);
   bool start();                                   // запустить поток
   bool finished() const { return !thread_.alive; }  // поток закончил: хранилище можно освобождать
 
@@ -82,12 +102,13 @@ class Store {
   bool post(Job* job);                            // false — работ от этого клиента в очереди уже слишком много
   void post_leave(uint32_t client);               // клиент ушёл: закрыть его файлы
   void quit();                                    // дальше работать не с чем
-  int part_of(const char* name, size_t length) const;  // evo → 0, evo-p2 → 1; не этот диск → -1
+  virtual int part_of(const char* name, size_t length) const;  // evo → 0, evo-p2 → 1; не этот диск → -1
   uint32_t views(files_volume* to, uint32_t limit);    // что с томами сейчас; диск не трогает
 
   Store* next = nullptr;
   const uint32_t id, owner;                       // номер диска и клиент, который его подключил
   const Holder holder;                            // …и чья это доля дисков
+  const bool physical;                            // носитель, в отличие от полки или представления архива
   const char* name() const { return name_; }
 
  protected:
@@ -96,6 +117,7 @@ class Store {
   virtual void end() = 0;                         // …и заканчивается
   virtual int open(const Job& job, File*& file) = 0;
   virtual int close(File* file) = 0;              // дописать, если жив, и освободить память
+  bool fast_read_ = false;  // только на время одного шага FILES_READ
   virtual int get(File& file, uint64_t at, void* to, uint32_t size) = 0;          // сколько прочитано
   virtual int put(File& file, uint64_t at, const void* from, uint32_t size) = 0;  // сколько записано
   virtual int cut(File& file, uint64_t size) = 0;
@@ -107,11 +129,18 @@ class Store {
   virtual int with_path(const Job& job, uint32_t ret[4], bool& more) = 0;
   virtual void settle() {}                        // после каждой работы: не пропал ли носитель
   virtual uint32_t idle() { return OS_FOREVER; }  // работ нет или пора заняться своим; через сколько мс позвать снова
+  bool waiting() { env::Guard guard(lock_); return first_ || quitting_; }
+  virtual int audit(const Job&, uint32_t*) { return OS_E_NO_OPERATION; }
+  virtual void run_audit() {}
+  bool audit_events(uint32_t client, const files_audit& report);
+  Activity* audit_activity_ = nullptr;
 
   void show(const files_volume* volumes, uint32_t count);  // обновить то, что отдаёт views()
   File* files() const { return files_; }
   int send(const Job& job, Listing& listing, uint32_t ret[4], bool full = false, uint32_t next = 0);  // full — не поместилась запись next
   uint8_t* buffer() const { return buffer_; }
+  virtual const char* link_at(uint32_t part, const char* path);  // куда ведёт ссылка; nullptr — это не ссылка или прочитать её не вышло (blur_)
+  virtual bool inside() const { return false; }   // это Box: ссылок здесь не бывает, а ждать приходится долго
   static constexpr uint32_t volume_limit = 8;
 
  private:
@@ -122,13 +151,13 @@ class Store {
   void push(Job* job);
   Job* take();
   void serve(Job* job);
+  int busy_info(const Job& job, const files_audit* active) const;
   int step(Job& job, uint32_t ret[4], int& status);
   int path_step(Job& job, uint32_t ret[4], int& status);
   int path_work(const Job& job, uint32_t ret[4], bool& more);
   bool make_own(const Job& job);
   int make_link(const Job& job);
   int real(const Job& job);
-  const char* link_at(uint32_t part, const char* path);  // куда ведёт ссылка; nullptr — это не ссылка
   bool find_link(Job& job, int which, bool last, int& status);
   bool find_links(Job& job, int& status);
   int read_step(Job& job, File& file, int& status);
@@ -151,8 +180,11 @@ class Store {
   files_volume views_[volume_limit];
   uint32_t view_count_ = 0;
   File* files_ = nullptr;
+  FileUser auditor_ = {};
   uint8_t* buffer_ = nullptr;                     // chunk байтов: одна порция данных
   struct Scratch { char path[path_limit], link[link_size + 1]; }* scratch_ = nullptr;  // для поиска ссылок
+  int blur_ = 0;                                  // почему link_at не прочитал файл, похожий на ссылку; 0 — прочитал
+  Wall file_ = {};                                // link_at нашёл на этом месте не ссылку, а обычный файл: length — 1
 };
 
 }  // namespace files

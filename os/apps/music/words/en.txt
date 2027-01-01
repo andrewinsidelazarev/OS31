@@ -1,0 +1,163 @@
+title Music
+mood.playing PLAYING
+mood.paused PAUSED
+mood.loading READING THE FILE
+mood.making PREPARING THE SOUND
+mood.tuning CONNECTING
+mood.fetching DOWNLOADING
+mood.error ERROR
+mood.empty NO SONG
+mood.ended THE SONG HAS ENDED
+empty.title Choose a song
+empty.files Open it in Files, or press Ctrl+V
+empty.paste if the files are already copied.
+of of
+out not in the queue
+part song
+reading Reading the file…
+making Preparing the sound…
+tuning Connecting to the station…
+fetching Downloading the song…
+live Live
+queue Queue
+library Library
+queue.empty There are no songs in the queue yet
+library.empty No songs found
+playlists.empty No playlists found
+library.absent The library does not work
+mix Shuffle queue
+clear Clear
+play.all Play all
+add.all Queue all
+add Add to the queue
+search Title, artist, album
+search.clear Clear the search
+looking Scanning…
+tags Reading tags…
+found Found
+songs Songs
+artists Artists
+albums Albums
+playlists Playlists
+folders Folders
+types Extensions
+song.1 song
+song.2 songs
+song.5 songs
+playlist.1 playlist
+playlist.2 playlists
+playlist.5 playlists
+channel.1 channel
+channel.2 channels
+channel.5 channels
+instrument.1 instrument
+instrument.2 instruments
+instrument.5 instruments
+bit.1 bit
+bit.2 bit
+bit.5 bit
+kbps kbps
+khz kHz
+stereo stereo
+mono mono
+point .
+spectrum Spectrum
+spectrum.range 40 Hz – 20 kHz
+levels Channel levels
+fault.disk The disk was removed
+fault.read The disk does not answer
+fault.gone The file is gone
+fault.format The OS does not know this format
+fault.broken The file is damaged
+fault.module The format module failed, not the file
+fault.memory Not enough memory for this song
+fault.list The playlist is empty
+fault.bank No .sf2 in SYSTEM31/SOUNDFONTS
+fault.rom No SOUNDFONTS/YRW801.ROM
+fault.kit No .MWK file beside the song
+fault.net No network
+fault.silent The server does not answer
+fault.nowhere Nothing at this address
+fault.denied The server refuses access
+fault.barred The player may not use the network
+fault.sound The sound of the OS does not work
+again Try again
+output Output
+output.system Same as the whole OS
+output.system.short system
+output.dac VDAC4 DAC
+output.none There are no sound outputs
+cards Evo sound cards
+cards.looking Looking for cards in the Evo…
+cards.needs Song needs
+cards.other This song plays on
+cards.blind installed? Click
+cards.old Needs OS.SPG 0.7 and a reset
+do.play Play
+do.pause Pause
+do.first From the beginning
+do.next Next song
+do.prev Previous song
+do.part.next Next song in the file
+do.part.prev Previous song in the file
+do.shuffle Shuffle
+do.shuffle.off In order
+do.mix Put the songs of the queue in a random order
+do.repeat.all Repeat the whole list
+do.repeat.one Repeat one song
+do.repeat.off Do not repeat
+do.mute Mute
+do.unmute Unmute
+even.on Normalizer on
+even.off Normalizer off
+do.list Show the list
+do.hide Hide the list
+do.up Up
+do.down Down
+do.remove Remove from the queue
+do.paste Paste songs
+do.stop Stop
+do.keys All keys
+key.space Space
+key.right RMB
+k.play Play
+k.pause Pause
+k.first Restart
+k.seek 10 seconds
+k.part Song in the file
+k.list List
+k.hide Hide
+k.output Output
+k.library Library
+k.queue Queue
+k.volume Volume
+k.mute Mute
+k.search Search
+k.wipe Clear
+k.found To the results
+k.find Find a song
+k.move Move
+k.remove Remove
+k.close Close
+k.row Row
+k.choose Choose
+k.cancel Cancel
+h.play Play / pause
+h.seek By 10 seconds
+h.file Change the file
+h.part Song in the file
+h.volume Volume, outside the list
+h.mute Mute
+h.even Normalizer
+h.repeat Repeat
+h.shuffle Shuffle
+h.output Output
+h.list Hide / show
+h.tab Change the tab
+h.find Find a song
+h.row Row of the list
+h.start Play the selected one
+h.remove Remove from the queue
+h.move Move
+h.menu Menu of actions
+h.close Close

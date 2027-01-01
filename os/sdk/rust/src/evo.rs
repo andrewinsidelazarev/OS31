@@ -36,7 +36,7 @@ impl Refusal {
             EVO_E_ORDER => "Evo did not understand the order",
             EVO_E_WAIT => "port wait timed out",
             EVO_E_FULL => "music buffer is full",
-            EVO_E_WC_FILE => "WC file is not usable",
+            EVO_E_WC_FILE => "WC file is damaged or unreadable",
             EVO_E_SD_SILENT => "SD card does not answer",
             EVO_E_SD_ANSWER => "SD card reported an error",
             EVO_E_SD_RANGE => "sector is beyond the end of the card",

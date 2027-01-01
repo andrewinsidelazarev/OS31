@@ -106,11 +106,13 @@ def main() -> None:
     line = line_to(sys.argv[1] if len(sys.argv) > 1 else "COM15")
     print("OS console. F1: commands. Tab: finish a word. Exit: Ctrl+].\r")
     screen = console_mode(SCREEN, 0x0005, 0)                                            # понимать управляющие коды терминала
-    keyboard = console_mode(KEYBOARD, 0, 0x0001)                                        # Ctrl+C — плате, а не этой программе
+    keyboard = console_mode(KEYBOARD, 0, 0x0001)                                        # управляющие клавиши читаем сами
     board = Board(line)
     threading.Thread(target=board.listen, daemon=True).start()
     try:
         while (key := msvcrt.getwch()) != "\x1d":
+            if key == "\x03":                                                          # Ctrl+C остаётся в окне Windows
+                continue
             if key in "\x00\xe0":                                                       # клавиша без буквы — две посылки
                 key = KEYS.get(msvcrt.getwch(), "")
             elif "\ud800" <= key < "\udc00":                                            # редкий знак — тоже две: половины одной буквы

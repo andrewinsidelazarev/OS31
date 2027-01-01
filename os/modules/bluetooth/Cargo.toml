@@ -7,3 +7,11 @@ crate-type = ["staticlib"]
 
 [dependencies]
 os = { path = "../../sdk/rust" }
+
+# Служба сжимает каждый отсчёт звука: здесь скорость важнее размера. Проверки переполнения остаются: служба разбирает то, что пришло из
+# эфира от кого угодно, а сжатие считается в дробных числах, и им эти проверки ничего не стоят.
+[profile.release.package.bluetooth]
+opt-level = 3
+[profile.release.package.os]
+opt-level = 3
+overflow-checks = false

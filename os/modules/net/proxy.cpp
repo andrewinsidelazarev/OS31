@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "firewall.hpp"
 #include "links.hpp"
 #include "lwip/ip_addr.h"
 
@@ -13,6 +14,7 @@ struct Proxy {
   uint16_t port;
   char user[128], password[128];
   char except[1025];                      // куда — напрямую: через пробел
+  ip_addr_t address;                      // какой у него адрес; 0 — ещё не узнавали
 } proxy;
 
 char small(char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -129,7 +131,9 @@ Told take_socks(Tunnel& t, uint8_t byte, uint8_t* say, uint32_t& size, uint32_t&
 }  // namespace
 
 void proxy_configure() {
-  char value[sizeof proxy.host + 8];
+  char value[sizeof proxy.host + 8], host[sizeof proxy.host];
+  const ip_addr_t address = proxy.address;
+  strcpy(host, proxy.host);
   proxy = {};
   read_setting("net.proxy.on", value, sizeof value);
   if (strcmp(value, "yes")) return;
@@ -147,7 +151,19 @@ void proxy_configure() {
   read_setting("net.proxy.user", proxy.user, sizeof proxy.user);
   read_setting("net.proxy.password", proxy.password, sizeof proxy.password);
   read_setting("net.proxy.except", proxy.except, sizeof proxy.except);
+  // Адрес, который уже узнали, помнить дальше: сменить могли совсем другую настройку сети.
+  if (!ip4addr_aton(proxy.host, &proxy.address)) proxy.address = strcmp(host, proxy.host) ? ip_addr_t{} : address;
   proxy.on = true;
+}
+bool proxy_met(const ip_addr_t& address) {
+  const bool news = proxy.address.addr != address.addr;
+  proxy.address = address;
+  return news;
+}
+// Прокси назван именем, а адреса его мы ещё не узнавали: тогда им может быть любой, у кого такой порт. Лучше не пустить лишнего раз: первое же
+// соединение через прокси всё прояснит.
+bool proxy_is(const ip_addr_t& address, uint16_t port) {
+  return proxy.on && port == proxy.port && (!proxy.address.addr || ip4_addr_eq(&proxy.address, &address));
 }
 const char* proxy_host() { return proxy.host; }
 uint16_t proxy_port() { return proxy.port; }
@@ -155,8 +171,7 @@ uint16_t proxy_port() { return proxy.port; }
 bool proxy_for(const char* host) {
   if (!proxy.on) return false;
   ip_addr_t ip;
-  if (ip4addr_aton(host, &ip)) { if (links_near(ip)) return false; }
-  else if (!strchr(host, '.') || named(host, "local", "local" + 5)) return false;  // «nas», «printer.local» — компьютеры этой же сети
+  if (ip4addr_aton(host, &ip) ? firewall_home(ip) : firewall_wanted(host) == NET_ACCESS_HOME) return false;  // что такое «дома», решает firewall
   for (const char* mask = proxy.except; *mask; ) {
     const char* const end = mask + strcspn(mask, " ,;\n");
     if (end != mask && named(host, mask, end)) return false;

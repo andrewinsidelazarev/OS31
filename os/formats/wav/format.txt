@@ -1,0 +1,9 @@
+kind sound
+format wav WAV
+mime audio/wav
+names wav wave
+starts 52 49 46 46 ?? ?? ?? ?? 57 41 56 45
+format aiff AIFF
+mime audio/aiff
+names aif aiff aifc
+starts 46 4F 52 4D ?? ?? ?? ?? 41 49 46 ??

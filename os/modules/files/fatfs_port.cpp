@@ -40,18 +40,25 @@ extern "C" DRESULT disk_read(BYTE number, BYTE* to, LBA_t sector, UINT count) {
   return s.disk->read(s.start + sector, 0, to, count * s.block_size) == OS_OK ? RES_OK : RES_ERROR;
 }
 extern "C" DRESULT disk_write(BYTE number, const BYTE* from, LBA_t sector, UINT count) {
-  const Slice& s = slices[number];
+  Slice& s = slices[number];
   if (!s.writable) return RES_WRPRT;
-  if (!inside(sector, count, s.writable)) return RES_PARERR;
+  if (!count || !inside(sector, count, s.writable)) return RES_PARERR;
   const bool ok = s.disk->write(s.start + sector, 0, from, count * s.block_size) == OS_OK;
   s.cache->written(s.start + sector, count, ok ? from : nullptr);
+  if (ok && s.progress) {
+    s.written += count;
+    const uint32_t done = s.total ? static_cast<uint32_t>(uint64_t(s.written) * 1000 / s.total) : 0;
+    s.progress(s.context, done);
+  }
   return ok ? RES_OK : RES_ERROR;
 }
 extern "C" DRESULT disk_ioctl(BYTE number, BYTE command, void* data) {
-  const Slice& s = slices[number];
+  Slice& s = slices[number];
   switch (command) {
     case CTRL_SYNC: return !s.writable || s.disk->sync() == OS_OK ? RES_OK : RES_ERROR;
     case GET_SECTOR_COUNT: *static_cast<LBA_t*>(data) = s.writable; return RES_OK;
+    case FF_GET_SLICE_START: *static_cast<LBA_t*>(data) = s.start; return RES_OK;
+    case FF_FORMAT_LEFT: s.total = s.written + *static_cast<const DWORD*>(data); return RES_OK;
     case GET_SECTOR_SIZE: *static_cast<WORD*>(data) = static_cast<WORD>(s.block_size); return RES_OK;
     case GET_BLOCK_SIZE: *static_cast<DWORD*>(data) = 1; return RES_OK;
   }

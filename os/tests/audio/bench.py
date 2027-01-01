@@ -103,7 +103,7 @@ class Person(Player):
         out = []
         for row in struct.iter_unpack("<IBBBBII48s", data):
             number, kind, flags, volume, _, rate, missed, name = row
-            out.append(dict(number=number, kind=kind, current=bool(flags & A["CURRENT"]), chosen=bool(flags & A["CHOSEN"]), muted=bool(flags & A["MUTED"]), volume=volume, rate=rate,
+            out.append(dict(number=number, kind=kind, current=bool(flags & A["CURRENT"]), heard=bool(flags & A["HEARD"]), chosen=bool(flags & A["CHOSEN"]), muted=bool(flags & A["MUTED"]), volume=volume, rate=rate,
                             missed=missed, name=name.split(b"\0")[0].decode()))
         assert len(out) == ret[0]
         return out
@@ -113,9 +113,9 @@ class Person(Player):
         size = 24 + ABI["OS_NAME_SIZE"] + 48
         out = []
         for at in range(0, len(data), size):
-            number, process, rate, missed, kind, state, level, program = struct.unpack_from("<IIIIHBBB", data, at)
+            number, process, rate, missed, kind, state, level, program, even = struct.unpack_from("<IIIIHBBBb", data, at)
             names = data[at + 24:at + size]
-            out.append(dict(number=number, process=process, rate=rate, missed=missed, kind=kind, state=state, level=level, program=program,
+            out.append(dict(number=number, process=process, rate=rate, missed=missed, kind=kind, state=state, level=level, program=program, even=even,
                             name=names[:ABI["OS_NAME_SIZE"]].split(b"\0")[0].decode(), title=names[ABI["OS_NAME_SIZE"]:].split(b"\0")[0].decode()))
         return out
 

@@ -17,6 +17,8 @@ use os::{
     time::{Clock, Date},
 };
 
+#[path = "../../common/moving.rs"]
+mod moving;
 mod names;
 #[path = "../../common/share.rs"]
 mod share;
@@ -57,6 +59,8 @@ impl From<Error> for Over {
 
 pub struct Session<'a> {
     guest: &'a share::Guest,
+    /// Что сейчас передаём — для виджета на экране.
+    moving: moving::Moving,
     input: Vec<u8>,
     names: Names,
     user: String,
@@ -75,7 +79,20 @@ pub struct Session<'a> {
 impl<'a> Session<'a> {
     fn new(guest: &'a share::Guest) -> Self {
         let (input, names, user, folder) = (Vec::new(), Names::default(), String::new(), "/".into());
-        Session { guest, input, names, user, inside: false, mistakes: 0, folder, data: transfer::Way::None, from: 0, old: None, clock: Clock::open().ok() }
+        Session {
+            guest,
+            moving: moving::Moving::default(),
+            input,
+            names,
+            user,
+            inside: false,
+            mistakes: 0,
+            folder,
+            data: transfer::Way::None,
+            from: 0,
+            old: None,
+            clock: Clock::open().ok(),
+        }
     }
 
     fn run(mut self) {
@@ -303,7 +320,11 @@ impl<'a> Session<'a> {
             "RNTO" => {
                 let target = path(self);
                 let Some(old) = old else { return self.say("503 RNFR first") };
-                let done = self.may_write(&target).and_then(|()| self.guest.files.rename(&old, &target));
+                // Ярлык поверх своего же файла не кладём: файла бы не стало.
+                let done = self.may_write(&target).and_then(|()| {
+                    let files = self.guest.files;
+                    if files.leads_to(&old, &target) { Err(Error::EXISTS) } else { files.rename(&old, &target) }
+                });
                 self.result(done, "250 Renamed")
             }
             "STAT" => {
@@ -366,10 +387,19 @@ impl<'a> Session<'a> {
 
     // ---- Файлы ----
 
+    /// Можно ли отдать это гостю. Дисков библиотеки — `/media`, `/pictures`, `/documents`, `/programs` — для сети нет вовсе: ни в
+    /// списке, ни по имени (решение пользователя 29.12.2026). Это не диски, а результат поиска: ссылки на файлы, которые лежат на
+    /// других дисках, и те по сети видны целиком. Через библиотеку вышла бы путаница: в «Картинки» положили бы не картинку — и куда
+    /// она делась?
+    fn given(&self, path: &str) -> Result {
+        if self.guest.files.on_shelf(path) { Err(Error::NOT_FOUND) } else { Ok(()) }
+    }
     fn info(&self, path: &str) -> Result<Info> {
+        self.given(path)?;
         self.guest.files.info(path)
     }
     fn may_write(&self, path: &str) -> Result {
+        self.given(path)?;
         let volume = volume_of(path);
         let inside = path.len() > volume.len() + 1;
         if inside && !share::is_system(volume) { Ok(()) } else { Err(Error::READ_ONLY) }

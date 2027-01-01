@@ -62,6 +62,7 @@ impl Trouble {
             EVORUN_E_NO_EVO => "ZX Evolution is not connected".into(),
             EVORUN_E_OLD_AGENT => "OS.SPG on the disk of the Evo is too old; version 0.3 or newer is needed".into(),
             EVORUN_E_ORDER => Refusal(self.detail).text().into(),
+            EVORUN_E_DISK => "the last writes to a disk of the Evo could not be saved, so the Evo stays with the OS; the journal names the disk".into(),
             EVORUN_E_FILE => format!("the file cannot be read: {}", self.error),
             _ if self.error == Error::BUSY => "another program is being loaded".into(),
             _ => format!("{}", self.error),
@@ -79,8 +80,9 @@ impl Evorun {
         self.0.read(Call::new(EVORUN_LOOK).send(path.as_bytes()))
     }
     /// Запустить. Возвращается, когда Evo уже отдана программе; полная дискета грузится несколько секунд.
-    pub fn start(&self, path: &str, choice: Choice) -> Result<(), Trouble> {
-        let (status, answer) = self.0.attempt(Call::new(EVORUN_START).args([choice.packed(), 0, 0, 0]).send(path.as_bytes()));
+    /// `sure` — запустить, даже если последнее записанное на диски Evo не сохранилось (`EVORUN_E_DISK`).
+    pub fn start(&self, path: &str, choice: Choice, sure: bool) -> Result<(), Trouble> {
+        let (status, answer) = self.0.attempt(Call::new(EVORUN_START).args([choice.packed(), sure.into(), 0, 0]).send(path.as_bytes()));
         status.map(drop).map_err(|error| Trouble { error, why: answer.ret[0], detail: answer.ret[1] })
     }
     /// Сколько уже загружено и сколько всего, КБ. Ничего не загружается — `None`.

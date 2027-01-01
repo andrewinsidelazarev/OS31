@@ -44,14 +44,18 @@ int net_call(uint32_t code, uint32_t socket, uint32_t arg1, uint32_t arg2, const
 }
 
 // Для Mbed TLS: что она отдаёт в сеть и что из неё берёт. Ждать здесь нельзя, поэтому срок у net — ноль.
+// Причину отказа сети помним целиком, вместе с подробностью (ret1): программа должна узнать её и посреди разговора.
+int net_refused(Connection& c, int status, const uint32_t ret[4]) {
+  c.net_error = status == OS_E_IO ? ret[0] : static_cast<uint32_t>(NET_E_LOST);
+  c.net_detail = status == OS_E_IO ? ret[1] : 0;
+  return MBEDTLS_ERR_SSL_CONN_EOF;
+}
 int put(void* context, const unsigned char* data, size_t size) {
   Connection& c = *static_cast<Connection*>(context);
   uint32_t ret[4];
   const int status = net_call(NET_SEND, c.socket, 0, 0, data, size, nullptr, 0, ret);
   if (status == OS_OK) return ret[0];
-  if (status == OS_E_TIMEOUT) return MBEDTLS_ERR_SSL_WANT_WRITE;
-  c.net_error = status == OS_E_IO ? ret[0] : static_cast<uint32_t>(NET_E_LOST);
-  return MBEDTLS_ERR_SSL_CONN_EOF;
+  return status == OS_E_TIMEOUT ? MBEDTLS_ERR_SSL_WANT_WRITE : net_refused(c, status, ret);
 }
 int get(void* context, unsigned char* data, size_t size) {
   Connection& c = *static_cast<Connection*>(context);
@@ -59,7 +63,7 @@ int get(void* context, unsigned char* data, size_t size) {
     uint32_t ret[4];
     const int status = net_call(NET_RECEIVE, c.socket, 0, 0, nullptr, 0, c.wire, wire_size, ret);
     if (status == OS_E_TIMEOUT) { c.drained = true; return MBEDTLS_ERR_SSL_WANT_READ; }
-    if (status != OS_OK) { c.net_error = status == OS_E_IO ? ret[0] : static_cast<uint32_t>(NET_E_LOST); return MBEDTLS_ERR_SSL_CONN_EOF; }
+    if (status != OS_OK) return net_refused(c, status, ret);
     if (!ret[0]) return 0;
     c.wire_at = 0;
     c.wire_size = ret[0];
@@ -73,9 +77,11 @@ int get(void* context, unsigned char* data, size_t size) {
 // ---- Прежние разговоры ----
 
 // Сервер даёт билет: с ним следующее соединение обходится без сертификатов и вдвое меньшим числом посылок. Билет — для
-// того же имени и порта; TLS 1.3 просит не показывать его дважды, поэтому взятый из памяти сразу забывается.
+// того же имени и порта; TLS 1.3 просит не показывать его дважды, поэтому взятый из памяти сразу забывается. Чужим билетом программа не
+// воспользуется: сервер узнал бы в ней другую, а она — куда та ходила.
 struct Session {
   char name[sizeof Connection::name];
+  char owner[OS_NAME_SIZE];
   uint16_t port;
   bool used;
   uint32_t age;                           // чем больше, тем новее
@@ -85,6 +91,7 @@ struct Session {
 } sessions[session_limit];
 uint32_t session_age;
 
+bool same_talk(const Session& s, const Connection& c) { return s.port == c.port && !strcmp(s.name, c.name) && !strcmp(s.owner, c.whose); }
 void drop_session(Session& s) {
   if (!s.used) return;
   mbedtls_ssl_session_free(&s.session);
@@ -93,7 +100,7 @@ void drop_session(Session& s) {
 }
 void keep_session(Connection& c) {
   Session* place = nullptr;
-  for (Session& s : sessions) if (s.used && s.port == c.port && !strcmp(s.name, c.name)) place = &s;
+  for (Session& s : sessions) if (s.used && same_talk(s, c)) place = &s;
   if (!place) for (Session& s : sessions) if (!s.used) place = &s;
   if (!place) { place = sessions; for (Session& s : sessions) if (s.age < place->age) place = &s; }
   drop_session(*place);
@@ -105,12 +112,13 @@ void keep_session(Connection& c) {
   place->shown = shown;
   place->shown_size = c.shown_size;
   strcpy(place->name, c.name);
+  strcpy(place->owner, c.whose);
   place->port = c.port;
   place->age = ++session_age;
 }
 void use_session(Connection& c) {
   for (Session& s : sessions) {
-    if (!s.used || s.port != c.port || strcmp(s.name, c.name)) continue;
+    if (!s.used || !same_talk(s, c)) continue;
     if (!mbedtls_ssl_set_session(&c.ssl, &s.session)) {
       free(c.shown);
       c.shown = s.shown; c.shown_size = s.shown_size;
@@ -158,9 +166,9 @@ void break_off(Connection& c, const Answer& error) {
   c.flight = 0;
 }
 
-Answer open_socket(uint32_t& socket) {
+Answer open_socket(uint32_t& socket, const char* whose) {
   uint32_t ret[4];
-  const int status = net_call(NET_OPEN, NET_TCP, 0, 0, nullptr, 0, nullptr, 0, ret);
+  const int status = net_call(NET_OPEN, NET_TCP, 0, 0, whose, strlen(whose), nullptr, 0, ret);
   if (status != OS_OK) return status == OS_E_IO ? refused(ret[0]) : failed(status);
   socket = ret[0];
   net_call(NET_WATCH, socket, NET_CAN_RECEIVE | NET_CAN_SEND, 0, nullptr, 0, nullptr, 0, ret, events);
@@ -180,11 +188,11 @@ void redial(Connection& c) {
   mbedtls_ssl_free(&c.ssl);
   c.has_ssl = c.offered = false;
   c.plainly = true;
-  c.net_error = c.wire_at = c.wire_size = c.shown_size = 0;
+  c.net_error = c.net_detail = c.wire_at = c.wire_size = c.shown_size = 0;
   free(c.shown);
   c.shown = nullptr;
   close_socket(c);
-  if (const Answer opened = open_socket(c.socket); opened.status != OS_OK) { break_off(c, opened); return; }
+  if (const Answer opened = open_socket(c.socket, c.whose); opened.status != OS_OK) { break_off(c, opened); return; }
   c.stage = Stage::Dialing;
   c.has_deadline = false;
   dial(c);
@@ -202,7 +210,7 @@ void fail(Connection& c, int code) {      // код ошибки Mbed TLS — в
   if (shaking && !net_lost && (c.offered || widen(c, code))) { redial(c); return; }
   uint32_t why, more = 0;
   if (code == MBEDTLS_ERR_SSL_ALLOC_FAILED || code == MBEDTLS_ERR_X509_ALLOC_FAILED) { break_off(c, failed(OS_E_NO_MEMORY)); return; }
-  if (c.net_error) why = c.net_error;
+  if (c.net_error) { why = c.net_error; more = c.net_detail; }
   else switch (code) {
     case MBEDTLS_ERR_X509_CERT_VERIFY_FAILED: why = c.judged && c.verdict ? c.verdict : static_cast<uint32_t>(TLS_E_BAD_CERTIFICATE); break;
     case MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE: {
@@ -415,14 +423,15 @@ static bool make_room(Holder holder) {
   }
 }
 
-Answer connection_open(uint32_t client, Holder holder) {
+Answer connection_open(uint32_t client, Holder holder, const char* whose) {
   if (!make_room(holder)) return failed(OS_E_FULL);
   Connection* const c = static_cast<Connection*>(calloc(1, sizeof(Connection)));
   if (!c) return failed(OS_E_NO_MEMORY);
-  Answer opened = open_socket(c->socket);
+  strncpy(c->whose, whose, sizeof c->whose - 1);
+  Answer opened = open_socket(c->socket, c->whose);
   if (net_lost) {                         // новая служба net о прежних сокетах не знает, а новый даст
     lose_all();
-    opened = open_socket(c->socket);
+    opened = open_socket(c->socket, c->whose);
   }
   if (opened.status != OS_OK) { free(c); return opened; }
   while (!next_id || connections_find(next_id, 0)) ++next_id;

@@ -12,7 +12,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OS = HERE.parent
-SETS = (OS.parent / "design/commander/cmd_icons.c", OS.parent / "design/export/os_icons.c")
+SETS = (OS.parent / "design/commander/cmd_icons.c", OS.parent / "design/export/os_icons.c", OS.parent / "design/export/text_icons.c",
+        OS.parent / "design/export/app_icons.c")
 SCALE = 64
 POINTERS = ("pointer", "hand", "busy")                      # их рисует сама служба screen
 PAIRS = {"MOVE": 1, "LINE": 1, "QUAD": 2, "CUBIC": 3}
@@ -27,7 +28,19 @@ def load() -> dict:
         icons |= found
     for name, source, axis in (("left", "right", 0), ("up", "down", 1)):    # стрелки в другую сторону — те же, отражённые
         icons[name] = [(mirror(numbers, axis), *rest) for numbers, *rest in icons[source]]
+    # Стрелки «приходит» и «уходит» — та же «Назад», повёрнутая на четверть оборота.
+    for name, turn in (("arrive", lambda x, y: (y, 24 * SCALE - x)), ("depart", lambda x, y: (24 * SCALE - y, x))):
+        icons[name] = [(turned(numbers, turn), *rest) for numbers, *rest in icons["back"]]
     return icons
+
+
+def turned(numbers: list, turn) -> list:
+    out, at = [], 0
+    while at < len(numbers):
+        op, *points = numbers[at:at + 1 + 2 * list(PAIRS.values())[numbers[at]]]
+        out += [op, *(v for x, y in zip(points[::2], points[1::2]) for v in turn(x, y))]
+        at += 1 + len(points)
+    return out
 
 
 def read(text: str) -> dict:
@@ -82,8 +95,16 @@ def main() -> None:
         if name in POINTERS:
             continue
         out.append(icon(name, parts))
-    names = "".join(f'        "{name}" => {name.upper()},\n' for name in icons if name not in POINTERS)
-    out.append(f"\n/// Значок по имени маленькими буквами.\npub fn named(name: &str) -> Option<Icon> {{\n    Some(match name {{\n{names}        _ => return None,\n    }})\n}}\n")
+    known = [name for name in icons if name not in POINTERS]
+    names = "".join(f'    ("{name}", {name.upper()}),\n' for name in known)
+    out.append(f"\nstatic ALL: [(&str, Icon); {len(known)}] = [\n{names}];\n"
+               "/// Значок по имени маленькими буквами.\npub fn named(name: &str) -> Option<Icon> {\n    ALL.iter().find(|one| one.0 == name).map(|one| one.1)\n}\n"
+               "/// Под каким именем этот рисунок известен.\npub fn name_of(icon: Icon) -> Option<&'static str> {\n    ALL.iter().find(|one| core::ptr::eq(one.1, icon)).map(|one| one.0)\n}\n")
+    # Самым мелким — рисунок попроще: в 16–20 точках лишние кнопки и меридианы слились бы.
+    small = "".join(f"        ({name.removesuffix('_small').upper()}, {name.upper()}),\n" for name in known if name.endswith("_small"))
+    count = sum(name.endswith("_small") for name in known)
+    out.append(f"/// Тот же значок для размера `size`: до 20 точек у некоторых рисунок проще.\npub fn sized(icon: Icon, size: i32) -> Icon {{\n    static SMALL: [(Icon, Icon); {count}] = [\n{small}    ];\n"
+               "    SMALL.iter().find(|one| size <= 20 && core::ptr::eq(one.0, icon)).map_or(icon, |one| one.1)\n}\n")
     (OS / "sdk/rust/src/icons.rs").write_text("".join(out), encoding="utf-8", newline="\n")
     print(f"значков {len(icons)}, самый длинный контур — {max(len(p[0]) for parts in icons.values() for p in parts)} чисел")
 

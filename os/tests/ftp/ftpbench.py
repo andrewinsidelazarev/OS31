@@ -13,8 +13,8 @@ from sharebench import (ABI, F, NOW, PASSWORD, USER, Module, ShareTest, advance,
 class Raw:
     """Одно управляющее соединение, строка за строкой."""
 
-    def __init__(self, port: int, login: bool = True, user: str = USER, password: str = PASSWORD) -> None:
-        self.socket = socket.create_connection(("127.0.0.1", port), timeout=30)
+    def __init__(self, port: int, login: bool = True, user: str = USER, password: str = PASSWORD, source: str = "127.0.0.1") -> None:
+        self.socket = socket.create_connection(("127.0.0.1", port), timeout=30, source_address=(source, 0))
         self.file = self.socket.makefile("rb")
         self.hello = self.answer()
         if login:

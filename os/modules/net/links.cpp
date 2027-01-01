@@ -8,6 +8,7 @@
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/priv/tcp_priv.h"
+#include "lwip/prot/dhcp.h"
 #include "lwip/sys.h"
 #include "netif/ethernet.h"
 #include "os.h"
@@ -29,6 +30,7 @@ struct Link {
   bool full, starved;                     // адаптер занят, ждём LINK_ROOM; TCP из-за этого остановился
   uint32_t full_at;
   bool fixed;                             // адрес задан настройками
+  bool bound;                             // адрес подтверждён сервером DHCP
   Address address;
   uint8_t* queue;                         // пачка на отправку
   uint32_t queued;
@@ -177,11 +179,22 @@ void choose_main() {
   netif_set_default(nullptr);
 }
 
+// Серверы имён от DHCP lwIP пишет в таблицу, общую для всех адаптеров. Запомнить их за тем, кому они пришли.
+void keep_servers(Link& link) {
+  if (!link.fixed) for (int i = 0; i < DNS_MAX_SERVERS; ++i) link.address.dns[i] = *dns_getserver(i);
+  changed = true;
+}
+// Сервер DHCP подтвердил адрес, а адрес прежний: о таком lwIP не говорит. Сеть же могла стать другой, и серверы имён в ней — свои.
+void notice_lease(Link& link) {
+  const dhcp* const lease = netif_dhcp_data(&link.card);
+  const bool bound = lease && lease->state == DHCP_STATE_BOUND;
+  if (bound && !link.bound) keep_servers(link);
+  link.bound = bound;
+}
 // lwIP зовёт при каждой перемене адреса. Серверы имён от DHCP к этому времени уже записаны в общую таблицу.
 void on_address(netif* card) {
   Link& link = *static_cast<Link*>(card->state);
-  if (!link.fixed) for (int i = 0; i < DNS_MAX_SERVERS; ++i) link.address.dns[i] = *dns_getserver(i);
-  changed = true;
+  keep_servers(link);
   if (!online(link)) return;
   char text[IP4ADDR_STRLEN_MAX];
   os_print(OS_LOG_INFO, "%s: address %s", link.interface_name, ip4addr_ntoa_r(netif_ip4_addr(card), text, sizeof text));
@@ -272,6 +285,7 @@ bool links_take() {
   bool more = false;
   for (Link& link : links) {
     if (link.more) take(link);
+    if (link.present) notice_lease(link);
     more |= link.more;
   }
   if (changed) choose_main();
@@ -300,6 +314,14 @@ bool links_online() {
 bool links_near(const ip_addr_t& address) {
   if (ip_addr_isloopback(&address)) return true;
   for (const Link& link : links) if (online(link) && ip4_addr_net_eq(&address, netif_ip4_addr(&link.card), netif_ip4_netmask(&link.card))) return true;
+  return false;
+}
+// Соседи по нашей сети. Маску адаптеру называет сервер DHCP; назови он слишком короткую, соседями стал бы целый интернет, а им разрешено больше.
+bool links_beside(const ip_addr_t& address) {
+  for (const Link& link : links) {
+    if (!online(link) || lwip_ntohl(ip4_addr_get_u32(netif_ip4_netmask(&link.card))) < 0xFFFF0000) continue;
+    if (ip4_addr_net_eq(&address, netif_ip4_addr(&link.card), netif_ip4_netmask(&link.card))) return true;
+  }
   return false;
 }
 bool links_reach(const ip_addr_t& address) {

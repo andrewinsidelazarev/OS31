@@ -39,11 +39,16 @@ impl Rect {
     pub fn moved(&self, dx: i32, dy: i32) -> Rect {
         Rect::new(self.x0 + dx, self.y0 + dy, self.x1 + dx, self.y1 + dy)
     }
-    fn area(&self) -> i32 {
+    /// Всё, кроме `hole`, которое лежит внутри: выше него, ниже, слева и справа. Бывают и пустые.
+    pub fn around(&self, hole: &Rect) -> [Rect; 4] {
+        let row = Rect { y0: hole.y0, y1: hole.y1, ..*self };
+        [Rect { y1: hole.y0, ..*self }, Rect { y0: hole.y1, ..*self }, Rect { x1: hole.x0, ..row }, Rect { x0: hole.x1, ..row }]
+    }
+    pub fn area(&self) -> i32 {
         self.width() * self.height()
     }
     /// Наименьший, где поместятся оба.
-    fn with(&self, other: &Rect) -> Rect {
+    pub fn with(&self, other: &Rect) -> Rect {
         Rect::new(self.x0.min(other.x0), self.y0.min(other.y0), self.x1.max(other.x1), self.y1.max(other.y1))
     }
 }

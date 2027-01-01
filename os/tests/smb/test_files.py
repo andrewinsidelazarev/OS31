@@ -7,10 +7,27 @@ import unittest
 
 from smbbench import ABI, F, NOW, SmbTest, advance, host, images, text_time
 from smbclient import (ALL, CLOSE, CREATE, DELETE_ON_CLOSE, ECHO, FILE, FLUSH, FOLDER, LIST, NEW, OPEN, OPEN_IF, OVERWRITE, OVERWRITE_IF, QUERY, R, READ, RW, SAME, SET, W, Smb, Status, wide)
+from winnet import N
 
 TRD = bytes(range(256)) * 2000
 NOT_FOUND, NO_PATH, EXISTS, SHARING, DENIED, IS_FOLDER, NOT_FOLDER, BAD_NAME = 0xC0000034, 0xC000003A, 0xC0000035, 0xC0000043, 0xC0000022, 0xC00000BA, 0xC0000103, 0xC0000033
 ADDED, REMOVED, MODIFIED, OLD, NEW_NAME = 1, 2, 3, 4, 5
+
+
+class TaleTest(SmbTest):
+    """О том, что он передаёт, сервер рассказывает службе net: из этого оболочка рисует виджет."""
+
+    def test_there_and_back(self) -> None:
+        body, client = random.Random(1).randbytes(1500000), self.client()
+        self.net.slow = 0.05
+        client.put_file("Песни.wav", body, step=65536, announce=True)                   # Проводник сразу говорит, сколько будет всего
+        there, self.net.tales = self.net.tales, []
+        self.assertEqual(client.get_file("Песни.wav", step=65536), body)
+        self.net.slow = 0
+        for tales, way in ((there, "COMES"), (self.net.tales, "GOES")):
+            self.assertEqual({(tale["number"], tale["name"], tale["way"], tale["total"], tale["peer"]) for tale in tales},
+                             {(tales[0]["number"], "Песни.wav", N[way], len(body), "127.0.0.1")})
+            self.assertEqual((tales[0]["state"], tales[-1]["state"], tales[-1]["done"]), (N["FLOW_RUNS"], N["FLOW_DONE"], len(body)))
 
 
 class OpenTest(SmbTest):
@@ -82,6 +99,19 @@ class OpenTest(SmbTest):
         self.assertEqual({number}, {struct.unpack("<Q", client.query(file, 1, 6))[0], client.list("")["ЧИТАЙ.TXT"]["number"]})
         client.create("ЧИТАЙ.TXT", 0x2000000)
         self.assertEqual(client.extra, {})
+
+    def test_extra_questions_in_a_circle(self) -> None:
+        """Попутные вопросы идут цепочкой, и каждый говорит, где следующий. Гость назвал место не кратное восьми или за концом — цепочка кончилась."""
+        client = self.client()
+        for step in (1, 7, 20, 0xFFFFFFF8, 0x7FFFFFF8, 4096):
+            body = bytearray(client.create_body("ЧИТАЙ.TXT", R, contexts=((b"MxAc", b""), (b"QFid", b""))))
+            at = body.index(b"MxAc") - 16
+            struct.pack_into("<I", body, at, step)
+            try:
+                client.ask(CREATE, bytes(body))
+            except Status:
+                pass
+            client.ask(ECHO, b"\4\0\0\0")                                              # служба жива и отвечает
 
     def test_too_many(self) -> None:
         client = self.client()
@@ -282,7 +312,12 @@ class FolderTest(SmbTest):
         file = client.create("ссылка", 0x110080 | RW)
         client.rename(file, "Пусто\\вторая")
         client.end(file)
-        for name in ("Пусто\\вторая", "Пусто\\игры"):
+        self.app.link("/evo/Пусто/ЧИТАЙ.TXT", "/evo/ЧИТАЙ.TXT")
+        file = client.create("Пусто\\ЧИТАЙ.TXT", 0x110080 | RW)
+        self.refused(DENIED, client.rename, file, "ЧИТАЙ.TXT", True)                    # ярлык поверх своего файла: файла бы не стало
+        client.end(file)
+        self.assertEqual(self.app.get("/evo/ЧИТАЙ.TXT"), b"abc\r\n")
+        for name in ("Пусто\\вторая", "Пусто\\игры", "Пусто\\ЧИТАЙ.TXT"):
             client.remove(name)
         client.remove("Пусто", FOLDER)
         self.assertEqual(set(self.app.list("/evo/ИГРЫ")), set(self.tree["ИГРЫ"]))

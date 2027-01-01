@@ -1,0 +1,21 @@
+[package]
+name = "opn"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+os = { path = "../../sdk/rust" }
+
+# Микросхема делает полсотни тысяч отсчётов в секунду, и в каждом — до тридцати шести операторов: здесь важнее скорость, чем размер.
+# Переполнения ловят проверки на ПК, где они включены.
+[profile.release.package.opn]
+opt-level = 3
+overflow-checks = false
+
+# Чтение байтов файла и круг игры лежат в библиотеке os (os::codec), а работают они над каждым байтом:
+# им нужна та же быстрая сборка. Без этой строки они собрались бы «на размер» и с проверками переполнения.
+[profile.release.package.os]
+opt-level = 3
+overflow-checks = false

@@ -3,6 +3,7 @@ import importlib.util
 import math
 import struct
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE)]
 
 from bench import B, E, I, BluetoothTest, Module, OsError, User, advance, word          # noqa: E402
+import host                                                                             # noqa: E402
 from host import ABI, Service                                                          # noqa: E402
 from sound import AAC, ABORT, ALL, CLOSE, CONFIGURE, SINK, SOURCE, START, SUSPEND, SoundDevice, headphones, phone, sbc   # noqa: E402
 from radio import ClassicHid                                                           # noqa: E402
@@ -374,6 +376,67 @@ class HeadphonesTest(SoundTest):
         self.shown(step=100)
         Player(ms=50).write(tone(48000, 0.1, 500))
         self.until(lambda: phones.stage == "playing", "не играет")
+
+    def test_music_rules_the_air(self) -> None:
+        """Пока идёт музыка, радио делится с Wi-Fi иначе, а связь устроена под звук: ведём её мы, и наушники не дремлют. Кончилась — всё как было."""
+        phones = headphones()
+        self.pair(phones)
+        self.shown()
+        self.until(lambda: phones.follow, "пульт не найден")
+        self.assertFalse(self.air.music)
+        self.air.masters.add(phones)
+        self.air.event(0x14, struct.pack("<BHBH", 0, phones.handle, 2, 800))            # задремали
+        player = Player(rate=44100, ms=300)
+        player.play(tone(44100, 1.0, 500))
+        self.until(lambda: phones.stage == "playing", "не играет")
+        self.until(lambda: self.air.music and self.air.policy.get(phones.handle) == 0, "связь не под музыку")
+        self.assertNotIn(phones, self.air.masters)
+        self.until(lambda: struct.pack("<H", phones.handle) in [data for code, data in self.air.commands if code == 0x0804], "не разбудили")
+        self.until(lambda: phones.stage == "open", "не остановили", step=200)
+        self.until(lambda: not self.air.music and self.air.policy[phones.handle] == 5, "не вернули как было")
+        player.play(tone(44100, 1.0, 500))
+        self.until(lambda: self.air.music, "музыка не видна радио")
+        phones.leave()                                                                  # связь пропала посреди песни
+        self.until(lambda: not self.air.music, "радио всё ещё ждёт музыку")
+
+    def test_tight_air(self) -> None:
+        """Эфира чуть меньше, чем нужно: звук сжимается сильнее и не прерывается, а когда отпустило — возвращается прежний."""
+        self.air.rooms = (4, 3)
+        phones = headphones()
+        self.pair(phones)
+        self.shown()
+        self.until(lambda: phones.follow, "пульт не найден")
+        real, waiting, stop = self.air.event, [], threading.Event()
+        def event(code: int, body: bytes) -> None:
+            waiting.append((code, body)) if code == 0x13 else real(code, body)
+        def leak() -> None:                                                             # эфир пропускает 52 пакета в секунду, а нужно 69
+            due = time.perf_counter()
+            while not stop.is_set():
+                due += 1 / 52
+                time.sleep(max(due - time.perf_counter(), 0))
+                if waiting:
+                    real(*waiting.pop(0))
+        self.air.event = event
+        thread = threading.Thread(target=leak, daemon=True)
+        thread.start()
+        try:
+            player = Player(rate=44100, ms=1000)
+            player.play(tone(44100, 4.0, 500))
+            player.drain()
+        finally:
+            stop.set()
+            thread.join()
+            self.air.event = real
+            for one in waiting:
+                real(*one)
+        pools = [frame[2] for frame in frames_of(list(phones.packets))]
+        self.assertEqual(pools[0], 53)
+        self.assertLess(min(pools), 45)
+        self.assertGreaterEqual(min(pools), 22)
+        heads = [struct.unpack_from(">HI", data, 2) for data, _ in phones.packets]
+        self.assertEqual([order for order, _ in heads], list(range(len(heads))))
+        self.assertGreater(len(self.heard(phones)), 3.9 * 44100)                        # ни один кусок не пропал
+        self.assertNotIn("broke off", host.journal())
 
     def test_slow_air(self) -> None:
         """Эфир не успевает: пакеты не копятся без меры, и наушники звук не теряют навсегда."""

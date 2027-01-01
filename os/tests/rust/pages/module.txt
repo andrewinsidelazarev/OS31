@@ -1,0 +1,6 @@
+name pages
+about Проверка клиента внешней памяти xmem
+kind service
+version 0.1.0
+provides test.pages 1.0
+wants xmem 1.0

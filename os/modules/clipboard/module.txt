@@ -1,0 +1,10 @@
+name clipboard
+about Буфер обмена: один на всю систему
+kind service
+version 0.1.0
+provides clipboard 1.0
+memory 256K
+stack 16K
+priority 5
+start boot
+restart always

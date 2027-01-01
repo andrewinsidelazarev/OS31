@@ -116,7 +116,9 @@ class ZifiTest(FilesTest):
             try:
                 return self.app.get(PATH)
             except host.OsError as error:
-                self.assertEqual(error.status, ABI["OS_E_BUSY"])                        # служба как раз пишет
+                # Занят — служба как раз пишет. Нет носителя — записи только что дали разрешение, и том открывают заново: файл,
+                # который в этот миг был открыт у другого, закрывается (modules/files/fat.cpp, FatDisk::look).
+                self.assertIn(error.status, (ABI["OS_E_BUSY"], ABI["OS_E_NO_MEDIA"]))
                 time.sleep(0.01)
         self.fail("файл всё время занят")
 
@@ -133,10 +135,14 @@ class ZifiTest(FilesTest):
 
     def s3(self) -> list[str]:
         """Что в этом файле прочтёт прошивка S3: сеть, пароль, пояс, прокси и его порт."""
+        return self.s3_all()[:5]
+
+    def s3_all(self) -> list[str]:
+        """То же и ещё город со страной: их читает служба погоды прошивки. Город в старом файле — буквами CP866."""
         text, out = self.text(), ct.create_string_buffer(400)
         good = self.library.s3_read(text, ct.c_size_t(len(text)), out, ct.c_size_t(400))
         self.assertTrue(good, out.value)
-        return out.value.decode().split("\n")
+        return out.value.decode(errors="replace").split("\n")
 
     def test_network(self) -> None:
         self.begin()
@@ -148,6 +154,7 @@ class ZifiTest(FilesTest):
         self.assertTrue(any("zifi.ini on the Evo card: wifi updated" in line for line in self.journal()))
         self.assertNotIn("newsecret", self.settings.text("zifi.done"))
         self.assertTrue(self.settings.values["zifi.done"][1])                           # тайная: след пароля другим ни к чему
+        self.app.flush("/evo")                                                          # завершить пересчёт FSInfo от предыдущей записи
         writes = self.disk.counts()["writes"]
         self.wifi.go("SEARCHING")
         self.wifi.go("JOINED", "Дом", "newsecret")                                      # та же сеть — не перемена
@@ -199,6 +206,26 @@ class ZifiTest(FilesTest):
         self.settings.put("net.proxy.address", "192.168.1.5")                           # порт не назван
         self.wait(lambda: self.s3()[3:] == ["192.168.1.5", "3128"])
 
+    def test_place(self) -> None:
+        """Место для погоды, выбранное в ОС, получает и заставка Wild Commander: city и country."""
+        self.begin()
+        self.stays()                                                                    # места в ОС не выбирали — строки человека целы
+        for key, value in (("weather.at", "46.07,11.12"), ("weather.country", "IT"), ("weather.place", "Trento")):
+            self.settings.put(key, value)
+        self.wait(lambda: self.s3_all()[5:] == ["Trento", "IT"])
+        trento = USUAL.replace("Минск".encode("cp866"), b"Trento").replace(b"country: BY", b"country: IT")
+        self.becomes(trento)                                                            # остальное в файле — как было
+        self.assertTrue(any("zifi.ini on the Evo card: place updated" in line for line in self.journal()))
+        self.settings.put("weather.place", "Тренто")                                    # по-русски — буквами UTF-8: прошивка их понимает
+        self.wait(lambda: self.s3_all()[5:] == ["Тренто", "IT"])
+        self.settings.put("weather.country", None)                                      # страна неизвестна (место назвали в консоли) —
+        self.settings.put("weather.place", "Springfield")                               # прежнюю выключаем: с ней город не нашёлся бы
+        self.wait(lambda: self.s3_all()[5:] == ["Springfield", ""])
+        self.assertIn(b";country: IT", self.text())
+        self.settings.put("weather.country", "US")
+        self.wait(lambda: self.s3_all()[5:] == ["Springfield", "US"])
+        self.assertEqual(self.text(), trento.replace(b"Trento", b"Springfield").replace(b"country: IT", b"country: US"))
+
     def test_waits_for_permission(self) -> None:
         """Запись на карту выключена: перемена ждёт, и перезапуск ОС её не забывает."""
         self.begin(flags=LOCKED, evodisk_write="no")
@@ -224,17 +251,69 @@ class ZifiTest(FilesTest):
         self.card(USUAL)
         self.wait(lambda: self.s3()[:3] == ["Home", "secret-1", "1"])
 
+    PLACE = {"weather_place": "Fucine", "weather_country": "IT", "weather_at": "46.31,10.73"}
+
+    def made(self) -> bool:
+        return "zifi.ini" in self.app.list("/evo/zifi")
+
     def test_no_file(self) -> None:
-        """Файла на карте нет — ОС его не создаёт. Перемена, которую записать было некуда, на другую карту потом не попадёт."""
+        """Файла на загрузочном устройстве нет — ОС создаёт его и записывает всё, что знает, а не только то, что сменили."""
+        self.begin(None, clock_zone="Rome", net_proxy_on="yes", net_proxy_address="10.1.1.1:8080", **self.PLACE)
+        self.card(None)                                                                 # карту вставили, когда служба уже работала
+        self.wait(lambda: "zifi" in self.app.list("/evo") and self.made())
+        self.becomes(b"; ZiFi settings, created by OS31\r\ntime: 1\r\nproxy_ip: 10.1.1.1\r\nproxy_port: 8080\r\ncity: Fucine\r\ncountry: IT\r\n")
+        self.wifi.go("JOINED", "Home", "secret-1")                                      # сеть нашлась позже — дописывается
+        self.wait(lambda: b"SSID" in self.text())                                       # без неё прошивка S3 файл не примет вовсе
+        self.wait(lambda: self.s3_all() == ["Home", "secret-1", "1", "10.1.1.1", "8080", "Fucine", "IT"])
+        self.assertEqual(sorted(self.app.list("/evo/zifi")), ["other.txt", "zifi.ini"])  # временного файла не осталось
+        self.assertTrue(any("zifi.ini on the Evo card: created, time, proxy, place updated" in line for line in self.journal()), self.journal())
+        self.app.flush("/evo")                                                          # создание файла могло оставить FSInfo на фоновый пересчёт
+        text, writes = self.text(), self.disk.counts()["writes"]
+        self.zifi.stop()                                                                # следующее включение: файл есть, писать нечего
+        self.zifi = Module("zifi")
+        self.stays(text)
+        self.assertEqual(self.disk.counts()["writes"], writes)
+        self.app.flush("/evo")
+        self.sound(self.disk.image())
+
+    def test_old_changes_and_a_new_card(self) -> None:
+        """Обо всём уже позаботились — но на другой карте. На этой файла нет, значит, нет в нём и настроек."""
+        done = "wifi \ntime 60\nproxy off\nplace Fucine/IT"
+        self.begin(None, clock_zone="Rome", zifi_done=done, **self.PLACE)
+        self.wifi.go("JOINED", "Home", "secret-1")
+        self.settled()
+        self.disk = self.insert(images.make("fat32", {"game.scl": File(b"x")}), flags=OPEN)   # нет и папки
+        self.wait(lambda: "zifi" in self.app.list("/evo") and self.made())
+        self.wait(lambda: self.s3_all() == ["Home", "secret-1", "1", "", "49281", "Fucine", "IT"])
+
+    def test_file_was_deleted(self) -> None:
+        """Файл удалили, пока ОС работала: со следующей переменой он появляется снова — целиком."""
+        self.begin(None, clock_zone="Rome", **self.PLACE)
+        self.wifi.go("JOINED", "Home", "secret-1")
+        self.settled()
+        self.card(None)
+        self.wait(self.made)
+        self.app.remove(PATH)
+        self.settings.put("weather.place", "Ossana")
+        self.wait(self.made)
+        self.wait(lambda: self.s3_all() == ["Home", "secret-1", "1", "", "49281", "Ossana", "IT"])
+
+    def test_nothing_to_say(self) -> None:
+        """Ни одной настройки ещё нет — пустой файл не создаётся. Нет разрешения на запись — не создаётся никакой."""
         self.begin(None)
         self.card(None)
         self.settled()
-        self.wifi.go("JOINED", "Home", "secret-1")
-        self.wait(lambda: self.settings.text("zifi.done").splitlines()[0] != "wifi ")
-        self.assertEqual(sorted(self.app.list("/evo/zifi")), ["other.txt"])
-        self.app.put(PATH, USUAL)
-        self.clock.turn(120)
-        self.stays()
+        self.settled()
+        self.assertFalse(self.made())
+        self.settings.put("evodisk.write", "no")
+        for key, value in (("weather.at", "46.31,10.73"), ("weather.country", "IT"), ("weather.place", "Fucine")):
+            self.settings.put(key, value)
+        self.settled()
+        self.settled()
+        self.assertFalse(self.made())
+        self.settings.put("evodisk.write", "yes")
+        self.wait(self.made)
+        self.becomes(b"; ZiFi settings, created by OS31\r\ncity: Fucine\r\ncountry: IT\r\n")
 
     def test_quotes(self) -> None:
         """Пробел по краям пароля виден только в кавычках, а кавычка в начале не записывается никак."""

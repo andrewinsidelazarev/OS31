@@ -9,6 +9,7 @@
 
 mod bridge;
 mod card;
+mod ring;
 
 use bridge::Bridge;
 use card::{BLOCK, Card};
@@ -19,7 +20,7 @@ use core::{
 use os::{
     Bell, Call, Error, Message, Mutex, Port, Request, Result, Service,
     abi::*,
-    alloc::{boxed::Box, vec, vec::Vec},
+    alloc::{boxed::Box, format, string::String, vec, vec::Vec},
     bytes_of_mut, info, thread, warn,
 };
 
@@ -171,7 +172,9 @@ impl Follower {
             Ok(()) => {
                 let next = self.disk.media.load(Ordering::Acquire) % 0xFFFF + 1; // в ответе — 16 разрядов, и ноль там не номер
                 self.disk.media.store(next, Ordering::Release);
-                info!("microSD in Tang: \"{}\", {} MB", card.name(), card.sectors / 2048);
+                let why = card.reason();
+                let why = if why.is_empty() { String::new() } else { format!(": {why}") };
+                info!("microSD in Tang: \"{}\", {} MB, {} MHz{why}", card.name(), card.sectors / 2048, card.megahertz());
                 self.said = "";
                 true
             }

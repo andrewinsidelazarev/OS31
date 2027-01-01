@@ -45,6 +45,16 @@ class EvoTest(base.OsTest):
             self.assertLess(e.now, end, "агент не поздоровался")
             f.run(0.01)
 
+    def old_agent(self, *numbers: int, **options):
+        """То же, что machine, но служба evo думает, что OS.SPG — версии 0.4: приказа «записать и сверить» у той нет, и служба
+        пишет по-прежнему — приказом записи и приказом чтения. Сама OS.SPG — нынешняя: прежние приказы она исполняет как раньше."""
+        e, f = self.machine(*numbers, start=False, **options)
+        f.mangle = lambda code, payload: payload[:2] + b"\4" + payload[3:] if code == 0x47 else payload
+        self.meet(e, f)
+        f.mangle = None
+        assert f.state()["version"] == 4
+        return e, f
+
     def restart(self, e, f) -> None:
         """Сброс Evo: агента запустили заново. Прошивка работает дальше."""
         e.slave.select(False)

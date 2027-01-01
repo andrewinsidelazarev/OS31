@@ -16,7 +16,7 @@ use os::{
     alloc::{format, string::String, vec, vec::Vec},
     evo::{Evo, Refusal, Session},
     evorun::{Trouble, kind},
-    files::{File, Files},
+    files::{File, Files, guard},
 };
 
 /// Столько байтов помещается в один приказ PUT, а FETCH читает не больше страницы.
@@ -100,7 +100,8 @@ pub fn look(files: &Files, evo: &Evo, path: &str) -> Result<evorun_about> {
     let end = look.title.floor_char_boundary(about.title.len() - 1);
     about.title[..end].copy_from_slice(&look.title.as_bytes()[..end]);
     let direct = || device(&opened.path, evo.session().boot_device).and_then(disk::drive).is_some();
-    about.saves = (look.kind == EVORUN_TRD && direct()).into();
+    // Образ в архиве лежит сжатым: Evo его сама не прочтёт и записать в него не сможет.
+    about.saves = (look.kind == EVORUN_TRD && direct() && opened.file.pieces().is_ok_and(|(_, block)| block == SECTOR)).into();
     Ok(about)
 }
 
@@ -130,10 +131,18 @@ pub fn start(files: &Files, evo: &Evo, request: &Request, path: &str) -> Result<
     if opened.look.problem != 0 {
         return Err(program(opened.look.problem));
     }
-    let place = device.map(|device| opened.file.pieces().map(|(pieces, block)| (device, pieces, block))).transpose().map_err(file)?;
+    let place = match device.map(|device| (device, opened.file.pieces())) {
+        Some((device, Ok((pieces, block)))) => Some((device, pieces, block)),
+        // Файл лежит в архиве: на диске его байтов нет, пошлём их сами.
+        None | Some((_, Err(Error::NO_OPERATION))) => None,
+        Some((_, Err(error))) => return Err(file(error)),
+    };
     let place = place.filter(|(_, _, block)| *block == SECTOR).map(|(device, pieces, _)| Place { device, pieces });
     let loader = Loader { evo, session, request, file: &opened.file, place };
     let plan = loader.plan(&opened)?;
+    // Уже первый PUT/FETCH меняет память Evo. До конца START защита не даст начать новую запись или проверку.
+    let _guard = guard(FILES_BUSY_EVO).map_err(file)?;
+    save(files, request)?; // откажет диск — узнаем до загрузки, а не через десять секунд
     let total: usize = plan.steps.iter().map(Step::size).sum();
     DONE.store(0, Ordering::Relaxed);
     TOTAL.store(total as u32, Ordering::Relaxed);
@@ -142,22 +151,33 @@ pub fn start(files: &Files, evo: &Evo, request: &Request, path: &str) -> Result<
     for step in &plan.steps {
         loader.step(step)?;
     }
-    // Всё записанное на диски Evo — на места: сейчас она станет чужой. Не отвечает диск — его дело: программа уже в памяти.
-    for volume in files.volumes().unwrap_or_default() {
-        let name = format!("/{}", volume.name);
-        if (volume.name == "evo" || volume.name.starts_with("evo-"))
-            && volume.state == FILES_VOLUME_READY
-            && let Err(error) = files.flush(&name)
-        {
-            os::error!("volume {name} not saved: {error}");
-        }
-    }
+    save(files, request)?; // пока грузили, могли записать ещё
     os::info!("loaded in {} ms, handing Evo over to it", (os::clock_us() - began) / 1000);
     let (page, at) = plan.last;
     let [low, high] = at.to_le_bytes();
     loader.order(EVO_ORDER_START, &[page, low, high, plan.variables.into()])
 }
 
+/// Всё записанное на диски Evo — на места: сейчас она станет чужой. Не сохранилось — терять ли это, решает человек (`arg1`).
+fn save(files: &Files, request: &Request) -> Result<(), Trouble> {
+    let sure = request.arg()[1] == 1;
+    let volumes = files.volumes().map_err(file)?;
+    let mut unsaved = None;
+    for (number, volume) in volumes.iter().enumerate() {
+        let name = format!("/{}", volume.name);
+        if (volume.name == "evo" || volume.name.starts_with("evo-"))
+            && volume.state == FILES_VOLUME_READY
+            && let Err(error) = files.flush(&name)
+        {
+            if error != Error::IO {
+                return Err(file(error));
+            }
+            os::error!("volume {name} not saved: {error}");
+            unsaved = unsaved.or(Some(Trouble { error, why: EVORUN_E_DISK, detail: number as u32 }));
+        }
+    }
+    unsaved.filter(|_| !sure).map_or(Ok(()), Err)
+}
 /// Где файл лежит на диске Evo.
 struct Place {
     device: u32,
@@ -246,7 +266,8 @@ impl Loader<'_> {
             here.then(|| (first + sector, count - sector))
         });
         let (first, count) = run.ok_or(program(EVORUN_E_BROKEN))?;
-        let part = left.min(PAGE).min(count as usize * SECTOR as usize - skip);
+        let there = u64::from(count) * u64::from(SECTOR) - skip as u64; // сектора подряд могут занять и больше 4 ГБ
+        let part = left.min(PAGE).min(there.min(PAGE as u64) as usize);
         let mut order = vec![disk.device as u8];
         order.extend(first.to_le_bytes());
         order.extend((skip as u16).to_le_bytes());

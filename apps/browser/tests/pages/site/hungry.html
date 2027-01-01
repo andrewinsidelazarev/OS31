@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<title>Обжора</title>
+<body style="font:24px Arial">
+<p>Эта страница берёт память без конца.</p>
+<script>
+let all = [];
+function objects() {
+	for (;;) all.push({ number: all.length, text: "item " + all.length });
+}
+// Элементы страницы живут не в куче скриптов: здесь память кончается снаружи.
+function nodes() {
+	for (let i = 0; i < 500; i++) {
+		let one = document.createElement("div");
+		one.textContent = "node " + i;
+		document.body.append(one);
+	}
+	setTimeout(nodes, 0);
+}
+setTimeout(location.search === "?nodes" ? nodes : objects, 50);
+</script>

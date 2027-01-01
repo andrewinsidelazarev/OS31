@@ -1,0 +1,1 @@
+<!doctype html><meta charset=utf-8><title>autofocus</title><input name=first disabled autofocus><input name=second autofocus><input name=third autofocus><script>addEventListener("load", () => console.log(document.activeElement.name === "second" ? "focus ok" : "focus WRONG " + document.activeElement.tagName))</script>

@@ -368,6 +368,34 @@ class ReadTest(FilesTest):
                     self.app.close_file(number)
                     self.detach("evo")
 
+    def test_exact_and_fast_read(self):
+        for kind in ("fat32", "exfat"):
+            data = noise(128 * 1024)
+            disk = self.insert(make(kind, {"f": data}, cluster=1 if kind == "fat32" else 8))
+            def fast():
+                return host.host().host_disk_fast_blocks(disk.pointer)
+            number, _ = self.app.open_file("/evo/f")
+            self.assertEqual(self.app.read(number, 0, 4096), data[:4096])
+            self.assertEqual(fast(), 0)
+            for mode in (F["READ_FAST"], F["READ_EXACT"], F["READ_FAST"]):
+                before = fast()
+                result = self.app.do("READ", number, 8192, 0, mode, room=65536)[1]
+                self.assertEqual(result, data[8192:8192+65536])
+                self.assertEqual(fast() - before, 128 if mode == F["READ_FAST"] else 0)
+            # Неполные секторы в начале и конце пойдут через проверяемое окно FatFs.
+            before = fast()
+            piece = self.app.do("READ", number, 3, 0, F["READ_FAST"], room=3 * 512)[1]
+            self.assertEqual(piece, data[3:3+3*512])
+            self.assertEqual(fast() - before, 2)
+            self.app.close_file(number)
+            # Даже явный запрос FAST не меняет чтение при совместном доступе на запись.
+            number, _ = self.app.open_file("/evo/f", READ | WRITE)
+            before = fast()
+            self.assertEqual(self.app.do("READ", number, 0, 0, F["READ_FAST"], room=8192)[1], data[:8192])
+            self.assertEqual(fast(), before)
+            self.app.close_file(number)
+            self.detach("evo")
+
     def test_big_read_goes_to_disk_in_big_pieces(self):
         disk = self.insert(make("exfat", {"f": noise(1 << 20)}, cluster=64))
         number, _ = self.app.open_file("/evo/f")

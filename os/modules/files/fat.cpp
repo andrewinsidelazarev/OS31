@@ -115,6 +115,7 @@ bool FatDisk::mount(uint32_t start, uint32_t count) {
   const uint32_t to_end = media_.blocks ? media_.blocks - start : 0xFFFFFFFF - start;
   const bool may_write = !(media_.flags & BLOCK_FLAG_READ_ONLY);
   v->start = start;
+  v->count = count < to_end ? count : to_end;
   v->number = slice_take({&disk_, start, to_end, may_write ? count : 0, media_.block_size, &cache_, v->fs.win});
   if (v->number < 0) {
     env::print(env::Warning, "disk %s: %d volumes are already open, no more possible", name(), FF_VOLUMES);
@@ -139,7 +140,7 @@ bool FatDisk::mount(uint32_t start, uint32_t count) {
   }
   files_volume& view = shown_[volume_count_] = {};
   view.system = fs.fs_type == FS_FAT12 ? FILES_FAT12 : fs.fs_type == FS_FAT16 ? FILES_FAT16 : fs.fs_type == FS_FAT32 ? FILES_FAT32 : FILES_EXFAT;
-  // Не закрыли в прошлый раз — счёту свободного места верить нельзя: его ведут отдельно от таблицы.
+  // Для журнала. Даже при чистом флаге не доверяем числу в FSInfo (FF_FS_NOFSINFO).
   bool unfinished = false;
   if (uint8_t* const sector = static_cast<uint8_t*>(malloc(block))) {
     if (view.system == FILES_EXFAT) unfinished = disk_.read(start, 0, sector, block) == OS_OK && sector[106] & 2;
@@ -148,7 +149,6 @@ bool FatDisk::mount(uint32_t start, uint32_t count) {
     }
     free(sector);
   }
-  if (unfinished && view.system == FILES_FAT32) v->fs.free_clst = 0xFFFFFFFF;
   view.flags = (read_only ? FILES_VOLUME_READ_ONLY : 0u) | (media_.flags & BLOCK_FLAG_REMOVABLE ? FILES_VOLUME_REMOVABLE : 0u) | (media_.flags & BLOCK_FLAG_SLOW ? FILES_VOLUME_SLOW : 0u);
   view.kbytes = static_cast<uint32_t>(static_cast<uint64_t>(clusters) * fs.csize * block / 1024);
   if (volume_count_) snprintf(view.name, sizeof view.name, "%s-p%u", name(), static_cast<unsigned>(volume_count_ + 1));
@@ -163,9 +163,11 @@ bool FatDisk::mount(uint32_t start, uint32_t count) {
 
 // Закрыть тома. Открытые файлы остаются в списке: клиенты закроют их сами, а до того получат error.
 void FatDisk::unmount_all(int error) {
+  plan_.ticket = 0;
   forget_cursor();
   for (File* f = files(); f; f = f->next) if (!f->dead) {
     f->dead = error;
+    end_activity(f->activity);
     free(static_cast<FatFile*>(f)->map);
     static_cast<FatFile*>(f)->map = nullptr;
     Places::map(f->row, 0);
@@ -212,7 +214,28 @@ uint32_t FatDisk::idle() {
   if (!cache_.empty()) {
     const uint32_t passed = env::millis() - cache_.used_at();
     if (passed >= cache_after) cache_.clear();
-    else next = cache_after - passed;
+    else {
+      const uint32_t check = cache_.trim();
+      next = check < cache_after - passed ? check : cache_after - passed;
+    }
+  }
+  // Не начинаем обход при монтировании или чтении. Только если на диск уже ушло «неизвестно».
+  // Одна порция за раз, с паузой перед началом, чтобы не отнимать полосу у копирования.
+  for (uint32_t i = 0; i < volume_count_; ++i) {
+    Volume& v = *volumes_[i];
+    if (!v.fs.fsi_pending || v.fs.wflag || !buffer()) continue;
+    const uint32_t quiet = env::millis() - disk_.used_at();
+    if (!v.fs.count_next && quiet < save_after) {
+      if (next > save_after - quiet) next = save_after - quiet;
+      continue;
+    }
+    if (waiting()) break;
+    bool more = false;
+    if (finish_count(v, more) < 0) {
+      settle();
+      return save_after;
+    }
+    return 0;
   }
   return next;
 }
@@ -366,7 +389,9 @@ int FatDisk::get(File& f, uint64_t at, void* to, uint32_t size) {
   const int sought = seek(file, at);
   if (sought < 0) return sought;
   UINT got = 0;
+  if (fast_read_) disk_.fast_read(to, size);
   const FRESULT result = f_read(&file.fil, to, size, &got);
+  if (fast_read_) disk_.fast_read(nullptr, 0);
   return result == FR_OK ? static_cast<int>(got) : status_of(result);
 }
 int FatDisk::put(File& f, uint64_t at, const void* from, uint32_t size) {
@@ -461,11 +486,19 @@ int FatDisk::path_once(const Job& job, uint32_t ret[4], bool& more) {
     }
     case FILES_FLUSH: {
       status = save_all();
-      const int synced = v->fs.wflag ? OS_E_IO : disk_.sync();
-      return status < 0 ? status : synced;
+      if (status < 0) return status;
+      if (v->fs.wflag) return OS_E_IO;
+      return v->fs.fsi_pending ? finish_count(*v, more) : disk_.sync();
     }
   }
   return OS_E_NO_OPERATION;
+}
+
+// Не вызываем после одного FILES_SPACE. Право уточнить FSInfo даёт запись на этот же том.
+int FatDisk::finish_count(Volume& v, bool& more) {
+  const int status = count_free(v, more);
+  if (status < 0 || more) return status;
+  return status_of(fat_save_count(&v.fs));
 }
 
 // Сосчитать свободные кластеры: одну порцию таблицы. Дошли до конца — итог в fs.free_clst, и дальше FatFs ведёт его сама.

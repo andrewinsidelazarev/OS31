@@ -3,9 +3,13 @@
 //! Потоков два: один всё время узнаёт, что нового (`facts`), другой делает то, о чём попросил человек. Вход в сеть длится до полуминуты, и
 //! всё это время вкладка живая.
 use crate::{
+    account::Account,
+    copy::{self, Copy},
     facts::{self, News, word},
+    interrupt,
     page::Files as Purpose,
     places::volumes,
+    trial::{self, Change},
 };
 use os::{
     Call, Error, Mutex, Result, Service,
@@ -13,6 +17,7 @@ use os::{
     alloc::{boxed::Box, format, string::String, vec::Vec},
     bytes_of, bytes_of_mut,
     files::Files,
+    input::Devices,
     settings::Settings,
     worker::Worker,
 };
@@ -26,8 +31,12 @@ pub enum Job {
     /// Имя и пароль.
     Join(String, String),
     Forget(String),
-    /// Служба доступа к файлам: имя и пароль. Пустой пароль — закрыть.
+    /// Служба доступа к файлам: новые имя и пароль.
     Share(usize, String, String),
+    /// Открыть её с прежними или закрыть.
+    ShareOpen(usize, bool),
+    /// Забыть имя и пароль.
+    ShareForget(usize),
     AirSwitch(bool),
     AirSearch(bool),
     AirPair([u8; 6], u8),
@@ -37,10 +46,14 @@ pub enum Job {
     AirAnswer(bool, u32),
     Output(u32),
     Volume(u32, u32),
-    Mute(bool),
+    Mute(u32, bool),
     Program(String, u32),
     Beep,
     Sync,
+    /// Найти место для погоды: название и язык ответа.
+    Places(String, String),
+    /// Спросить прогноз сейчас.
+    Weather,
     /// Поставить часы: секунды по местному времени.
     Clock(u32),
     /// Прочитать папку, чтобы выбрать в ней.
@@ -48,9 +61,12 @@ pub enum Job {
     /// Файл или папка выбраны.
     Chosen(Purpose, String),
     CleanCache,
+    /// Кэш теперь на этом диске; перенести ли туда готовые копии.
+    CacheHome(String, bool),
     Stop(u32),
     /// Отозвать разрешение: метка приложения.
-    Revoke([u8; 32]),
+    /// Отпечатки всех версий программы, которым что-то разрешали.
+    Revoke(Vec<[u8; 32]>),
     /// Не верить: отпечаток и имя сервера.
     Distrust([u8; 32], String),
     /// Верить снова. `None` — всем встроенным.
@@ -61,28 +77,35 @@ pub enum Job {
     Trust(String, Vec<u8>),
     Lan(u32),
     Check,
-    /// Поставить обновление. Пусто — с сервера.
-    Install(String),
+    /// Поставить с сервера эту сборку: её человек видел и на неё согласился.
+    Install(u32),
     Back,
+    /// Записать в Tang ядро этой ОС.
+    Tang,
     Restart,
     Reset,
 }
 pub enum Done {
     News(News),
+    Blocked(Job, files_guard),
     /// Дело сделано, хорошо или плохо: снять его из списка начатых.
     Finished(&'static str),
     /// Сказать человеку: ключ слов и подробность.
     Say(&'static str, String),
     /// Кэш очищен: сколько килобайтов освободилось.
     Cleaned(u32),
+    /// Места с таким названием — или справочник не ответил.
+    Places(String, Result<Vec<weather_place>>),
     /// Что в папке: имя и папка ли это.
     Folder(Purpose, String, Result<Vec<(String, bool)>>),
     /// Вход в сеть: причина неудачи, 0 — вошли.
     Joined(u32),
     /// Показать сертификат сервера и спросить, верить ли.
     Met(String, Vec<u8>, Box<tls_certificate>),
-    /// Настройки, которые может захотеться вернуть.
+    /// Настройки взяты из файла: перечитать их.
     Changed,
+    /// Осталось то, с чем могут пропасть картинка или сеть: записать первое и спросить, оставить ли. Второе — всё прежнее, если нет.
+    Risky(Vec<Change>, Vec<Change>),
 }
 
 pub static LOOK: Worker<Job, Done> = Worker::new();
@@ -91,6 +114,16 @@ pub static WORK: Worker<Job, Done> = Worker::new();
 pub static QUICK: Worker<Job, Done> = Worker::new();
 
 impl Job {
+    pub fn interruption(&self) -> Option<&'static str> {
+        match self {
+            Job::Install(_) | Job::Chosen(Purpose::Release, _) => Some("install"),
+            Job::Back => Some("back"),
+            Job::Tang => Some("core"),
+            Job::Restart => Some("restart"),
+            _ => None,
+        }
+    }
+
     /// Под каким именем дело видно на странице, пока оно идёт.
     pub fn name(&self) -> &'static str {
         match self {
@@ -98,10 +131,13 @@ impl Job {
             Job::Join(..) => "join",
             Job::Sync => "sync",
             Job::Check => "check",
-            Job::Install(_) | Job::Back => "install",
+            Job::Install(_) | Job::Back | Job::Tang => "install",
             Job::CleanCache => "cache",
+            Job::CacheHome(..) => "cache.home",
             Job::Beep => "beep",
             Job::Meet(_) => "meet",
+            // Имя им нужно, чтобы список сертификатов перечитался, как только дело сделано.
+            Job::Distrust(..) | Job::Restore(_) | Job::Trust(..) => "certs",
             _ => "",
         }
     }
@@ -111,7 +147,7 @@ impl Job {
             self,
             Output(_)
                 | Volume(..)
-                | Mute(_)
+                | Mute(..)
                 | Program(..)
                 | AirSwitch(_)
                 | AirSearch(_)
@@ -125,6 +161,9 @@ impl Job {
     }
 }
 
+/// Службы доступа к файлам: так начинаются их настройки.
+pub const SHARES: [&str; 2] = ["smb", "ftp"];
+
 /// Связь со звуком держим: ползунок двигают быстро.
 static AUDIO: Mutex<Option<Service>> = Mutex::new(None);
 
@@ -133,12 +172,28 @@ pub fn work(job: Job, tell: &dyn Fn(Done)) {
     if let Job::Look(tab, whole) = job {
         return facts::look(tab, whole, tell);
     }
-    if let Err(error) = act(job, tell) {
+    let result = if job.interruption().is_some() {
+        guarded(job, tell)
+    } else {
+        act(job, tell)
+    };
+    if let Err(error) = result {
         tell(failure(error));
     }
     if !name.is_empty() {
         tell(Done::Finished(name));
     }
+}
+fn guarded(job: Job, tell: &dyn Fn(Done)) -> Result {
+    let info = match interrupt::check()? {
+        Some(info) => info,
+        None => match act(job.clone(), tell) {
+            Ok(()) => return Ok(()),
+            Err(error) => interrupt::conflict(error).ok_or(error)?,
+        },
+    };
+    tell(Done::Blocked(job, info));
+    Ok(())
 }
 fn failure(error: Error) -> Done {
     let key = match error {
@@ -189,15 +244,13 @@ fn act(job: Job, tell: &dyn Fn(Done)) -> Result {
             Ok(())
         }
         Job::Forget(name) => Service::open("wifi")?.call(Call::new(WIFI_FORGET).send(name.as_bytes())).map(|_| ()),
-        Job::Share(which, user, password) => {
+        Job::Share(which, user, password) => Account(&Settings::open()?, SHARES[which]).set(&user, &password),
+        Job::ShareOpen(which, on) => {
             let settings = Settings::open()?;
-            let prefix = ["smb", "ftp"][which];
-            if password.is_empty() {
-                return forgiven(settings.remove(&format!("{prefix}.password")));
-            }
-            settings.set(&format!("{prefix}.user"), &user)?;
-            settings.set_secret(&format!("{prefix}.password"), &password)
+            let account = Account(&settings, SHARES[which]);
+            if on { account.open() } else { account.close() }
         }
+        Job::ShareForget(which) => Account(&Settings::open()?, SHARES[which]).forget(),
 
         Job::AirSwitch(on) => air(BLUETOOTH_SWITCH, [on.into(), 0, 0, 0], &[]),
         Job::AirSearch(on) => air(BLUETOOTH_SEARCH, [if on { 30 } else { 0 }, 0, 0, 0], &[]),
@@ -209,9 +262,15 @@ fn act(job: Job, tell: &dyn Fn(Done)) -> Result {
 
         Job::Output(number) => audio(Call::new(AUDIO_CHOOSE).args([number, 0, 0, 0])),
         Job::Volume(number, level) => audio(Call::new(AUDIO_VOLUME).args([number, level, AUDIO_SAME, 0])),
-        Job::Mute(on) => audio(Call::new(AUDIO_VOLUME).args([0, AUDIO_SAME, on.into(), 0])),
+        Job::Mute(number, on) => audio(Call::new(AUDIO_VOLUME).args([number, AUDIO_SAME, on.into(), 0])),
         Job::Program(name, level) => audio(Call::new(AUDIO_PROGRAM).args([level, 0, 0, 0]).send(name.as_bytes())),
         Job::Beep => beep(),
+        Job::Places(name, language) => {
+            let found = os::weather::Weather::open().and_then(|weather| weather.find(&name, &language));
+            tell(Done::Places(name, found));
+            Ok(())
+        }
+        Job::Weather => os::weather::Weather::open()?.refresh(),
 
         Job::Sync => {
             let answer = Service::open("nettime")?.call(Call::new(NETTIME_SYNC));
@@ -236,10 +295,20 @@ fn act(job: Job, tell: &dyn Fn(Done)) -> Result {
         Job::CleanCache => {
             let freed = Service::open("programs")?.call(Call::new(PROGRAMS_CLEAN))?.ret[0];
             tell(Done::Cleaned(freed));
+            tell(Done::News(facts::cache()));
             Ok(())
         }
+        Job::CacheHome(disk, take) => {
+            let done = Service::open("programs")
+                .and_then(|programs| programs.call(Call::new(PROGRAMS_HOME).args([take.into(), 0, 0, 0]).send(disk.as_bytes())).map(drop));
+            tell(Done::News(facts::cache())); // не вышло — тоже: диск могли как раз вынуть
+            done
+        }
         Job::Stop(number) => Service::open("programs")?.call(Call::new(PROGRAMS_STOP).args([number, 0, 0, 0])).map(|_| ()),
-        Job::Revoke(mark) => Service::open("programs")?.call(Call::new(PROGRAMS_FORGET).send(&mark)).map(|_| ()),
+        Job::Revoke(marks) => {
+            let programs = Service::open("programs")?;
+            marks.iter().try_for_each(|mark| programs.call(Call::new(PROGRAMS_FORGET).send(mark)).map(drop))
+        }
 
         Job::Distrust(print, host) => Service::open("tls")?.call(Call::new(TLS_DISTRUST).send(&[host.as_bytes(), &print[..]].join(&0))).map(|_| ()),
         Job::Restore(print) => {
@@ -255,10 +324,13 @@ fn act(job: Job, tell: &dyn Fn(Done)) -> Result {
         }
 
         Job::Check => check(tell),
-        Job::Install(path) => Service::open("update")?.call(Call::new(UPDATE_INSTALL).send(path.as_bytes())).map(|_| ()),
+        Job::Install(build) => Service::open("update")?.call(Call::new(UPDATE_INSTALL).args([build, 0, 0, 0])).map(|_| ()),
         Job::Back => Service::open("update")?.call(Call::new(UPDATE_BACK)).map(|_| ()),
+        Job::Tang => Service::open("update")?.call(Call::new(UPDATE_TANG).args([UPDATE_TANG_WRITE, 0, 0, 0])).map(|_| ()),
         Job::Restart => {
+            let _guard = os::files::guard(FILES_BUSY_RESTART)?;
             let _ = Service::open("lastlog").and_then(|service| service.call(Call::new(LASTLOG_SAVE)));
+            _guard.flush()?;
             Service::open("slots")?.call(Call::new(SLOTS_RESTART)).map(|_| ())
         }
         Job::Reset => {
@@ -308,7 +380,7 @@ fn check(tell: &dyn Fn(Done)) -> Result {
     match update.call(Call::new(UPDATE_CHECK).receive(bytes_of_mut(&mut offer))) {
         Ok(answer) => {
             let (fresh, [offer]) = (answer.ret[0] != 0, offer);
-            let found = Some((fresh, word(&offer.version), word(&offer.notes)));
+            let found = Some((fresh, word(&offer.version), offer.build, word(&offer.notes)));
             tell(Done::News(Box::new(move |f| f.offer = found)));
             Ok(())
         }
@@ -367,7 +439,11 @@ fn folder(purpose: Purpose, path: &str) -> Result<Vec<(String, bool)>> {
     if path == "/" {
         // Дискам Evo запись может быть запрещена, а свои настройки сохранить где-то надо: для них диск ОС виден всегда.
         let system = matches!(purpose, Purpose::Save | Purpose::Restore) || Settings::open()?.get("explorer.system").is_ok_and(|value| value == "yes");
-        return Ok(volumes(&files).into_iter().filter(|volume| system || volume.name != "sys").map(|volume| (volume.name, true)).collect());
+        return Ok(volumes(&files)
+            .into_iter()
+            .filter(|volume| (system || volume.name != "sys") && !(volume.shelf && matches!(purpose, Purpose::Save)))
+            .map(|volume| (volume.name, true))
+            .collect());
     }
     let mut found: Vec<_> = files
         .list(path)?
@@ -380,6 +456,8 @@ fn folder(purpose: Purpose, path: &str) -> Result<Vec<(String, bool)>> {
 }
 /// Имя файла, в который ложатся настройки.
 pub const SAVED: &str = "os-settings.txt";
+/// Больше копия настроек не бывает: это другой файл.
+const COPY_MOST: usize = 256 * 1024;
 
 fn chosen(purpose: Purpose, path: &str, tell: &dyn Fn(Done)) -> Result {
     let settings = Settings::open()?;
@@ -389,58 +467,116 @@ fn chosen(purpose: Purpose, path: &str, tell: &dyn Fn(Done)) -> Result {
         Purpose::Garden => settings.set("shell.garden", path),
         Purpose::Desk => settings.set("shell.folder", path),
         Purpose::Layout => {
-            let text = String::from_utf8(files.read(path)?).map_err(|_| Error::BAD_VALUE)?;
-            if text.len() > SETTINGS_VALUE_SIZE as usize || !text.contains('\n') {
+            let text = match files.read_most(path, SETTINGS_VALUE_SIZE as usize) {
+                Ok(data) => String::from_utf8(data).ok().filter(|text| text.contains('\n')),
+                Err(Error::TOO_BIG) => None,
+                Err(error) => return Err(error),
+            };
+            let Some(text) = text else {
                 tell(Done::Say("layout.bad", String::new()));
                 return Ok(());
-            }
-            settings.set("input.own", &text)?;
-            // Свою раскладку берут, чтобы ею пользоваться: сразу и добавим.
-            let now = settings.get("input.languages").unwrap_or_default();
-            if now.split(' ').any(|mark| mark == "own") { Ok(()) } else { settings.set("input.languages", format!("{now} own").trim()) }
-        }
-        Purpose::Certificate => {
-            let done = trust("", &files.read(path)?);
-            if done == Err(Error::BAD_VALUE) {
-                tell(Done::Say("trust.bad", String::new()));
+            };
+            let devices = Devices::open()?;
+            if devices.check(&text) == Err(Error::BAD_VALUE) {
+                tell(Done::Say("layout.bad", String::new())); // прежняя своя раскладка остаётся
                 return Ok(());
             }
-            done
+            // Свою раскладку берут, чтобы ею пользоваться: сразу и добавим к тем, что выбраны сейчас, — в настройках их может ещё не быть.
+            let mut now = devices.layouts();
+            now.retain(|layout| layout.place != 0);
+            now.sort_by_key(|layout| layout.place);
+            let mut marks: Vec<&str> = now.iter().map(|layout| layout.mark.as_str()).collect();
+            let former = settings.get("input.own").ok();
+            settings.set("input.own", &text)?;
+            if marks.contains(&"own") {
+                return Ok(());
+            }
+            marks.push("own");
+            settings.set("input.languages", &marks.join(" ")).inspect_err(|_| {
+                let _ = trial::put(&settings, "input.own", former.as_deref()); // не выбрать её — незачем и держать
+            })
+        }
+        Purpose::Certificate => {
+            // Сразу не верим: сертификат показывают, и человек говорит, какому серверу с ним верить.
+            let certificate = match files.read_most(path, 64 * 1024) {
+                Err(Error::TOO_BIG) => {
+                    tell(Done::Say("trust.bad", String::new()));
+                    return Ok(());
+                }
+                read => read?,
+            };
+            tell(match Service::open("tls")?.read::<tls_certificate>(Call::new(TLS_LOOK).send(&certificate)) {
+                Ok(about) => Done::Met(String::new(), certificate, Box::new(about)),
+                Err(Error::BAD_VALUE | Error::TOO_BIG) => Done::Say("trust.bad", String::new()),
+                Err(error) => return Err(error),
+            });
+            Ok(())
         }
         Purpose::Release => Service::open("update")?.call(Call::new(UPDATE_INSTALL).send(path.as_bytes())).map(|_| ()),
         Purpose::Save => {
-            let mut text = format!("# {OS_TITLE} settings\n");
-            for one in settings.list("")?.iter().filter(|one| portable(&one.key) && !one.secret) {
-                text += &format!("{} = {}\n", one.key, one.value.replace('\\', "\\\\").replace('\n', "\\n"));
-            }
+            let text = copy::pack(&settings)?;
             let path = format!("{}/{SAVED}", path.trim_end_matches('/'));
-            let file = files.file(&path, FILES_FOR_WRITE | FILES_CREATE | FILES_EMPTY)?;
-            file.write_at(0, text.as_bytes())?;
-            file.sync()?;
-            file.close()?;
+            // Пишем рядом, а на место прежней копии ставим, когда новая уже цела на диске. Иначе вынутая карта или кончившееся место
+            // оставили бы человека и без новой копии, и без старой.
+            let (file, part) = files.fresh(&path)?;
+            let written = file.write_at(0, text.as_bytes()).and_then(|()| file.sync()).and_then(|()| file.close()).and_then(|()| files.replace(&part, &path));
+            if let Err(error) = written {
+                let _ = files.remove(&part);
+                return Err(error);
+            }
             tell(Done::Say("save.done", path));
             Ok(())
         }
         Purpose::Restore => {
-            let text = String::from_utf8(files.read(path)?).map_err(|_| Error::BAD_VALUE)?;
-            let pairs: Vec<_> = text.lines().filter_map(|line| line.split_once(" = ")).filter(|(key, _)| portable(key)).collect();
-            if !text.starts_with(&format!("# {OS_TITLE} settings")) || pairs.is_empty() {
-                tell(Done::Say("restore.bad", String::new()));
-                return Ok(());
-            }
-            for (key, value) in &pairs {
-                settings.set(key, &value.replace("\\n", "\n").replace("\\\\", "\\"))?;
-            }
-            tell(Done::Say("restore.done", format!("{}", pairs.len())));
+            let copy = match files.read_most(path, COPY_MOST) {
+                Err(Error::TOO_BIG) => Err("restore.bad"),
+                data => String::from_utf8(data?).map_err(|_| "restore.bad").and_then(|text| Copy::read(&text)),
+            };
+            let copy = match copy {
+                Ok(copy) => copy,
+                Err(why) => {
+                    tell(Done::Say(why, String::new()));
+                    return Ok(());
+                }
+            };
+            let (risky, back) = match copy.apply(&settings) {
+                Ok(done) => done,
+                Err(why) => {
+                    tell(Done::Say("restore.failed", format!("{why}")));
+                    return Ok(());
+                }
+            };
+            tell(match (risky.is_empty(), back.is_empty()) {
+                (true, true) => Done::Say("restore.same.done", String::new()),
+                (true, false) => Done::Say("restore.done", format!("{}", back.len())),
+                _ => Done::Risky(risky, back),
+            });
             tell(Done::Changed);
             Ok(())
         }
     }
 }
-/// Это выбирал человек, и на другой такой же плате оно значит то же. Сети, пары Bluetooth, пароли и дела обновления — не для файла и не для
-/// «вернуть всё обычное»: без них плата пропала бы из сети. Ярлыки программ — тоже: на другой плате другие диски, а здесь их собирали долго.
+/// Это выбирал человек, и на другой такой же плате оно значит то же. Сети, пары Bluetooth, пароли и дела обновления — не для файла и не для «вернуть всё
+/// обычное»: без них плата пропала бы из сети. Правила, кому можно в сеть, — тоже: закрытое человеком само собой не откроется. И ярлыки программ: на
+/// другой плате другие диски, а здесь их собирали долго.
 pub fn portable(key: &str) -> bool {
-    const APART: [&str; 11] =
-        ["wifi.", "update.code", "update.last", "update.trial", "smb.", "ftp.", "net.proxy.password", "shell.app.", "shell.last", "shell.folded", "shell.pins"];
+    const APART: [&str; 16] = [
+        "evoclock.zone",
+        "preferences.trial.",
+        "programs.",
+        "wifi.",
+        "update.code",
+        "update.last",
+        "update.trial",
+        "update.tang.",
+        "smb.",
+        "ftp.",
+        "net.proxy.password",
+        "net.access.",
+        "shell.app.",
+        "shell.last",
+        "shell.folded",
+        "shell.pins",
+    ];
     !APART.iter().any(|apart| key.starts_with(apart)) && !key.strip_prefix("bluetooth.").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }

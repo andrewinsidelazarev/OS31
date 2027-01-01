@@ -1,0 +1,8 @@
+name tgv
+about Видео TS-Config с палитрой каждого кадра
+kind program
+version 0.1.0
+needs codec.video 1.0
+memory 12M
+stack 48K
+priority 5

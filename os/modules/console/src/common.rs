@@ -8,7 +8,7 @@ use os::{
 };
 
 /// Ошибка словами. `None` — слов для неё нет.
-fn words(error: Error) -> Option<&'static str> {
+pub fn words(error: Error) -> Option<&'static str> {
     Some(match error {
         Error::ABSENT => "this OS has no such service",
         Error::STOPPED => "the service is stopped or turned off",

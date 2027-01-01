@@ -15,6 +15,8 @@ void proxy_configure();                   // прочитать настройк
 bool proxy_for(const char* host);         // к этому серверу — через прокси? Своя сеть и то, что назвал человек, — напрямую
 const char* proxy_host();
 uint16_t proxy_port();
+bool proxy_met(const ip_addr_t& address);  // вот какой адрес у прокси на самом деле; true — раньше мы думали иначе
+bool proxy_is(const ip_addr_t& address, uint16_t port);  // это он и есть: кто говорит с ним, говорит с интернетом
 
 // Разговор с прокси об одном соединении.
 struct Tunnel {

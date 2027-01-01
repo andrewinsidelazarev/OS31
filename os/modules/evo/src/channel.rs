@@ -11,9 +11,19 @@
 //! Номер растёт с каждым запросом. Тот же номер — повтор: ответ не дошёл, и ESP отдаёт его ещё раз, а данные второй раз не принимает.
 //! Сумма — такая, что все байты вместе с ней дают FF.
 //!
-//! БЛОКИ. 54 байта за обмен мало, поэтому большое идёт через DMA — блоками по 512 байтов к Evo и порциями до 8192 байтов от неё. У DMA
+//! БЛОКИ. 54 байта за обмен мало, поэтому большое идёт через DMA — блоками по 512 байтов или порциями до 16384 байтов. У DMA
 //! сумм нет. Блок к Evo проверяется так: она прочитала его и прислала обратно; не сошлось — он выставляется снова, трижды не сошлось —
 //! уходит обычными ответами. Порцию секторов от Evo проверяют суммы самих секторов.
+//!
+//! БЛОК ПО ПРОСЬБЕ. Секторы для записи Evo берёт не кадрами, а сама просит по одному: запрос с признаком GIVE и данными
+//! `[номер приказа][номер блока]`. Блок выставляется и сверяется как обычный, но берётся не из очереди, а у того, кто отдал приказ, и
+//! ложится на Evo сразу туда, откуда пойдёт на диск: Z80 не разбирает его по байтам. Так 15 секторов доходят за 16 обменов вместо
+//! восьми кадров по килобайту, которые собирались из блоков и остатков. Следующая просьба подтверждает прежний блок; о блоке «за
+//! последним» Evo просит, чтобы узнать, дошёл ли последний.
+//!
+//! ЗАПИСЬ НА SD И NEMO. С OS.SPG 0.8 на SD и с 0.16 на Nemo одна просьба GIVE_SD на весь приказ:
+//! [номер][устройство][LBA LE32][число секторов].
+//! Evo возвращает данные целиком и повторяет просьбу с числом секторов 0. Только явный PORTION_OK разрешает запись.
 //!
 //! Конец чтения и конец записи Evo отмечает командами, и команда может пропасть в линии. Тогда блок для железа всё ещё выставлен, а приём
 //! открыт, хотя Evo ушла дальше. Канал видит это по её следующему запросу и закрывает их сам.
@@ -29,7 +39,7 @@ pub trait Line {
     /// Открыть приём через DMA.
     fn listen(&self, size: usize) -> bool;
     /// Забрать принятое.
-    fn take(&self, to: &mut [u8]);
+    fn take(&self, to: &mut [u8]) -> bool;
     /// Снять выставленный блок.
     fn drop_block(&self) -> bool;
     /// Закрыть открытый приём.
@@ -47,7 +57,8 @@ const CHUNK: usize = 54;
 const BLOCK: usize = 512;
 /// Перед данными порции — до восьми байтов: чья она.
 const PREFIX: usize = 8;
-const PORTION: usize = 8192;
+const PORTION: usize = os::abi::EVO_SD_STORE_SECTORS as usize * BLOCK;
+const _: () = assert!(os::abi::EVO_NEMO_STORE_SECTORS as usize * BLOCK <= PORTION);
 const STATE_AT: usize = 60;
 /// Байтов к Evo в очереди.
 const QUEUE: usize = 4096;
@@ -57,6 +68,8 @@ const DROP_OLD: u8 = 0x01; // забыть всё, что приготовлен
 const CAN_BLOCK: u8 = 0x02; // Evo может принять блок через DMA
 const PORTION_DONE: u8 = 0x08; // порция записана
 const PORTION_ASK: u8 = 0x10; // хочу записать порцию: данные запроса — [код кадра][длина LE16][до 8 байтов перед данными]
+const GIVE: u8 = 0x20; // дай блок данных приказа: данные запроса — [номер приказа][номер блока]
+const GIVE_SD: u8 = 0x40; // дай всю порцию STORE_SD, STORE_NEMO или RAM_WRITE либо подтверди её приём
 const NEW_SESSION: u8 = 0x80;
 // Признаки ответа.
 const MORE: u8 = 0x01; // для Evo есть ещё
@@ -164,6 +177,15 @@ enum Expect {
     Portion,
 }
 
+/// Кто даёт данные приказа. Без буфера — проверить, что приказ ещё действителен, прежде чем разрешить запись.
+pub type Give<'a> = dyn FnMut(&[u8], Option<&mut [u8]>) -> bool + 'a;
+
+#[derive(Clone, Copy)]
+enum Given {
+    Block([u8; 2]),
+    Portion([u8; 7]),
+}
+
 /// Сторона канала, у которой один хозяин — поток обмена.
 pub struct Exchange {
     pub stats: Stats,
@@ -173,7 +195,7 @@ pub struct Exchange {
     /// Кадр, который собирается из байтов.
     frame: Vec<u8>,
 
-    /// Блок к Evo: 512 байтов и слово запаса для DMA.
+    /// Блок или порция к Evo, плюс слово запаса для DMA.
     block: Vec<u8>,
     echo: Vec<u8>,
     sending: bool,
@@ -183,6 +205,10 @@ pub struct Exchange {
     /// DMA не работает: до нового сеанса без блоков.
     gave_up: bool,
     tries: u8,
+    /// Данные приказа выданы по просьбе и ещё не подтверждены.
+    given: Option<Given>,
+    /// Положительный ответ о приёме всех секторов. Если ответ потерялся, на повтор также сверяем приказ.
+    confirmed: Option<[u8; 7]>,
 
     expect: Expect,
     /// Ждём порцию: код кадра, байты перед данными, данные.
@@ -200,13 +226,15 @@ impl Exchange {
             answer: [0; STATE_AT],
             answered: 0,
             frame: Vec::with_capacity(FRAME + 5),
-            block: vec![0; BLOCK + 4],
-            echo: vec![0; BLOCK],
+            block: vec![0; PORTION + 4],
+            echo: vec![0; PORTION],
             sending: false,
             listening: false,
             echo_good: false,
             gave_up: false,
             tries: 0,
+            given: None,
+            confirmed: None,
             expect: Expect::Echo,
             code: 0,
             prefix: 0,
@@ -216,16 +244,25 @@ impl Exchange {
         }
     }
 
-    /// Разобрать запрос Evo и ответить. Кадры от неё — в `frame`.
-    pub fn turn<L: Line>(&mut self, channel: &Channel<L>, event: &Event, frame: &mut dyn FnMut(u8, &[u8])) {
+    fn block_size(&self) -> usize {
+        match self.given {
+            Some(Given::Portion(ask)) => usize::from(ask[6]) * BLOCK,
+            _ => BLOCK,
+        }
+    }
+
+    /// Разобрать запрос Evo и ответить. Кадры от неё — в `frame`. Данные приказа, о которых она просит, даёт `give`.
+    pub fn turn<L: Line>(&mut self, channel: &Channel<L>, event: &Event, frame: &mut dyn FnMut(u8, &[u8]), give: &mut Give) {
         (self.sending, self.listening) = (event.sending, event.listening);
         if event.got {
             if self.expect == Expect::Portion {
                 self.arrived = event.received.min(whole(self.wanted));
-                channel.line.take(&mut self.portion[self.prefix..self.prefix + self.arrived]);
-            } else if event.received >= BLOCK {
-                channel.line.take(&mut self.echo);
-                self.echo_good = self.echo[..] == self.block[..BLOCK];
+                if self.arrived >= whole(self.wanted) && !channel.line.take(&mut self.portion[self.prefix..self.prefix + self.wanted]) {
+                    self.arrived = 0;
+                }
+            } else {
+                let size = self.block_size();
+                self.echo_good = event.received >= size && channel.line.take(&mut self.echo[..size]) && self.echo[..size] == self.block[..size];
             }
         }
         let request = &event.buffer;
@@ -239,9 +276,20 @@ impl Exchange {
         }
         if request[2] & NEW_SESSION == 0 && self.answered > 0 && request[1] == self.answer[1] {
             self.stats.repeats += 1;
+            // У обычной PORTION_DONE тот же бит успеха. Даже при совпадении номеров она не разрешает запись на SD.
+            if self.answer[2] & PORTION_OK != 0
+                && (self.confirmed.is_some() || request[2] & GIVE_SD != 0)
+                && !self.confirmed.is_some_and(|ask| request[2] == GIVE_SD && is_confirmation(&ask, &request[HEAD..end]) && give(&ask, None))
+            {
+                self.answer[2..HEAD].copy_from_slice(&[PORTION_ABLE | ECHO_BAD, 0, request[3]]);
+                self.answer[HEAD] = check(&self.answer[..HEAD]);
+                self.answered = HEAD + 1;
+                self.confirmed = None;
+            }
         } else {
             self.stats.turns += 1;
-            self.reply(channel, &request[..end], frame);
+            self.confirmed = None;
+            self.reply(channel, &request[..end], frame, give);
         }
         self.prepare(channel);
         channel.line.put(0, &self.answer[..self.answered]);
@@ -249,7 +297,7 @@ impl Exchange {
     }
 
     /// Составить ответ на новый запрос.
-    fn reply<L: Line>(&mut self, channel: &Channel<L>, request: &[u8], frame: &mut dyn FnMut(u8, &[u8])) {
+    fn reply<L: Line>(&mut self, channel: &Channel<L>, request: &[u8], frame: &mut dyn FnMut(u8, &[u8]), give: &mut Give) {
         let (flags, data) = (request[2], &request[HEAD..]);
         let mut room = usize::from(request[4]).min(CHUNK);
         let mut status = PORTION_ABLE;
@@ -259,6 +307,8 @@ impl Exchange {
             self.wanted = 0;
             self.frame.clear();
             self.answer[2] = 0;
+            self.given = None;
+            self.close_block(channel);
             self.close_listen(channel);
         }
         if flags & DROP_OLD != 0 {
@@ -267,7 +317,7 @@ impl Exchange {
             queue.shown = false;
             queue.left = 0;
         }
-        if flags & PORTION_DONE != 0 {
+        if flags & PORTION_DONE != 0 && flags & GIVE_SD == 0 {
             if self.wanted > 0 && self.arrived >= whole(self.wanted) {
                 self.stats.portions += 1;
                 status |= PORTION_OK;
@@ -283,7 +333,19 @@ impl Exchange {
             }
             (self.wanted, self.arrived) = (0, 0);
         }
-        if flags & PORTION_ASK != 0 {
+        // Блок, выданный по просьбе, подтверждает только следующая просьба. Пришло другое — Evo его бросила.
+        if flags & (GIVE | GIVE_SD) == 0 && self.given.take().is_some() {
+            self.close_block(channel);
+            self.close_listen(channel);
+        }
+        if flags & (GIVE | GIVE_SD) != 0 {
+            room = 0;
+            // Блок из очереди ещё не подтверждён, и его место занято. Так не бывает: Evo берёт блоки по одному. Тогда блока по просьбе нет.
+            let busy = channel.queue.lock().shown;
+            if !busy {
+                status |= self.give(channel, flags, data, give);
+            }
+        } else if flags & PORTION_ASK != 0 {
             room = 0;
             if let [code, low, high, prefix @ ..] = data {
                 let wanted = usize::from(u16::from_le_bytes([*low, *high]));
@@ -299,7 +361,7 @@ impl Exchange {
         }
 
         let mut queue = channel.queue.lock();
-        status |= self.offer_block(channel, &mut queue, flags & CAN_BLOCK != 0);
+        status |= self.offer_block(channel, &mut queue, flags & CAN_BLOCK != 0 && flags & (GIVE | GIVE_SD) == 0);
         let mut sent = 0;
         if status & TAKE_BLOCK == 0 {
             if queue.left > 0 {
@@ -381,6 +443,56 @@ impl Exchange {
         self.stats.blocks += 1;
         TAKE_BLOCK
     }
+    /// Evo просит блок данных приказа. Прежний, если он был, она этим подтверждает: вернулся верным — выставляем тот, о котором
+    /// просит; нет — прежний ещё раз (ответ с ECHO_BAD), а после трёх неудач отказываем. Блока может и не оказаться (ответ без
+    /// TAKE_BLOCK): так Evo, попросив блок «за последним», узнаёт, что последний дошёл.
+    fn give<L: Line>(&mut self, channel: &Channel<L>, flags: u8, ask: &[u8], give: &mut Give) -> u8 {
+        if let Some(previous) = self.given.take() {
+            // Конец чтения или записи мог пропасть в линии: блок ещё выставлен, приём открыт. Закрыть самим.
+            if self.sending || self.listening {
+                self.stats.lost_ends += 1;
+                self.close_block(channel);
+                self.close_listen(channel);
+            }
+            // Просят следующий по порядку — значит, речь о том же приказе. Иначе Evo начала заново, и прежний блок ей не нужен.
+            let follows = match previous {
+                Given::Block([order, index]) => flags == GIVE && ask == [order, index.wrapping_add(1)],
+                Given::Portion(sent) => flags == GIVE_SD && is_confirmation(&sent, ask),
+            };
+            if follows {
+                if !self.echo_good {
+                    self.stats.bad_blocks += 1;
+                    self.tries += 1;
+                    if self.tries >= 3 {
+                        return ECHO_BAD;
+                    }
+                    self.given = Some(previous);
+                    return TAKE_BLOCK | ECHO_BAD; // по-прежнему в self.block
+                }
+                if let Given::Portion(sent) = previous {
+                    if !give(&sent, None) {
+                        return ECHO_BAD;
+                    }
+                    self.confirmed = Some(sent);
+                    return PORTION_OK;
+                }
+            }
+        }
+        let (given, size) = match (flags, ask) {
+            (GIVE, &[order, index]) => (Given::Block([order, index]), BLOCK),
+            (GIVE_SD, &[order, device, a, b, c, d, count]) if count > 0 && usize::from(count) * BLOCK <= PORTION => {
+                (Given::Portion([order, device, a, b, c, d, count]), usize::from(count) * BLOCK)
+            }
+            _ => return ECHO_BAD,
+        };
+        if !give(ask, Some(&mut self.block[..size])) {
+            return 0;
+        }
+        self.given = Some(given);
+        self.tries = 0;
+        self.stats.blocks += 1;
+        TAKE_BLOCK
+    }
     fn close_block<L: Line>(&mut self, channel: &Channel<L>) {
         if self.sending && channel.line.drop_block() {
             self.sending = false;
@@ -398,8 +510,10 @@ impl Exchange {
         if status & TAKE_BLOCK != 0 {
             self.echo_good = false;
             self.expect = Expect::Echo;
-            self.sending = self.sending || channel.line.send(&self.block);
-            self.listening = self.listening || channel.line.listen(self.block.len());
+            let size = self.block_size();
+            self.block[size..size + 4].fill(0);
+            self.sending = self.sending || channel.line.send(&self.block[..size + 4]);
+            self.listening = self.listening || channel.line.listen(size + 4);
         }
         if status & PORTION_READY != 0 {
             self.expect = Expect::Portion;
@@ -407,6 +521,10 @@ impl Exchange {
             self.listening = self.listening || channel.line.listen(whole(self.wanted) + 4);
         }
     }
+}
+
+fn is_confirmation(sent: &[u8; 7], ask: &[u8]) -> bool {
+    ask.len() == 7 && ask[..6] == sent[..6] && ask[6] == 0
 }
 
 /// Забрать из очереди столько байтов, сколько влезает в `to`: они там есть.

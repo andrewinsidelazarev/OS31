@@ -1,0 +1,41 @@
+title Visualizzatore
+of di
+wall Usa come sfondo
+full Schermo intero
+window Torna alla finestra
+prev Precedente
+next Successiva
+wrap A capo
+large Grande
+find Cerca
+find.hint Cerca nel testo
+find.back Indietro
+find.next Avanti
+find.close Chiudi la ricerca
+find.none Nessun risultato
+line Riga
+read lette
+loading Lettura del file…
+making Preparo l’immagine…
+percent #%
+empty Il file è vuoto
+nothing Nessun file scelto
+nothing.how Apri un'immagine o un testo in File: Invio o doppio clic
+failed Impossibile leggere il file
+failed.check Controlla che il disco sia collegato e il file integro
+memory Memoria insufficiente
+memory.check Chiudi altri programmi e riprova
+unknown Nessun programma apre questo file
+retry Riprova
+partial Il file è troppo grande. È mostrato solo l'inizio.
+torn Danneggiato, se ne vede una parte
+key.line Per riga
+key.page Per pagina
+key.code Codifica
+key.choose Scegli
+key.cancel Annulla
+b B
+kb KB
+mb MB
+gb GB
+point ,

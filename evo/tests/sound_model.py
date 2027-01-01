@@ -8,6 +8,8 @@ from os_model import AY_DATA, AY_REG, SAA_DATA, SAA_REG, SECOND, EvoOs, GeneralS
 
 MICROSECOND = SECOND // 1_000_000
 AY, FM, SAA, OPL4, GS = 1, 2, 4, 8, 16                                      # разряды карт протокола
+MULTI = 0x100                                                               # это ZX-MultiSound: понимает и F0…F7
+OPL3 = 0x40                                                                 # карта без волновой части: для протокола это та же OPL4
 AY0, AY1, FM0, FM1, SAA1, OPL0, OPL1, WAVE = range(8)                       # микросхемы evo_tune.h
 
 
@@ -20,8 +22,9 @@ class ModCard(GeneralSound):
         self.stream = False
         self.module = b""
         self.playing = False
-        self.handle: int | None = None
-        self.where = (0, 0)
+        self.parameter: int | None = None           # число, положенное перед командой
+        self.volume, self.place = 64, (0, 0, 0)     # громкость; позиция, скорость, темп
+        self.history: list[tuple] = []              # (время, что сделала карта, …)
 
     def status(self) -> int:
         if self.now() < self.wake:
@@ -31,7 +34,7 @@ class ModCard(GeneralSound):
     def command(self, value: int) -> None:
         super().command(value)
         if value == 0xF3:
-            self.reply, self.stream, self.playing, self.module, self.handle = None, False, False, b"", None
+            self.reply, self.stream, self.playing, self.module, self.volume = None, False, False, b"", 64
             self.command_wait = 200                 # сброс программы карты — дело не быстрое
         elif value == 0x30:
             assert not self.module, "память прошлого модуля не освобождена"
@@ -42,18 +45,26 @@ class ModCard(GeneralSound):
             assert not self.data_wait, "поток закрывают, а последний байт не взят"
             self.stream, self.module, self.reply = False, bytes(self.data), 7
         elif value == 0x31:
-            assert self.handle == 7, "играть велят не загруженный модуль"
-            self.playing = True
+            assert self.parameter == 7, "играть велят не загруженный модуль"
+            self.playing, self.place, self.reply = True, (0, 6, 125), 7
         elif value in (0x32, 0x33):
-            self.playing = value == 0x33
-        elif value in (0x60, 0x61):
-            self.reply = self.where[value - 0x60]
+            self.playing, self.reply = value == 0x33, 7
+        elif value == 0x2A:
+            self.volume, self.reply = self.parameter, self.volume
+        elif value == 0x65:
+            assert self.module, "модуля нет"
+            self.playing, self.place, self.reply = True, (self.parameter, *self.place[1:]), 7
+        elif value == 0x66:
+            speed, tempo = (self.parameter, self.place[2]) if self.parameter < 32 else (self.place[1], self.parameter)
+            self.place = self.place[0], speed, tempo
+        if value in (0x31, 0x32, 0x33, 0x2A, 0x65, 0x66, 0xF3):
+            self.history.append((self.now(), self.playing, self.volume, self.place))
 
     def put(self, value: int) -> None:
         if self.stream:
             super().put(value)
         else:
-            self.handle = value
+            self.parameter = value
 
 
 class SoundEvo(EvoOs):
@@ -71,7 +82,7 @@ class SoundEvo(EvoOs):
         self.flags = [3 if which & FM else 0] * 2 + [0xE0]  # после включения флаги могут быть любыми
         self.wave_ram = bytearray(1 << 22)
         self.fm = 0 if which & FM else None
-        self.opl = 0 if which & OPL4 else None
+        self.opl = 0 if which & (OPL4 | OPL3) else None
         self.gs = ModCard(self.time, wake) if which & GS else None
 
     # --- запись ---
@@ -79,7 +90,7 @@ class SoundEvo(EvoOs):
     def _sound_out(self, port: int, value: int) -> None:
         super()._sound_out(port, value)
         if port == AY_REG:
-            if self.turbo and value >= (0xF8 if self.which & FM else 0xFE):
+            if self.turbo and value >= (0xF0 if self.which & MULTI else 0xF8 if self.which & FM else 0xFE):
                 self.ay_select = ~value & 1
                 self.fm_mode = not value & 6
             else:
@@ -92,9 +103,9 @@ class SoundEvo(EvoOs):
                 self.saa_reg = value
             else:
                 self.chips[SAA1][self.saa_reg] = value
-        elif self.which & OPL4 and port in (0xC4, 0xC6, 0x7E):
+        elif self.opl is not None and port in (0xC4, 0xC6, 0x7E):
             self.opl_reg[(0xC4, 0xC6, 0x7E).index(port)] = value
-        elif self.which & OPL4 and port in (0xC5, 0xC7, 0x7F):
+        elif self.opl is not None and port in (0xC5, 0xC7, 0x7F):
             self._opl_out((0xC5, 0xC7, 0x7F).index(port), value)
 
     def sound_select(self) -> int:
@@ -122,6 +133,8 @@ class SoundEvo(EvoOs):
         if part == 1 and reg != 5 and not self.chips[OPL1][5] & 1:
             return                                          # без режима OPL3 второго банка нет
         if part == 2:
+            if not self.which & OPL4:
+                return                                      # волновой части нет: запись уходит в никуда
             if not self.chips[OPL1][5] & 2:
                 assert reg != 6, "звуки OPL4 загружают не в её режиме"
                 return
@@ -154,7 +167,7 @@ class SoundEvo(EvoOs):
                 return super().read_port(port) | self._flags(self.ay_select, 1)
             chip = self.ay_select + (FM0 if self.which & FM else AY0)
             return self.absent if self.ay_reg >= 0x10 and self.absent is not None else self.chips[chip][self.ay_reg & 15]
-        if low == 0xC4 and self.which & OPL4:
+        if low == 0xC4 and self.opl is not None:
             return super().read_port(port) | self._flags(2, 0xC0)
         if low == 0x7F and self.which & OPL4:
             if not self.chips[OPL1][5] & 2:

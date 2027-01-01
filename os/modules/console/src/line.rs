@@ -71,6 +71,8 @@ enum Kind {
     Command,
     /// Ответ на вопрос.
     Answer,
+    /// Подтверждение именем тома. Без истории, с ограничением времени.
+    Confirm,
     /// Кусок текста, который вставили: запоминать его незачем.
     Paste,
     /// Пароль: вместо букв видны звёздочки.
@@ -134,18 +136,69 @@ impl Console {
     }
 
     fn key(&mut self) -> u8 {
+        self.key_before(u64::MAX)
+    }
+
+    fn key_before(&mut self, deadline: u64) -> u8 {
         loop {
+            let timeout = if deadline == u64::MAX {
+                FOREVER
+            } else {
+                let Some(left) = deadline.checked_sub(os::clock_us()) else { return 3 }; // как Ctrl+C
+                Duration::from_micros(left)
+            };
             let heard = KEYS.came.count();
             let byte = KEYS.queue.lock().pop_front(); // отдельной строкой: внутри if let замок остался бы взят
             if let Some(byte) = byte {
                 KEYS.taken.ring();
                 return byte;
             }
-            KEYS.came.wait(heard, FOREVER);
+            KEYS.came.wait(heard, timeout);
         }
     }
 
-    /// Команда. `None` — человек передумал: Ctrl-C.
+    /// Esc прерывает долгую команду. Для старых клиентов остаётся сигнал ETX по последовательной линии.
+    pub fn interrupted(&mut self) -> bool {
+        self.cancel_key(true)
+    }
+
+    pub fn cancel_wait(&mut self) -> bool {
+        self.cancel_key(false)
+    }
+
+    // Стрелки и F1 тоже начинаются с ESC. Дать линии время прислать вторую часть.
+    fn lone_escape(at: usize) -> bool {
+        let heard = KEYS.came.count();
+        if KEYS.queue.lock().len() == at {
+            KEYS.came.wait(heard, Duration::from_millis(100));
+        }
+        !matches!(KEYS.queue.lock().get(at), Some(b'[' | b'O'))
+    }
+
+    fn cancel_key(&mut self, allow_break: bool) -> bool {
+        let mut queue = KEYS.queue.lock();
+        if !allow_break && queue.contains(&3) {
+            queue.retain(|&key| key != 3);
+            KEYS.taken.ring();
+        }
+        let Some(at) = (0..queue.len()).find(|&at| {
+            queue[at] == 3 || (queue[at] == 27 && !matches!(queue.get(at + 1), Some(b'[' | b'O')))
+        }) else { return false };
+        if queue[at] == 27 && at + 1 == queue.len() {
+            drop(queue);
+            if !Self::lone_escape(at + 1) {
+                return false;
+            }
+            queue = KEYS.queue.lock();
+        }
+        queue.drain(..=at);
+        drop(queue);
+        KEYS.taken.ring();
+        self.after_return = false;
+        true
+    }
+
+    /// Команда. `None` — человек передумал.
     pub fn command(&mut self, prompt: &str) -> Option<String> {
         self.line(prompt, Kind::Command)
     }
@@ -165,13 +218,34 @@ impl Console {
         self.ask(question).is_some_and(|answer| ["yes", "y"].iter().any(|yes| answer.eq_ignore_ascii_case(yes)))
     }
 
+    /// На стирание нужно ответить после предупреждения. Вставленный вместе с командой ответ не подходит.
+    pub fn confirm_volume(&mut self, path: &str) -> bool {
+        self.confirm(&format!("Type {path} within 120 s to erase it, or press Enter to cancel.\n> ")).as_deref() == Some(path)
+    }
+
+    /// Явный выбор после предупреждения. Старая вставка и история здесь опасны.
+    pub fn confirm(&mut self, question: &str) -> Option<String> {
+        {
+            let mut queue = KEYS.queue.lock();
+            if !queue.is_empty() && !(self.after_return && queue.len() == 1 && queue.front() == Some(&b'\n')) {
+                queue.clear();
+                drop(queue);
+                KEYS.taken.ring();
+                return None;
+            }
+        }
+        self.line(question, Kind::Confirm)
+    }
+
     fn line(&mut self, prompt: &str, kind: Kind) -> Option<String> {
+        let deadline = if kind == Kind::Confirm { os::clock_us() + 120_000_000 } else { u64::MAX };
         self.print(prompt);
         // Место — сразу на самую длинную: пароль не останется в памяти по частям.
-        let mut line = Line { text: String::with_capacity(LONGEST), secret: kind == Kind::Secret };
+        let mut line = Line { text: String::with_capacity(LONGEST), secret: kind == Kind::Secret, at: 0 };
         let mut place = None; // которая строка истории показана
+        let mut invalid = false;
         loop {
-            let byte = self.key();
+            let byte = self.key_before(deadline);
             if core::mem::take(&mut self.after_return) && byte == b'\n' {
                 continue;
             }
@@ -179,15 +253,32 @@ impl Console {
                 b'\r' | b'\n' => {
                     self.after_return = byte == b'\r';
                     self.print("\n");
+                    if invalid {
+                        return None;
+                    }
                     break;
+                }
+                21 if line.text.is_empty() => {} // терминал сменил режим, нечего стирать
+                21 | 27 if byte == 21 || Self::lone_escape(0) => {
+                    drop(Secret(line.text));
+                    self.print("\n");
+                    return None;
                 }
                 3 => {
                     drop(Secret(line.text));
                     self.print("^C\n");
                     return None;
                 }
+                // Только печатные ASCII, Backspace и Enter. Ни история, ни достраивание пути здесь не работают.
+                // Неверную строку дочитываем до Enter, иначе её хвост мог бы стать командой.
+                _ if invalid => {}
                 8 | 127 => line.erase(self),
+                _ if kind == Kind::Confirm && !(b' '..=b'~').contains(&byte) => invalid = true,
+                // Ctrl+A и Ctrl+E — в начало и в конец строки, как привыкли в терминалах; то же делают Home и End.
+                1 => line.home(self),
+                5 => line.end(self),
                 b'\t' if kind == Kind::Command => {
+                    line.end(self); // дополняется вся строка: курсор — в её конец
                     let add = help::complete(self, &line.text).unwrap_or_else(|| {
                         self.print(prompt);
                         self.print(&line.text);
@@ -196,7 +287,13 @@ impl Console {
                     add.chars().for_each(|letter| line.add(self, letter));
                 }
                 27 => match self.escape() {
+                    Some(Escape::Left) => line.left(self),
+                    Some(Escape::Right) => line.right(self),
+                    Some(Escape::Home) => line.home(self),
+                    Some(Escape::End) => line.end(self),
+                    Some(Escape::Delete) => line.delete(self),
                     Some(Escape::Help) if kind == Kind::Command => {
+                        line.end(self); // строку сейчас напечатают заново целиком: курсор окажется в её конце
                         self.print("\n");
                         help::about_typed(self, &line.text);
                         self.print(prompt);
@@ -250,10 +347,18 @@ impl Console {
         }
         core::str::from_utf8(&bytes[..size]).ok()?.chars().next()
     }
-    /// Клавиша без буквы: ESC [ … буква. F1 у одних терминалов — ESC O P, у других — ESC [ 1 1 ~.
+    /// Клавиша без буквы: ESC [ … буква. F1 у одних терминалов — ESC O P, у других — ESC [ 1 1 ~. Стрелки — ESC [ A, B, C, D
+    /// (вверх, вниз, вправо, влево), Home и End — ESC [ H и ESC [ F, Delete — ESC [ 3 ~.
     fn escape(&mut self) -> Option<Escape> {
         match self.key() {
-            b'O' => (self.key() == b'P').then_some(Escape::Help),
+            b'O' => match self.key() {
+                b'P' => Some(Escape::Help),
+                b'C' => Some(Escape::Right),
+                b'D' => Some(Escape::Left),
+                b'H' => Some(Escape::Home),
+                b'F' => Some(Escape::End),
+                _ => None,
+            },
             b'[' => {
                 let mut number = 0_u32;
                 loop {
@@ -262,7 +367,15 @@ impl Console {
                         b':' | b';' => {}
                         b'A' => return Some(Escape::Older),
                         b'B' => return Some(Escape::Newer),
+                        b'C' => return Some(Escape::Right),
+                        b'D' => return Some(Escape::Left),
+                        b'H' => return Some(Escape::Home),
+                        b'F' => return Some(Escape::End),
                         b'~' if number == 11 => return Some(Escape::Help),
+                        // У разных терминалов Home, End и Delete — разные числа перед тильдой.
+                        b'~' if number == 1 || number == 7 => return Some(Escape::Home),
+                        b'~' if number == 4 || number == 8 => return Some(Escape::End),
+                        b'~' if number == 3 => return Some(Escape::Delete),
                         _ => return None,
                     }
                 }
@@ -275,27 +388,96 @@ enum Escape {
     Help,
     Older,
     Newer,
+    Left,
+    Right,
+    Home,
+    End,
+    Delete,
 }
 
-/// Строка на экране: сколько букв, столько и мест.
+/// Строка на экране: сколько букв, столько и мест. `at` — перед которой буквой стоит курсор (счёт в буквах, не в байтах:
+/// русская буква занимает два байта, а на экране — одно место).
+///
+/// КАК ДВИГАЕТСЯ КУРСОР. Терминалы бывают разные (окно ОС, программа на компьютере по сети или по USB), поэтому редактор
+/// пользуется только тем, что понимает любой из них: знак «шаг назад» (8) сдвигает курсор влево, а чтобы сдвинуть его вправо,
+/// достаточно напечатать букву, которая там уже стоит. Вставили или стёрли букву в середине — печатаем заново всё, что правее,
+/// и шагами назад возвращаем курсор на место.
 struct Line {
     text: String,
     secret: bool,
+    at: usize,
 }
 impl Line {
+    fn count(&self) -> usize {
+        self.text.chars().count()
+    }
+    /// С какого байта начинается буква номер `at`.
+    fn byte(&self, at: usize) -> usize {
+        self.text.char_indices().nth(at).map_or(self.text.len(), |(byte, _)| byte)
+    }
+    /// Напечатать строку от буквы `from` до конца и вернуть курсор туда, где он стоит. `blank` — после стёртой буквы: строка
+    /// стала короче, и её прежнюю последнюю букву на экране надо закрыть пробелом.
+    fn show(&self, console: &mut Console, from: usize, blank: bool) {
+        let mut out: String = self.text.chars().skip(from).map(|letter| if self.secret { '*' } else { letter }).collect();
+        if blank {
+            out.push(' ');
+        }
+        let back = from + out.chars().count() - self.at;
+        (0..back).for_each(|_| out.push('\x08'));
+        console.print(&out);
+    }
+    /// Буква встаёт перед курсором.
     fn add(&mut self, console: &mut Console, letter: char) {
         if self.text.len() + letter.len_utf8() <= LONGEST {
-            self.text.push(letter);
-            let mut bytes = [0; 4];
-            console.print(if self.secret { "*" } else { letter.encode_utf8(&mut bytes) });
+            let byte = self.byte(self.at);
+            self.text.insert(byte, letter);
+            self.at += 1;
+            self.show(console, self.at - 1, false);
         }
     }
+    /// Backspace: стереть букву слева от курсора.
     fn erase(&mut self, console: &mut Console) {
-        if self.text.pop().is_some() {
-            console.print("\x08 \x08");
+        if self.at > 0 {
+            self.at -= 1;
+            let byte = self.byte(self.at);
+            self.text.remove(byte);
+            console.print("\x08");
+            self.show(console, self.at, true);
+        }
+    }
+    /// Delete: стереть букву под курсором.
+    fn delete(&mut self, console: &mut Console) {
+        if self.at < self.count() {
+            let byte = self.byte(self.at);
+            self.text.remove(byte);
+            self.show(console, self.at, true);
+        }
+    }
+    fn left(&mut self, console: &mut Console) {
+        if self.at > 0 {
+            self.at -= 1;
+            console.print("\x08");
+        }
+    }
+    fn right(&mut self, console: &mut Console) {
+        if let Some(letter) = self.text.chars().nth(self.at) {
+            let mut bytes = [0; 4];
+            console.print(if self.secret { "*" } else { letter.encode_utf8(&mut bytes) });
+            self.at += 1;
+        }
+    }
+    fn home(&mut self, console: &mut Console) {
+        while self.at > 0 {
+            self.left(console);
+        }
+    }
+    fn end(&mut self, console: &mut Console) {
+        while self.at < self.count() {
+            self.right(console);
         }
     }
     fn replace(&mut self, console: &mut Console, with: &str) {
+        self.end(console);
         while !self.text.is_empty() {
             self.erase(console);
         }

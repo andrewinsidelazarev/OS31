@@ -10,6 +10,8 @@
 //! исполнят. Успеет за это время напечататься много — уйдёт одним приказом. Главный поток отвечает консоли, принимает клавиши и новости об
 //! экране и об Evo. Page Up и Page Down листают то, что уехало вверх; об этом говорит нижняя строка окна.
 //!
+//! **Язык.** Всё, что печатает консоль, — по-английски, но зовут её на языке системы: заголовок окна тот же, что и подпись её плитки в «Пуске».
+//!
 //! **Клавиши.** В окне их присылает служба `screen` — только тогда, когда окно впереди. На экране Evo окон нет, и клавиши идут прямо от
 //! службы `input`. Клавиатура — любая, какая есть у ОС: Evo, а если подключена, то и беспроводная.
 #![no_std]
@@ -22,7 +24,9 @@ use os::{
     alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec},
     evo::Evo,
     input,
+    menu::{Menu, Shown},
     screen::{self, Input, Key, Screen, Steps},
+    settings::{News, Settings},
 };
 use sheet::{BRIGHT, COLUMNS, Sheet, WHITE, YELLOW};
 
@@ -49,6 +53,8 @@ enum View {
 
 struct State {
     sheet: Sheet,
+    /// Как консоль зовётся на языке системы.
+    name: &'static str,
     view: View,
     /// Окно консоли открыто или вот-вот откроется.
     wanted: bool,
@@ -96,6 +102,13 @@ impl State {
             let _ = reader.reply(0, [0; 4], &part);
         }
     }
+    /// Вставить текст из буфера обмена так, будто его набрали. Переводы строк и табуляции — пробелами: вставленное не должно
+    /// исполниться само, пока человек не нажал Enter.
+    fn paste(&mut self) {
+        let text = os::clipboard::text().unwrap_or_default();
+        let plain: String = text.trim_end().chars().map(|sign| if sign.is_control() { ' ' } else { sign }).collect();
+        self.type_in(plain.as_bytes());
+    }
     fn pressed(&mut self, key: Key) {
         if !key.down || !self.typing {
             return; // печатать вслепую незачем
@@ -103,22 +116,36 @@ impl State {
         match key.code {
             INPUT_KEY_PAGE_UP => self.sheet.page(1),
             INPUT_KEY_PAGE_DOWN => self.sheet.page(-1),
+            // Выделения в терминале нет. Копируем видимый экран, не посылая команду в консоль.
+            INPUT_KEY_INSERT if key.shift && !key.ctrl => self.paste(),
+            INPUT_KEY_INSERT if key.ctrl => drop(os::clipboard::put_text(&self.sheet.text())),
+            _ if key.ctrl && !key.alt && !key.gui && (key.code == 6 || matches!(key.sign, Some('c' | 'C'))) => {
+                let _ = os::clipboard::put_text(&self.sheet.text());
+            }
+            _ if key.ctrl && !key.alt && !key.gui && matches!(key.sign, Some('v' | 'V')) => self.paste(),
             _ => {
                 let mut letter = [0; 4];
                 let bytes: &[u8] = match (key.code, key.sign) {
                     _ if key.alt || key.gui => &[],
-                    // Ctrl и буква — её номер по алфавиту: Ctrl + C — 3. Буква, а не место: у немцев Z и Y поменялись местами.
+                    // Остальные управляющие сочетания, например Ctrl+A и Ctrl+E.
                     (_, Some(sign @ ('a'..='z' | 'A'..='Z'))) if key.ctrl => {
                         letter[0] = sign as u8 & 0x1F;
                         &letter[..1]
                     }
                     _ if key.ctrl => &[],
                     (INPUT_KEY_ENTER | INPUT_KEY_PAD_ENTER, _) => b"\r",
+                    (INPUT_KEY_ESC, _) => b"\x1b",
                     (INPUT_KEY_BACKSPACE, _) => b"\x08",
                     (INPUT_KEY_TAB, _) => b"\t",
                     (INPUT_KEY_F1, _) => b"\x1B[11~",
                     (INPUT_KEY_UP, _) => b"\x1B[A",
                     (INPUT_KEY_DOWN, _) => b"\x1B[B",
+                    // Курсор по строке: влево, вправо, в начало, в конец; Delete стирает букву под курсором.
+                    (INPUT_KEY_RIGHT, _) => b"\x1B[C",
+                    (INPUT_KEY_LEFT, _) => b"\x1B[D",
+                    (INPUT_KEY_HOME, _) => b"\x1B[H",
+                    (INPUT_KEY_END, _) => b"\x1B[F",
+                    (INPUT_KEY_DELETE, _) => b"\x1B[3~",
                     (_, Some(sign)) => sign.encode_utf8(&mut letter).as_bytes(),
                     _ => &[],
                 };
@@ -155,17 +182,26 @@ impl State {
 
 // ---- Экран ----
 
-/// Окно консоли: номер, размер буквы.
+/// Как зовётся консоль: теми же словами, что и её плитка (`console` в `modules/shell/words`).
+fn name(settings: &Settings) -> &'static str {
+    if settings.get("shell.language").is_ok_and(|language| language == "ru") { "Консоль" } else { "Console" }
+}
+fn title(name: &str) -> String {
+    format!("app_console\t{name}")
+}
+
+/// Окно консоли: номер, имя в заголовке, размер буквы.
 struct Window {
     number: u32,
+    name: &'static str,
     glyph: i32,
     line: i32,
 }
-fn open_window(screen: &Screen, port: &Port) -> Result<(Window, i32)> {
+fn open_window(screen: &Screen, port: &Port, name: &'static str) -> Result<(Window, i32)> {
     let (glyph, line) = screen.font(screen::MONO)?;
     let lines = ((screen.room()?.h - SCREEN_FRAME_HEIGHT as i32) / line).min(MOST_LINES);
-    let number = screen.window(COLUMNS as i32 * glyph, lines * line, "Console", port)?;
-    Ok((Window { number, glyph, line }, lines))
+    let number = screen.window_with(COLUMNS as i32 * glyph, lines * line, &title(name), SCREEN_MENUS, port)?;
+    Ok((Window { number, name, glyph, line }, lines))
 }
 
 fn draw(shared: &Shared, evo: &Evo, screen: Option<&Screen>) {
@@ -174,7 +210,7 @@ fn draw(shared: &Shared, evo: &Evo, screen: Option<&Screen>) {
     loop {
         let heard = shared.changed.count();
         let (mut steps, mut order) = (Steps::new(), Vec::new());
-        let (now, open, raise) = {
+        let (now, open, raise, name) = {
             let mut state = shared.state.lock();
             let (now, open) = (state.view, state.wanted);
             match (now, &window) {
@@ -182,17 +218,17 @@ fn draw(shared: &Shared, evo: &Evo, screen: Option<&Screen>) {
                 (View::Window(..), Some(window)) if open && now == done => state.sheet.paint(&mut steps, SCREEN_STEPS as usize, window.glyph, window.line),
                 _ => {}
             }
-            (now, open, core::mem::take(&mut state.asked))
+            (now, open, core::mem::take(&mut state.asked), state.name)
         };
         let shown = match (now, screen) {
             (View::Text(session), _) if !order.is_empty() => evo.order(EVO_ORDER_TEXT, session, &order, &mut []).is_ok(),
             (View::Window(..), Some(screen)) if !open || now != done => {
                 // Закрыли крестиком, ещё не звали или экран подняли заново.
                 if let Some(old) = window.take() {
-                    let _ = screen.close(old.number);
+                    let _ = if open { screen.close_to_reopen(old.number) } else { screen.close(old.number) };
                 }
                 done = View::Nowhere;
-                match open.then(|| open_window(screen, &shared.window)) {
+                match open.then(|| open_window(screen, &shared.window, name)) {
                     None => shared.changed.wait(heard, FOREVER),
                     Some(Ok((fresh, lines))) => {
                         (window, done) = (Some(fresh), now);
@@ -202,7 +238,11 @@ fn draw(shared: &Shared, evo: &Evo, screen: Option<&Screen>) {
                 }
                 continue;
             }
-            (View::Window(..), Some(screen)) if let Some(window) = &window => {
+            (View::Window(..), Some(screen)) if let Some(window) = &mut window => {
+                if window.name != name {
+                    window.name = name; // сменили язык системы
+                    let _ = screen.title(window.number, &title(name));
+                }
                 if raise {
                     let _ = screen.raise(window.number);
                 }
@@ -252,7 +292,7 @@ fn look(shared: &Shared, evo: &Evo, screen: Option<&Screen>) {
     }
     if fresh != state.view {
         if state.typing {
-            state.type_in(b"\x03"); // недописанную команду консоль забудет
+            state.type_in(b"\x15"); // сбросить недописанную строку, сохранив уже запущенную операцию
         }
         (state.view, state.typing) = (fresh, false);
         state.told.clear();
@@ -280,14 +320,24 @@ fn look(shared: &Shared, evo: &Evo, screen: Option<&Screen>) {
     shared.changed.ring();
 }
 
+/// Пункты меню правой кнопки.
+#[derive(Clone, Copy)]
+enum Do {
+    Copy,
+    Paste,
+}
+
 fn main() -> Result {
     let (keyboard, evo) = (input::Devices::open()?, Evo::open()?);
     let (line, calls) = (Port::serve("serial.screen")?, Port::serve("app.console")?);
     let (keys, news, screen_news) = (Port::new()?, Port::new()?, Port::new()?);
     let screen = Screen::open().ok();
     let alone = Service::open("shell").is_err(); // оболочки нет — звать консоль некому
+    let settings = Settings::open().ok();
+    let language = settings.as_ref().and_then(|settings| News::new(settings, &["shell.language"]).ok());
     let state = State {
         sheet: Sheet::new(),
+        name: settings.as_ref().map_or("Console", name),
         view: View::Nowhere,
         wanted: alone,
         asked: false,
@@ -311,10 +361,18 @@ fn main() -> Result {
         os::error!("the keyboard is not available: {why}");
     }
     look(shared, &evo, screen.as_ref());
+    shared.state.lock().sheet.language(&keyboard.mark().unwrap_or_default());
+    // Что выбрали в меню правой кнопки, скажет оболочка.
+    let (choice, mut shown) = (Port::new()?, Shown::default());
     let mut buffer = vec![0; SERIAL_BLOCK as usize];
     loop {
         let Ok((port, message)) = os::receive_any(&mut buffer, FOREVER) else { continue };
-        if port == news.id() || port == screen_news.id() {
+        if let (Some(settings), Some(language)) = (&settings, &language)
+            && language.hears(settings, port, &message)
+        {
+            shared.state.lock().name = name(settings);
+            shared.changed.ring();
+        } else if port == news.id() || port == screen_news.id() {
             if let Message::Gone(_) = message {
                 // Служба перезапустилась и о нас не помнит.
                 let _ = if port == news.id() { evo.watch(&news) } else { watch_screen().unwrap_or(Ok(())) };
@@ -326,19 +384,48 @@ fn main() -> Result {
                 Message::Gone(_) if heard.is_ok() => drop(keyboard.listen(&keys)),
                 Message::Event(event) => {
                     let mut state = shared.state.lock();
-                    if let (Some(key), false) = (input::key(event), matches!(state.view, View::Window(..))) {
+                    if event.code == INPUT_EV_LANGUAGE {
+                        // Язык ввода сменили: его показывает нижняя строка окна консоли.
+                        state.sheet.language(&keyboard.mark().unwrap_or_default());
+                        shared.changed.ring();
+                    } else if let (Some(key), false) = (input::key(event), matches!(state.view, View::Window(..))) {
                         state.pressed(key);
                         shared.changed.ring();
                     }
                 }
                 _ => {}
             }
+        } else if port == choice.id() {
+            let Message::Event(event) = message else { continue };
+            let mut state = shared.state.lock();
+            match shown.chosen(&event) {
+                Some(Do::Copy) => drop(os::clipboard::put_text(&state.sheet.text())),
+                Some(Do::Paste) => state.paste(),
+                None => continue,
+            }
+            drop(state);
+            shared.changed.ring();
         } else if port == shared.window.id() {
             let Message::Event(event) = message else { continue };
             match Input::of(event) {
                 Some(Input::Key(key)) => shared.state.lock().pressed(key),
                 Some(Input::Close(_)) => shared.state.lock().wanted = false,
                 Some(Input::Mouse(mouse)) if mouse.lines != 0 => shared.state.lock().sheet.scroll(mouse.lines),
+                Some(Input::Items(number, at)) => {
+                    // Меню правой кнопки: то же, что и клавишами. Пишет консоль по-английски, но меню — часть ОС: ниже в нём стоят
+                    // «Свернуть» и «Закрыть» оболочки, поэтому и эти строки — на языке системы.
+                    let (copy, paste) = match settings.as_ref().and_then(|settings| settings.get("shell.language").ok()).as_deref() {
+                        Some("ru") => ("Скопировать экран", "Вставить"),
+                        Some("it") => ("Copia lo schermo", "Incolla"),
+                        _ => ("Copy the screen", "Paste"),
+                    };
+                    let mut menu = Menu::new("app_console", shared.state.lock().name);
+                    menu.add(Do::Copy, "copy", copy, "Ctrl+C");
+                    if os::clipboard::text().is_some() {
+                        menu.add(Do::Paste, "list", paste, "Ctrl+V");
+                    }
+                    shown = menu.show(number, at, (80, 60), &choice).unwrap_or_default();
+                }
                 _ => continue,
             }
             shared.changed.ring();

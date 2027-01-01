@@ -2,9 +2,9 @@ name evorun
 about Запуск программ ZX Evolution: SPG, hobeta, TRD, SCL
 kind service
 version 0.1.0
-provides evorun 1.0
+provides evorun 1.1
 needs evo 1.1
-needs files 2.2
+needs files 2.8
 right evo
 right files
 right disk

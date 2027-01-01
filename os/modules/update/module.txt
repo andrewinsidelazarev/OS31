@@ -1,17 +1,21 @@
 name update
 about Обновление ОС: с сервера, из файла и по домашней сети
 kind service
-version 0.1.0
-provides update 1.0
+version 0.3.0
+provides update 1.3
 needs slots 1.0
 needs settings 1.0
-wants net 1.1
+wants net 1.5
 wants tls 1.0
-wants files 2.0
+wants files 2.8
 wants light 1.0
+wants screen 1.7
 right net
 right net.listen
 right files
+right files.write
+right system.write
+right screen.core
 memory 1M
 stack 16K
 priority 4

@@ -1,0 +1,163 @@
+title Музыка
+mood.playing ИГРАЕТ
+mood.paused ПАУЗА
+mood.loading ЧИТАЮ ФАЙЛ
+mood.making ГОТОВЛЮ ЗВУК
+mood.tuning СОЕДИНЕНИЕ
+mood.fetching СКАЧИВАЮ
+mood.error ОШИБКА
+mood.empty НЕТ ПЕСНИ
+mood.ended ПЕСНЯ ЗАКОНЧИЛАСЬ
+empty.title Выберите песню
+empty.files Откройте её в «Файлах» или нажмите
+empty.paste Ctrl+V, если файлы уже скопированы.
+of из
+out вне очереди
+part песня
+reading Читаю файл…
+making Готовлю звук…
+tuning Соединяюсь со станцией…
+fetching Скачиваю песню…
+live Эфир
+queue Очередь
+library Библиотека
+queue.empty В очереди пока нет песен
+library.empty Песен не нашлось
+playlists.empty Списков песен не нашлось
+library.absent Библиотека не работает
+mix Перемешать
+clear Очистить
+play.all Играть всё
+add.all Всё в очередь
+add Добавить в очередь
+search Название, исполнитель, альбом
+search.clear Очистить поиск
+looking Ищу музыку…
+tags Читаю подписи…
+found Найдено
+songs Песни
+artists Исполнители
+albums Альбомы
+playlists Списки песен
+folders Папки
+types Расширения
+song.1 песня
+song.2 песни
+song.5 песен
+playlist.1 список
+playlist.2 списка
+playlist.5 списков
+channel.1 канал
+channel.2 канала
+channel.5 каналов
+instrument.1 инструмент
+instrument.2 инструмента
+instrument.5 инструментов
+bit.1 бит
+bit.2 бита
+bit.5 бит
+kbps кбит/с
+khz кГц
+stereo стерео
+mono моно
+point ,
+spectrum Спектр
+spectrum.range 40 Гц – 20 кГц
+levels Уровни каналов
+fault.disk Диск вынули
+fault.read Диск не отвечает
+fault.gone Файла больше нет
+fault.format Такой формат ОС не знает
+fault.broken Файл испорчен
+fault.module Сбой модуля формата, файл ни при чём
+fault.memory Не хватило памяти для этой песни
+fault.list В списке нет песен
+fault.bank Нет .sf2 в SYSTEM31/SOUNDFONTS
+fault.rom Нет SOUNDFONTS/YRW801.ROM
+fault.kit Рядом с песней нет её .MWK
+fault.net Сети нет
+fault.silent Сервер не отвечает
+fault.nowhere По этому адресу ничего нет
+fault.denied Сервер не пускает
+fault.barred Плееру закрыт выход в сеть
+fault.sound Звук ОС не работает
+again Попробовать ещё раз
+output Куда играть
+output.system Как во всей ОС
+output.system.short как в ОС
+output.dac ЦАП VDAC4
+output.none Выходов звука нет
+cards Звуковые карты Evo
+cards.looking Ищу карты в Evo…
+cards.needs Песне нужен
+cards.other Эту песню играет
+cards.blind есть? Нажмите
+cards.old Нужны OS.SPG 0.7 и сброс Evo
+do.play Играть
+do.pause Пауза
+do.first Сначала
+do.next Следующая песня
+do.prev Предыдущая песня
+do.part.next Следующая песня в файле
+do.part.prev Предыдущая песня в файле
+do.shuffle Вперемешку
+do.shuffle.off Подряд
+do.mix Переставить песни очереди вперемешку
+do.repeat.all Повторять весь список
+do.repeat.one Повторять одну песню
+do.repeat.off Не повторять
+do.mute Без звука
+do.unmute Со звуком
+even.on Нормализатор включён
+even.off Нормализатор выключен
+do.list Показать список
+do.hide Скрыть список
+do.up Выше
+do.down Ниже
+do.remove Убрать из очереди
+do.paste Вставить песни
+do.stop Остановить
+do.keys Все клавиши
+key.space Пробел
+key.right ПКМ
+k.play Играть
+k.pause Пауза
+k.first Сначала
+k.seek 10 секунд
+k.part Песня в файле
+k.list Список
+k.hide Скрыть
+k.output Куда играть
+k.library Библиотека
+k.queue Очередь
+k.volume Громкость
+k.mute Без звука
+k.search Поиск
+k.wipe Очистить
+k.found К найденному
+k.find Найти песню
+k.move Переставить
+k.remove Убрать
+k.close Закрыть
+k.row Строка
+k.choose Выбрать
+k.cancel Отмена
+h.play Играть / пауза
+h.seek На 10 секунд
+h.file Смена файла
+h.part Песня в файле
+h.volume Громкость вне списка
+h.mute Без звука
+h.even Нормализатор
+h.repeat Повтор
+h.shuffle Вперемешку
+h.output Куда играть
+h.list Скрыть / показать
+h.tab Смена вкладки
+h.find Найти песню
+h.row Строка списка
+h.start Играть выбранную
+h.remove Убрать из очереди
+h.move Переставить
+h.menu Меню действий
+h.close Закрыть

@@ -1,0 +1,7 @@
+kind sound
+format sid SID (Commodore 64)
+mime audio/prs.sid
+names sid psid
+starts 50 53 49 44
+or
+starts 52 53 49 44

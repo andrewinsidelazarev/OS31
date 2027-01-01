@@ -9,12 +9,17 @@
 // ДИСК — память ПК (host_disk_…). Его можно испортить: не ответить, ответить ошибкой, сменить носитель. Он помнит все
 // записи по порядку: по ним видно, что осталось бы на диске, выключи питание в любой миг. Диск может быть больше своей
 // памяти: дальше хранятся только записанные блоки, остальные читаются нулями, — так проверяются файлы длиннее 4 ГБ.
+//
+// ПАМЯТЬ обычно не ограничена. host_board() включает общий запас страниц, как на плате: его делят все программы и
+// службы, а раздаётся он по правилам ядра (kernel/main/share.hpp). Сколько страниц занял бы процесс, показывает его куча
+// из sdk/heap.c (boardheap.c), а размеры кода и стеков сообщает проверка (board.py).
 #define HOST_KERNEL
 #include "os.h"
 #include <windows.h>
 #include <bcrypt.h>
 #pragma comment(lib, "bcrypt")
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -27,6 +32,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "block.h"
+#include "boardheap.h"
+#include "../../kernel/main/share.hpp"
 
 namespace {
 
@@ -81,19 +88,151 @@ struct Process {
   int threads = 0;
   HMODULE library = nullptr;
   long long memory = 0, blocks = 0;
+  long long room = 0;                         // больше памяти не давать, байты; 0 — сколько угодно
+  uint32_t calls = 0;                         // сколько раз процесс обращался к ядру: у службы без дела это число почти не растёт
   uint32_t faults = 0;                        // нарушения договора: чужие ручки, лишние замки
   // Программа, запущенная модулем через OS_SYS_SPAWN. Сама она ничего не делает: за неё говорит проверка на Python.
   std::string place, arguments, asked;        // место приложения, параметры запуска; asked — какие права ей дали
+  bool urgent = false;                        // служба поручилась, что её работу человек слышит (OS_LAUNCH_URGENT)
   std::vector<uint8_t> image;
   uint32_t version = 0;
   uint64_t started = 0;
   bool finished = false;
   struct os_exit exit = {};
+  // Память платы: сколько страниц у процесса сейчас и больше скольких ему не положено.
+  bool counted = false, shares = false;       // shares — программа: запас служб ей не достаётся
+  uint32_t pages = 0, most = 0, limit = 0, borrowed = 0;
+  int lend_port = 0;                          // обещал по просьбе отдать лишнее (OS_SYS_LEND): куда просить
+  uint32_t lend_code = 0;
+  board_heap heap = {};
+  std::map<void*, size_t> maps;               // страницы, взятые кучей
 };
 std::vector<Process*> programs;               // работают сейчас
 int spawn_answer;                             // чем ответить на следующий запуск вместо запуска
 std::map<std::string, Port*> interfaces;
 thread_local Process* current;
+
+// Память платы. Правило, кому сколько можно, — из самого ядра: kernel/main/share.hpp.
+using os::page_size;
+struct Size { uint32_t image, stack, limit; bool program; };
+struct Board {
+  bool on = false;
+  uint32_t pages = 0, used = 0, most = 0, shown = 0;
+  std::map<std::string, Size> sizes;          // имя процесса → код и данные, стек главного потока, предел; всё в страницах
+  std::set<Process*> live;
+  std::vector<std::string> refused;           // кому и сколько не дали
+  std::string fullest;                        // кто сколько держал, когда свободного было меньше всего
+} board;
+std::mutex counting;                          // берётся последним: под ним других замков не ждут
+Process* asking;                              // чья куча сейчас просит страницы
+
+uint32_t left_for(const Process* p) {
+  const uint32_t free = board.pages - board.used;
+  return p->shares ? os::share_left(free, p->pages, p->lend_port ? 0 : os::leave_pages) : free;
+}
+// Один вызов OS_SYS_MAP, как AddressSpace::map.
+bool take_pages(Process* p, uint32_t count) {
+  const bool borrows = left_for(p) < count;
+  if (borrows && !(p->shares && os::share_borrows(board.pages - board.used, p->borrowed, count))) return false;
+  if (p->pages + count > p->limit) return false;
+  if (borrows) p->borrowed += count;
+  p->pages += count;
+  p->most = max(p->most, p->pages);
+  board.used += count;
+  board.most = max(board.most, board.used);
+  if (board.used >= board.shown + 16) {       // новое наибольшее: запомнить, кто сколько держит
+    board.shown = board.used;
+    board.fullest.clear();
+    for (const Process* one : board.live) board.fullest += one->name + " " + std::to_string(one->pages) + "\n";
+  }
+  return true;
+}
+void give_pages(Process* p, uint32_t count) { p->pages -= count; p->borrowed -= min(p->borrowed, count); board.used -= count; }
+void refuse(const Process* p, size_t bytes) {
+  board.refused.push_back(p->name + " " + std::to_string(bytes) + " " + std::to_string(board.pages - board.used) + " " + std::to_string(p->pages));
+  // Rust, которому не дали памяти там, где он отказа не ждёт, роняет весь процесс проверки: пусть хоть будет видно, кто это.
+  fprintf(stderr, "[память] %s: не дали %llu байтов, свободно %u КБ, у него уже %u КБ\n", p->name.c_str(), static_cast<unsigned long long>(bytes), (board.pages - board.used) * 4, p->pages * 4);
+  fflush(stderr);
+}
+bool ask_lenders(const Process* process, size_t bytes);
+// Страниц не хватило — попросить у тех, кто обещал отдать, и подождать: как take_or_ask в kernel/main/syscalls.cpp.
+std::atomic<uint64_t> lend_quiet_until;
+template <class Take> bool take_or_ask(Process* p, size_t bytes, Take take) {
+  if (take()) return true;
+  if (!ask_lenders(p, bytes)) return false;
+  for (int waited = 0; waited < 1500 && !p->stopping; waited += 20) {
+    Sleep(20);
+    if (take()) return true;
+  }
+  lend_quiet_until = GetTickCount64() + 3000;
+  return false;
+}
+// Процесс появился: код, данные, стек и две страницы таблицы. false — ядро ответило бы, что памяти нет.
+bool count_in(Process* p) {
+  Size size;
+  {
+    std::lock_guard guard(counting);
+    const auto it = board.sizes.find(p->name);
+    if (!board.on || it == board.sizes.end()) return true;
+    size = it->second;
+  }
+  p->shares = size.program;
+  p->limit = size.limit;
+  const bool fits = take_or_ask(p, size.image * page_size, [&] {
+    std::lock_guard guard(counting);
+    p->counted = true;
+    if (take_pages(p, 4 + size.image) && take_pages(p, size.stack)) { board.live.insert(p); return true; }
+    board.used -= p->pages;
+    p->pages = p->borrowed = 0;
+    return p->counted = false;
+  });
+  std::lock_guard guard(counting);
+  if (!fits) refuse(p, size.image * page_size);
+  return fits;
+}
+// Процесс закончился: страницы возвращаются все разом, что бы он ни забыл.
+void count_out(Process* p) {
+  std::lock_guard guard(counting);
+  if (!p->counted) return;
+  p->counted = false;
+  board.used -= p->pages;
+  p->pages = 0;
+  board.live.erase(p);
+  for (const auto& [memory, bytes] : p->maps) VirtualFree(memory, 0, MEM_RELEASE);
+  p->maps.clear();
+}
+bool count_stack(Process* p, uint32_t bytes) {
+  if (take_or_ask(p, bytes, [&] { std::lock_guard guard(counting); return !p->counted || take_pages(p, (bytes + page_size - 1) / page_size); })) return true;
+  std::lock_guard guard(counting);
+  refuse(p, bytes);
+  return false;
+}
+void uncount_stack(Process* p, uint32_t bytes) {
+  std::lock_guard guard(counting);
+  if (p->counted) give_pages(p, (bytes + page_size - 1) / page_size);
+}
+// Тот же запрос — куче платы. false — на плате malloc вернул бы NULL.
+bool shadow(Process* p, void*& memory, size_t bytes) {
+  if (!p || !p->counted) return true;
+  const bool fits = take_or_ask(p, bytes, [&] {
+    std::lock_guard guard(counting);
+    if (!p->counted) return true;
+    asking = p;
+    void* const got = board_heap_get(&p->heap, memory, bytes);
+    if (got) memory = got;
+    return got != nullptr;
+  });
+  std::lock_guard guard(counting);
+  if (!fits) refuse(p, bytes);
+  return fits;
+}
+void unshadow(Process* p, void* memory) {
+  if (!memory || !p->counted) return;
+  std::lock_guard guard(counting);
+  if (!p->counted) return;
+  asking = p;
+  board_heap_give(&p->heap, memory);
+}
 
 struct Disk {
   std::vector<uint8_t> bytes;
@@ -106,6 +245,7 @@ struct Disk {
   uint32_t fail_write_after = 0;              // закончить ошибкой одну запись, эту по счёту
   int64_t bad_block = -1;                     // блок, который не читается никогда
   uint32_t delay_ms = 0;                      // настоящих миллисекунд на вызов
+  uint32_t fast_blocks = 0;
   uint32_t reads = 0, read_blocks = 0, writes = 0, syncs = 0, infos = 0;
   uint32_t vanish_after = 0;                  // исчезнуть после стольких вызовов
   bool logging = false;
@@ -143,6 +283,29 @@ int add_handle(Process& p, int type, void* object) {
   return OS_E_FULL;
 }
 void* find(Process& p, int handle, int type) { return handle < 1 || handle > 256 || p.handles[handle - 1].type != type ? nullptr : p.handles[handle - 1].object; }
+bool ask_lenders(const Process* process, size_t bytes) {
+  if (GetTickCount64() < lend_quiet_until) return false;
+  std::set<Process*> live;
+  { std::lock_guard guard(counting); live = board.live; }
+  Lock lock(kernel);
+  bool asked = false;
+  for (Process* const one : live) {
+    Port* const port = one == process || !one->lend_port ? nullptr : static_cast<Port*>(find(*one, one->lend_port, Handle::Receive));
+    if (!port) continue;
+    port->events.push_back({0, one->lend_code, {static_cast<uint32_t>(bytes)}, 0, 0});
+    asked = true;
+  }
+  changed.notify_all();
+  return asked;
+}
+int do_lend(Process& p, int handle, uint32_t code) {
+  if (p.kind != OS_KIND_PROGRAM) return OS_E_DENIED;
+  if (code == OS_CODE_DISCONNECT) return OS_E_BAD_VALUE;
+  if (!find(p, handle, Handle::Receive)) return OS_E_BAD_HANDLE;
+  p.lend_port = handle;
+  p.lend_code = code;
+  return OS_OK;
+}
 
 Session* open_session(Port* port, Process* client) {
   Session* const s = new Session{port};
@@ -213,6 +376,7 @@ int disk_call(Disk& d, Session& s, os_call& c, Lock& lock) {
   switch (c.code) {
     case BLOCK_READ: {
       ++d.reads; d.read_blocks += c.out_size / d.block_size;
+      if (c.arg[2] == BLOCK_READ_FAST) d.fast_blocks += c.out_size / d.block_size;
       if (d.fail_reads) { --d.fail_reads; return OS_E_IO; }
       const uint64_t bad = static_cast<uint64_t>(d.bad_block) * d.block_size;
       if (d.bad_block >= 0 && at < bad + d.block_size && at + c.out_size > bad) return OS_E_IO;
@@ -385,7 +549,11 @@ int do_post(Process& p, int handle, uint32_t code, const uint32_t* arg) {
   return OS_OK;
 }
 int do_open(Process& p, const char* name) {
-  if (!p.may_open.count(name) && !p.may_open.count("*")) return OS_E_DENIED;
+  if (!p.may_open.count(name) && !p.may_open.count("*")) {
+    // На плате модуль получил бы такой же отказ и молча остался без части себя. Прогон (run.py) считает эту строку ошибкой.
+    if (p.library) fprintf(stderr, "UNDECLARED: %s opens %s, but its module.txt has no needs or wants for it\n", p.name.c_str(), name);
+    return OS_E_DENIED;
+  }
   const auto it = interfaces.find(name);
   if (it == interfaces.end()) return OS_E_ABSENT;
   if (it->second->state == Port::Failed) return OS_E_STOPPED;
@@ -430,13 +598,14 @@ bool description_of(const std::vector<uint8_t>& image, std::string& text) {
   return false;
 }
 
-int do_spawn(Process& p, const uint8_t* image, size_t size, const char* arguments, size_t arguments_size, os_launch* launch) {
+int do_spawn(Process& p, const uint8_t* image, size_t size, const char* arguments, size_t arguments_size, os_launch* launch, Lock& lock) {
   if (!p.rights.count("spawn")) return OS_E_DENIED;
   if (arguments_size > 4096) return OS_E_TOO_BIG;
   if (launch->size < sizeof *launch) return OS_E_BAD_VALUE;
   const std::string asked(static_cast<const char*>(launch->rights), launch->rights_size);
   for (const auto& right : words(asked.c_str())) if (!p.rights.count(right)) return OS_E_DENIED;
-  if (launch->place_size && p.kind != OS_KIND_SERVICE) return OS_E_DENIED;
+  if ((launch->place_size || launch->flags) && p.kind != OS_KIND_SERVICE) return OS_E_DENIED;
+  if (launch->flags & ~(OS_LAUNCH_URGENT | OS_LAUNCH_ALONE)) return OS_E_BAD_VALUE;
   if (spawn_answer) { const int answer = spawn_answer; spawn_answer = 0; return answer; }
   auto program = std::make_unique<Process>();
   program->image.assign(image, image + size);
@@ -454,16 +623,23 @@ int do_spawn(Process& p, const uint8_t* image, size_t size, const char* argument
     if (word == "version") { unsigned a, b, c; if (sscanf(value, "%u.%u.%u", &a, &b, &c) == 3) program->version = a << 16 | b << 8 | c; }
     if (word == "right" && words(asked.c_str()).count(value)) program->rights.insert(value);
     if (word == "needs" || word == "wants") program->may_open.insert(value);
+    if (launch->flags & OS_LAUNCH_ALONE && (word == "needs" || word == "wants") && interfaces.count(value) && interfaces[value]->owner != &p) return OS_E_DENIED;
     if (word == "needs" && !interfaces.count(value)) { snprintf(launch->missing, sizeof launch->missing, "%s %s", value, extra); return OS_E_ABSENT; }
   }
   if (program->name.empty() || !program->version) return OS_E_BAD_MODULE;
   if (program->kind != OS_KIND_PROGRAM) return OS_E_DENIED;
   for (const auto& module : interfaces) if (module.second->owner && module.second->owner->kind != OS_KIND_PROGRAM && module.second->owner->name == program->name) return OS_E_EXISTS;
   program->asked = asked;
+  program->urgent = launch->flags & OS_LAUNCH_URGENT;
   program->arguments.assign(arguments, arguments_size);
   program->place.assign(static_cast<const char*>(launch->place), launch->place_size);
   program->started = now_us();
   launch->process = program->id;
+  // Место для программы ищут без замка: просят лишнее у других и ждут их ответа. Самой её ещё никто не видит.
+  lock.unlock();
+  const bool fits = count_in(program.get());
+  lock.lock();
+  if (!fits) return OS_E_NO_MEMORY;
   programs.push_back(program.get());
   return add_handle(p, Handle::OfProcess, program.release());
 }
@@ -487,6 +663,7 @@ void end_program(Process* program, uint32_t reason, int code) {
   if (program->finished) return;
   program->finished = true;
   program->exit = {reason, code, 0, 0};
+  count_out(program);
   std::erase(programs, program);
   for (int i = 1; i <= 256; ++i) if (program->handles[i - 1].type) close_handle(*program, i, false);  // его связи ядро закрывает само
   changed.notify_all();
@@ -514,21 +691,22 @@ int do_take(Process& p, uint32_t id) {
   return OS_E_NOT_FOUND;
 }
 
-struct Start { Process* process; void (*function)(void*); void* argument; volatile uint32_t* alive; };
+struct Start { Process* process; void (*function)(void*); void* argument; volatile uint32_t* alive; uint32_t stack; };
 DWORD WINAPI thread_main(void* pointer) {
   const Start start = *static_cast<Start*>(pointer);
   delete static_cast<Start*>(pointer);
   current = start.process;
   start.function(start.argument);
+  uncount_stack(start.process, start.stack);
   Lock lock(kernel);
   if (start.alive) *start.alive = 0;
   --start.process->threads;
   changed.notify_all();
   return 0;
 }
-void start_thread(Process* p, void (*function)(void*), void* argument, volatile uint32_t* alive) {
+void start_thread(Process* p, void (*function)(void*), void* argument, volatile uint32_t* alive, uint32_t stack) {
   { Lock lock(kernel); ++p->threads; }
-  CloseHandle(CreateThread(nullptr, 1 << 20, thread_main, new Start{p, function, argument, alive}, 0, nullptr));
+  CloseHandle(CreateThread(nullptr, 1 << 20, thread_main, new Start{p, function, argument, alive, stack}, 0, nullptr));
 }
 void run_module(void* entry) {
   const int code = reinterpret_cast<int (*)()>(entry)();
@@ -547,7 +725,7 @@ std::set<std::string> words(const char* text) {
 
 // ---- Для модулей ----
 
-#define ENTER Lock lock(kernel); leave_if_stopping(lock); Process& p = *current
+#define ENTER Lock lock(kernel); leave_if_stopping(lock); Process& p = *current; if (current) ++current->calls
 
 extern "C" {
 
@@ -593,12 +771,31 @@ int os_place(uint32_t token, char* to, size_t size) {
 int os_random(void* to, size_t size) { return BCryptGenRandom(nullptr, static_cast<PUCHAR>(to), static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) ? OS_E_IO : OS_OK; }
 std::vector<os_module_info> modules;               // чем ответит os_module(): host_modules()
 int os_module(uint32_t index, os_module_info* to) { ENTER; (void)p; if (index >= modules.size()) return OS_E_NOT_FOUND; *to = modules[index]; return OS_OK; }
-int os_memory(os_memory_info* info) { *info = {4096, 6144, 4096, 4 << 20, 100 << 10}; return OS_OK; }
+// Кто сколько занимал процессор. Здесь числа выдуманы: простой и музыка идут вперёд с каждым вопросом, остальные стоят.
+int do_load(uint32_t index, os_load* row) {
+  static const struct { const char* name; uint32_t process, step; } rows[] = {{"idle", 0, 1500}, {"kernel", 0, 40}, {"screen", 7, 0}, {"music", 31, 260}};
+  static uint32_t asked;
+  if (index >= sizeof rows / sizeof *rows) return OS_E_NOT_FOUND;
+  if (!index) ++asked;
+  *row = {};
+  strcpy(row->name, rows[index].name);
+  row->process = rows[index].process;
+  row->busy = 1000 + asked * rows[index].step;
+  return OS_OK;
+}
+int os_memory(os_memory_info* info) {
+  *info = {4096, 6144, 4096, 4 << 20, 100 << 10};
+  Lock lock(kernel);
+  if (current && current->counted) { std::lock_guard guard(counting); info->pages = board.pages; info->pages_free = left_for(current); }
+  if (current && current->room) info->pages_free = static_cast<uint32_t>((std::max)(current->room - current->memory, 0LL) / 4096);
+  return OS_OK;
+}
 void os_lock(os_mutex* m) { ENTER; (void)p; while (m->state) { leave_if_stopping(lock); sleep_until(lock, Deadline(OS_FOREVER)); } m->state = 1; }
 void os_unlock(os_mutex* m) { Lock lock(kernel); if (!m->state) ++current->faults; m->state = 0; changed.notify_all(); }
-int os_thread_start(os_thread* thread, void (*function)(void*), void* argument, size_t, int) {
+int os_thread_start(os_thread* thread, void (*function)(void*), void* argument, size_t stack, int) {
   { ENTER; (void)p; thread->alive = 1; }
-  start_thread(current, function, argument, &thread->alive);
+  if (!count_stack(current, static_cast<uint32_t>(stack))) { thread->alive = 0; return OS_E_NO_MEMORY; }
+  start_thread(current, function, argument, &thread->alive, static_cast<uint32_t>(stack));
   return 1;
 }
 int os_join(os_thread* thread, uint32_t ms) {
@@ -617,12 +814,24 @@ void os_print(int level, const char* format, ...) {
 }
 // Перед каждым куском памяти — его размер, метка и хозяин: статические объекты модуля освобождают память, уже когда
 // библиотека выгружается, и делает это поток Python, а не поток модуля.
-struct Block { size_t size; Process* owner; uint64_t mark, spare; };
+struct Block { size_t size; Process* owner; uint64_t mark; void* shadow; };  // shadow — этот же кусок в куче платы
 constexpr uint64_t alive = 0x600DB10C600DB10C;
+char* new_block(size_t size, void* twin);
 void* host_malloc(size_t size) {
+  if (current) {
+    Lock lock(kernel);
+    // host_room(0) снимает лимит. Проверяем его под тем же замком, что и остаток,
+    // иначе между двумя чтениями ноль мог стать запретом даже на один байт.
+    if (current->room && current->memory + static_cast<long long>(size) > current->room) return nullptr;
+  }
+  void* twin = nullptr;
+  if (!shadow(current, twin, size)) return nullptr;
+  return new_block(size, twin);
+}
+char* new_block(size_t size, void* twin) {
   Block* const block = static_cast<Block*>(malloc(sizeof(Block) + size + 8));
   if (!block) return nullptr;
-  *block = {size, current, alive};
+  *block = {size, current, alive, twin};
   char* const memory = reinterpret_cast<char*>(block + 1);
   memset(memory, 0xA5, size);
   memcpy(memory + size, "граница", 8);        // 8 байтов после куска: их портит тот, кто пишет мимо
@@ -649,12 +858,26 @@ void host_free(void* at) {
     block->owner->memory -= static_cast<long long>(block->size);
     --block->owner->blocks;
   }
+  if (block->owner) unshadow(block->owner, block->shadow);
   block->mark = 0;
   memset(at, 0xDD, block->size);
   free(block);
 }
 void* host_realloc(void* at, size_t size) {
-  void* const m = host_malloc(size);
+  // Куча платы часто меняет размер на месте: второй такой же кусок ей не нужен, и спрашивать его нельзя.
+  Block* const old = at ? static_cast<Block*>(at) - 1 : nullptr;
+  void* m = nullptr;
+  if (old && old->mark == alive && old->shadow && old->owner == current && current->counted) {
+    void* twin = old->shadow;
+    if (!shadow(current, twin, size)) return nullptr;
+    old->shadow = nullptr;
+    m = new_block(size, twin);
+  } else if (old && old->mark == alive && old->owner == current && size <= old->size) {
+    void* twin = nullptr;                      // меньше прежнего: плата в этом не отказывает (sdk/heap.c)
+    if (shadow(current, twin, size)) m = new_block(size, twin);
+  } else {
+    m = host_malloc(size);
+  }
   if (m && at) { const size_t had = (static_cast<Block*>(at) - 1)->size; memcpy(m, at, had < size ? had : size); host_free(at); }
   return m;
 }
@@ -684,12 +907,21 @@ int host_system(uint32_t number, const size_t a[5], uint32_t* high) {
     case OS_SYS_MODULE: return os_module(number_at(0), reinterpret_cast<os_module_info*>(a[1]));
     case OS_SYS_MEMORY: return os_memory(reinterpret_cast<os_memory_info*>(a[0]));
     case OS_SYS_RANDOM: return os_random(reinterpret_cast<void*>(a[0]), a[1]);
+    case OS_SYS_ARGUMENTS: {
+      ENTER;
+      const size_t bytes = min(a[1], p.arguments.size());
+      if (bytes && !a[0]) return OS_E_BAD_ADDRESS;
+      if (bytes) memcpy(reinterpret_cast<void*>(a[0]), p.arguments.data(), bytes);
+      return static_cast<int>(p.arguments.size());
+    }
     case OS_SYS_PLACE: return os_place(number_at(0), reinterpret_cast<char*>(a[1]), a[2]);
-    case OS_SYS_SPAWN: { ENTER; return do_spawn(p, reinterpret_cast<const uint8_t*>(a[0]), a[1], reinterpret_cast<const char*>(a[2]), a[3], reinterpret_cast<os_launch*>(a[4])); }
+    case OS_SYS_SPAWN: { ENTER; return do_spawn(p, reinterpret_cast<const uint8_t*>(a[0]), a[1], reinterpret_cast<const char*>(a[2]), a[3], reinterpret_cast<os_launch*>(a[4]), lock); }
     case OS_SYS_WAIT: { ENTER; return do_wait(p, static_cast<int>(a[0]), reinterpret_cast<struct os_exit*>(a[1]), number_at(2), lock); }
     case OS_SYS_KILL: { ENTER; return do_kill(p, static_cast<int>(a[0])); }
     case OS_SYS_PROGRAM: { ENTER; return do_program(p, number_at(0), reinterpret_cast<os_program_info*>(a[1]), reinterpret_cast<char*>(a[2]), a[3]); }
     case OS_SYS_TAKE: { ENTER; return do_take(p, number_at(0)); }
+    case OS_SYS_LEND: { ENTER; return do_lend(p, static_cast<int>(a[0]), number_at(1)); }
+    case OS_SYS_LOAD: { ENTER; return p.kind == OS_KIND_PROGRAM ? OS_E_DENIED : do_load(number_at(0), reinterpret_cast<os_load*>(a[1])); }
   }
   return OS_E_BAD_CALL;
 }
@@ -698,13 +930,32 @@ int host_system(uint32_t number, const size_t a[5], uint32_t* high) {
 
 HOST void host_declare(const char* name) { Lock lock(kernel); if (!interfaces.count(name)) { Port* const port = new Port; port->name = name; interfaces[name] = port; } }
 HOST void host_forget() { Lock lock(kernel); interfaces.clear(); journal.clear(); programs.clear(); spawn_answer = 0; }  // новая проверка: прежние порты остаются тем, кто ещё жив
+void* board_map(size_t bytes) {
+  const uint32_t pages = static_cast<uint32_t>((bytes + page_size - 1) / page_size);
+  if (!take_pages(asking, pages)) return nullptr;
+  void* const memory = VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+  if (memory) asking->maps[memory] = pages * page_size; else give_pages(asking, pages);
+  return memory;
+}
+// Отдают весь кусок или часть: realloc уменьшил его или из четырёх страниц, взятых разом, опустела одна. Windows принимает обратно только
+// целое, поэтому помним, сколько от него ещё осталось.
+int board_unmap(void* memory, size_t bytes) {
+  const uint32_t pages = static_cast<uint32_t>((bytes + page_size - 1) / page_size);
+  const auto whole = prev(asking->maps.upper_bound(memory));
+  give_pages(asking, pages);
+  if (whole->second -= pages * page_size) return VirtualFree(memory, pages * page_size, MEM_DECOMMIT) ? 0 : -1;
+  void* const base = whole->first;
+  asking->maps.erase(whole);
+  return VirtualFree(base, 0, MEM_RELEASE) ? 0 : -1;
+}
 HOST Process* host_process(const char* name, uint32_t kind, const char* rights, const char* may_open, const char* may_serve) {
   return new Process{name, kind, words(rights), words(may_open), words(may_serve)};
 }
 HOST int host_run(Process* p, const wchar_t* file) {
   p->library = LoadLibraryW(file);
   if (!p->library) return static_cast<int>(GetLastError());
-  start_thread(p, run_module, reinterpret_cast<void*>(GetProcAddress(p->library, "host_start")), nullptr);
+  if (!p->counted && !count_in(p)) return ERROR_NOT_ENOUGH_MEMORY;
+  start_thread(p, run_module, reinterpret_cast<void*>(GetProcAddress(p->library, "host_start")), nullptr, 0);
   return 0;
 }
 // Снять процесс. restart — его службы запустят снова: клиенты подождут.
@@ -718,6 +969,7 @@ HOST int host_stop(Process* p, int restart) {
   while (!p->tokens.empty()) finish(p->tokens.begin()->second, OS_E_RESTARTED);
   for (int i = 1; i <= 256; ++i) close_handle(*p, i, restart);
   lock.unlock();
+  count_out(p);
   if (p->library && !left) FreeLibrary(p->library);
   return left;
 }
@@ -733,8 +985,10 @@ HOST int host_post(Process* p, int handle, uint32_t code, const uint32_t* arg) {
 HOST int host_has_right(Process* p, uint32_t token, const char* name) { Lock lock(kernel); Call* const c = held(*p, token); return c ? static_cast<int>(c->session->client->rights.count(name)) : -1; }
 HOST void host_modules(const os_module_info* list, uint32_t count) { Lock lock(kernel); modules.assign(list, list + count); }
 HOST void host_put_place(Process* p, const char* place, uint32_t size) { Lock lock(kernel); p->place.assign(place, size); }  // как будто это приложение с диска
+HOST void host_put_arguments(Process* p, const char* text, uint32_t size) { Lock lock(kernel); p->arguments.assign(text, size); }
 HOST Process* host_program(uint32_t index) { Lock lock(kernel); return index < programs.size() ? programs[index] : nullptr; }
 HOST uint32_t host_program_id(Process* p) { return p->id; }
+HOST int host_program_urgent(Process* p) { return p->urgent; }
 HOST uint32_t host_program_text(Process* p, int what, char* to, uint32_t room) {  // 0 — имя, 1 — место, 2 — параметры, 3 — права
   Lock lock(kernel);
   const std::string& text = what == 0 ? p->name : what == 1 ? p->place : what == 2 ? p->arguments : p->asked;
@@ -743,9 +997,32 @@ HOST uint32_t host_program_text(Process* p, int what, char* to, uint32_t room) {
 }
 HOST uint32_t host_program_image(Process* p, uint8_t* to, uint32_t room) { Lock lock(kernel); memcpy(to, p->image.data(), min(static_cast<size_t>(room), p->image.size())); return static_cast<uint32_t>(p->image.size()); }
 HOST void host_program_end(Process* p, uint32_t reason, int code) { Lock lock(kernel); end_program(p, reason, code); }
+// Общая память платы: сколько в ней страниц и сколько из них занято тем, чего в модели нет.
+HOST void host_board(uint32_t pages, uint32_t used) { std::lock_guard guard(counting); board = {}; board.on = pages != 0; board.pages = pages; board.used = board.most = used; }
+HOST uint32_t host_share_left(uint32_t free, uint32_t used, int lends) { return os::share_left(free, used, lends ? 0 : os::leave_pages); }  // само правило: tests/shell/test_memory.py
+HOST int host_lend(Process* p, int port, uint32_t code) { Lock lock(kernel); return do_lend(*p, port, code); }
+HOST int host_share_borrows(uint32_t free, uint32_t borrowed, uint32_t count) { return os::share_borrows(free, borrowed, count); }
+HOST void host_size(const char* name, uint32_t image, uint32_t stack, uint32_t limit, int program) { std::lock_guard guard(counting); board.sizes[name] = {image, stack, limit, program != 0}; }
+// Числа: 0 — занято сейчас, 1 — наибольшее, 2 — сколько раз отказали. Со словом name — о процессах с этим именем: 2 — пустые блоки кучи.
+HOST uint32_t host_board_pages(int what, const char* name) {
+  std::lock_guard guard(counting);
+  if (!*name) return what == 0 ? board.used : what == 1 ? board.most : static_cast<uint32_t>(board.refused.size());
+  uint32_t out = 0;
+  for (const Process* one : board.live) if (one->name == name) out += what == 2 ? board_heap_idle(&one->heap) / page_size : what ? one->most : one->pages;
+  return out;
+}
+HOST uint32_t host_board_text(int what, char* to, uint32_t room) {  // 0 — отказы: «кто байтов свободно_страниц его_страниц»; 1 — кто сколько держал в худший миг
+  std::lock_guard guard(counting);
+  std::string text;
+  if (what) text = board.fullest; else for (const auto& line : board.refused) text += line + "\n";
+  memcpy(to, text.data(), min(static_cast<size_t>(room), text.size()));
+  return static_cast<uint32_t>(text.size());
+}
 HOST void host_spawn_answer(int status) { Lock lock(kernel); spawn_answer = status; }
 HOST void host_advance(uint32_t ms) { Lock lock(kernel); shift_us += ms * 1000ull; changed.notify_all(); }
 HOST uint32_t host_faults(Process* p) { Lock lock(kernel); return p->faults; }
+HOST uint32_t host_calls(Process* p) { Lock lock(kernel); return p->calls; }
+HOST void host_room(Process* p, long long bytes) { Lock lock(kernel); p->room = bytes; }
 HOST long long host_memory(Process* p, long long* blocks) { Lock lock(kernel); *blocks = p->blocks; return p->memory; }
 HOST int host_handles(Process* p) { Lock lock(kernel); int n = 0; for (const Handle& h : p->handles) n += h.type != Handle::Empty; return n; }
 HOST int host_threads(Process* p) { Lock lock(kernel); return p->threads; }
@@ -766,6 +1043,7 @@ HOST Disk* host_disk(uint32_t blocks, uint32_t block_size, uint32_t flags, uint3
   d->block_size = block_size; d->blocks = blocks; d->flags = flags;
   return d;
 }
+HOST uint32_t host_disk_fast_blocks(Disk* d) { Lock lock(kernel); return d->fast_blocks; }
 HOST void host_disk_free(Disk* d) { delete d; }
 HOST uint8_t* host_disk_bytes(Disk* d) { return d->bytes.data(); }
 // Порт диска. name — имя интерфейса, пусто — безымянный порт процесса p, чтобы отдать его службе files.

@@ -64,6 +64,17 @@ class ShelfCase(unittest.TestCase):
 class ShelfTest(ShelfCase):
     # ---- Первый запуск ----
 
+    def test_normal_program_needs_no_guard(self) -> None:
+        """Обычное приложение не прерывает работу ОС: не спрашиваем даже при занятом диске."""
+        from fakes_shell import GuardedDisks
+        d = self.start(real=GuardedDisks)
+        d.disks.block()
+        self.ask()
+        d.see(FIRST)
+        d.keyboard.press("\r")
+        self.started(SNAKE)
+        self.assertEqual(d.disks.guard_calls, [])
+
     def test_first_launch(self) -> None:
         d = self.start()
         self.ask()
@@ -114,12 +125,31 @@ class ShelfTest(ShelfCase):
         d = self.start()
         d.programs.asks = "net files"
         self.ask()
-        d.see(FIRST, "Просит разрешить:", "выходить в сеть", "Добавить в программы")
+        d.see(FIRST, "Просит разрешить:", "Доступ к сети:", "Добавить в программы", hidden=["выходить в сеть"])
         d.click("Инструменты")
         d.click("Запустить")
         self.started(SNAKE)
         self.assertEqual(len(d.programs.allowed), 1)
         self.linked(**{SNAKE: "tools"})
+
+    def test_network_access(self) -> None:
+        """Программе нужна сеть: насколько далеко её пускать, решают здесь же, и правило записано раньше, чем она запустится."""
+        d = self.start()
+        d.programs.asks = "net"
+        self.ask()
+        d.see(FIRST, "Доступ к сети:", "Интернет и домашняя сеть", "Только домашняя сеть", "Без сети", hidden=["Просит разрешить"])
+        d.click("Только домашняя сеть")
+        d.click("Запустить")
+        self.started(SNAKE)
+        rule = {key: value for key, (value, _) in d.settings.values.items() if key.startswith("net.access.")}
+        self.assertEqual(list(rule.values()), [b"home"])
+        d.programs.allowed.clear()                                                      # просит снова: выбор стоит на прежнем правиле
+        self.ask()
+        d.see("просит разрешения", "Доступ к сети:")
+        d.click("Интернет и домашняя сеть")
+        d.keyboard.press("\r")
+        self.started(SNAKE, SNAKE)
+        self.assertFalse([key for key in d.settings.values if key.startswith("net.access.")])   # можно всё — и настройки нет
 
     def test_own_group(self) -> None:
         d = self.start()
@@ -178,7 +208,7 @@ class ShelfTest(ShelfCase):
         d.see("Музыка и видео", "Радио", "Остальное", hidden=["Игра 00"])
         self.wait(lambda: d.settings.text("shell.folded") == "games")
         d.keyboard.type("игра 03")                                                      # поиск видит и свёрнутое
-        d.see("Игра 03", "приложение")
+        d.see("Игра 03", "Игра", hidden=["приложение"])                                 # справа — что это за программа
         d.keyboard.press("\r")
         self.started("/evo/APPS/Игра 03.app")
         self.menu()
@@ -200,6 +230,7 @@ class ShelfTest(ShelfCase):
         self.menu()
         d.click("Змейка", button=2)
         d.see("Запустить", "Показать в «Файлах»", "Перенести в группу…", "Убрать из «Пуска»", "Начните печатать")
+        self.assertFalse(any(line.strip() in ("Пуск", "Win") for line in d.tang.lines()), d.tang.lines())   # в меню «Пуска» пункта «Пуск» нет
         d.click("Перенести в группу…")
         d.see("Группа для «Змейка»")
         d.click("Демо")
@@ -211,7 +242,7 @@ class ShelfTest(ShelfCase):
         d.see("Начните печатать", hidden=["Перенести в группу…"])
         d.click("Змейка", button=2)
         d.click("Показать в «Файлах»")
-        self.wait(lambda: d.apps["files"].calls == ["/evo/GAMES"])
+        self.wait(lambda: d.apps["files"].calls == ["где " + SNAKE])
         d.see(hidden=["Начните печатать"])
         self.menu()
         d.click("Змейка", button=2)
@@ -223,7 +254,7 @@ class ShelfTest(ShelfCase):
         d = self.start(settings=self.put())
         self.menu()
         d.see("Змейка")
-        for _ in range(4):                                                              # Файлы, Консоль, Wild Commander, Змейка
+        for _ in range(5):                                                              # Файлы, Консоль, Wild Commander, Музыка, Змейка
             d.keyboard.press("\t")
         d.keyboard.tell(ABI["INPUT_EV_KEY"], 1, ABI["INPUT_KEY_MENU"] | ABI["INPUT_PRESSED"], 0, 0)
         d.see("Перенести в группу…")
@@ -247,6 +278,34 @@ class ShelfTest(ShelfCase):
         self.linked(**{SNAKE: "games"})
         d.see("Змейка", hidden=["Гонки"])
         self.wait(lambda: d.settings.text("shell.folded") is None)
+
+    def test_nothing_is_lost_when_not_saved(self) -> None:
+        """Настройка не записалась: ни ярлыки, ни группа не пропадают и не делятся надвое, и об этом сказано."""
+        racer, group, words = "/evo/GAMES/Байкер.app", "=Гонки", "Изменение не записалось"
+        both = {SNAKE: group, racer: group}
+        settings = self.put(group=group) | self.put(racer, group, number=2)
+        d = self.start(evo={"GAMES": {"Змейка.app": app("games"), "Байкер.app": app("games")}, "NEW": {}}, settings=settings)
+        for key, wanted in (("shell.app.2", both), (None, dict.fromkeys(both, "=Гонки 2"))):
+            d.settings.refused = key
+            self.menu()
+            d.click("Гонки", button=2)
+            d.click("Переименовать…")
+            d.see("Новое имя группы «Гонки»")
+            d.keyboard.type(" 2\r")
+            if key:
+                d.see(words)
+                d.keyboard.press("esc")
+                d.see(hidden=[words])
+            self.linked(**wanted)
+            d.keyboard.press("esc")
+            d.see(hidden=["Начните печатать"])
+
+    def test_moved_but_not_saved(self) -> None:
+        d = self.start(evo={"GAMES": {}, "NEW": {"Змейка.app": app("games")}}, settings=self.put())
+        d.settings.refused = "shell.app.1"
+        self.ask("/evo/NEW/Змейка.app")
+        d.see("Изменение не записалось")
+        self.assertEqual(self.links(), {SNAKE: "games"})
 
     def test_group_on_the_panel(self) -> None:
         d = self.start(evo={"APPS": many()})
@@ -298,7 +357,7 @@ class ShelfTest(ShelfCase):
         found = max(d.places("Письмо.txt"))                                             # левее — значок на столе
         d.hand.click(found[0] + 4, found[1] - 4, button=2)
         d.click("Показать в «Файлах»")
-        self.wait(lambda: d.apps["files"].calls == ["", "/evo"])
+        self.wait(lambda: d.apps["files"].calls == ["", "где /evo/Письмо.txt"])
 
     # ---- Добавить самому ----
 
@@ -323,6 +382,96 @@ class ShelfTest(ShelfCase):
         d.see("Добавить «Змейка» в программы")
         d.keyboard.press("\r")
         self.linked(**{SNAKE: "games"})
+
+    def test_open_with(self) -> None:
+        """«Открыть с помощью»: файл получает программа, которую выбрал человек, — путь файла уходит ей параметром запуска."""
+        evo = {"GAMES": {"Змейка.app": app("games")}, "Письмо.txt": b"1"}
+        d = self.start(evo=evo, settings=self.put(), real=RealDisks, extra=("explorer",))
+        self.client.call(self.client.open("app.files"), ABI["APP_OPEN"], data=b"/evo")
+        d.click("Письмо.txt", button=2)
+        d.click("Открыть с помощью…")
+        d.see("Змейка", hidden=["Обновить"])                                           # список программ встал на место меню
+        d.click("Змейка")
+        self.started(SNAKE + "\0/evo/Письмо.txt")                                       # после пути программы и нуля — путь файла
+        d.see(hidden=["Змейка"])
+        self.ask("/evo/Письмо.txt")                                                     # двойное нажатие на файл без своей программы — тот же вопрос
+        d.see("Открыть с помощью", "Змейка")
+        d.keyboard.press("esc")
+        d.see(hidden=["Змейка"])
+        self.assertEqual(len(self.d.programs.started), 1)
+
+    def test_open_with_many(self) -> None:
+        """Программ больше, чем строк в меню: до остальных ведёт последняя строка."""
+        names = [f"Программа {number:02}" for number in range(1, 31)]
+        links = {}
+        for number, name in enumerate(names, 1):
+            links |= self.put(f"/evo/GAMES/{name}.app", number=number)
+        d = self.start(evo={"GAMES": {name + ".app": app("games") for name in names}, "Письмо.txt": b"1"}, settings=links)
+        self.ask("/evo/Письмо.txt")
+        seen = []
+        for page in range(3):
+            lines = " ".join(d.see("Открыть с помощью", "Ещё…") if page < 2 else d.see("Открыть с помощью", names[-1], hidden=["Ещё…"]))
+            here = [name for name in names if name in lines]
+            self.assertTrue(here and not set(here) & set(seen), (here, seen))
+            seen += here
+            if page < 2:
+                d.click("Ещё…")
+                d.see(hidden=[here[0]])
+        self.assertEqual(sorted(seen), names)
+        d.click(names[-1])
+        self.started(f"/evo/GAMES/{names[-1]}.app\0/evo/Письмо.txt")
+
+    def test_program_that_opens_its_files(self) -> None:
+        """Программа сама говорит, какие файлы открывает. Двойной щелчок по такому файлу запускает её, а о прочих спрашивают, как и раньше."""
+        texts = app("documents", "texts", papers="title Тексты\ntitle.en Texts\nopens docx rtf")
+        d = self.start(evo={"Отчёт.DOCX": b"PK", "Письмо.rtf": b"{\\rtf1", "Снимок.xyz": b"1"}, sys={"SYSTEM31": {"APPS": {"Texts.app": texts}}})
+        path = "/sys/SYSTEM31/APPS/Texts.app"
+        self.ask("/evo/Отчёт.DOCX")
+        self.started(path + "\0/evo/Отчёт.DOCX")
+        self.ask("/evo/Письмо.rtf")
+        self.started(path + "\0/evo/Отчёт.DOCX", path + "\0/evo/Письмо.rtf")
+        self.ask("/evo/Снимок.xyz")
+        d.see("Открыть с помощью", "Тексты")
+        d.keyboard.press("esc")
+        d.disks.volumes["sys"]["SYSTEM31"]["APPS"].clear()                              # программу убрали — её больше не зовут
+        self.ask("/evo/Отчёт.DOCX")
+        d.see("Открыть с помощью")
+        self.assertEqual(len(d.programs.started), 2)
+
+    def test_programs_of_the_os(self) -> None:
+        """Программы самой ОС лежат на её диске, в SYSTEM31/APPS. «Тексты» видны в «Пуске» под именем на языке человека и в «Открыть с
+        помощью»; у «Музыки» плитка одна, у «Просмотра» её нет: их открывает сама оболочка. О первом запуске не спрашивают, ярлыка нет."""
+        texts = "/sys/SYSTEM31/APPS/Texts.app"
+        own = {"SYSTEM31": {"APPS": {"Texts.app": app("documents", "texts", papers="title Тексты\ntitle.en Texts\ntags документ, редактор\ngenre text-editor"), "Music.app": app("media", "music"), "Viewer.app": app("pictures", "viewer")}}}
+        d = self.start(evo={"Письмо.txt": b"1"}, sys=own)
+        self.menu()
+        d.see("Тексты", "Музыка", "Файлы", hidden=["Texts", "Music", "Viewer"])
+        d.keyboard.type("текст")                                                        # и поиск знает её по имени на языке человека
+        d.see("Тексты", "Документы · текстовый редактор", hidden=["Файлы"])
+        d.keyboard.press("\r")
+        self.started(texts)
+        d.see(hidden=["запускается в первый раз", "Начните печатать"])
+        self.assertEqual(self.links(), {})
+        self.ask("/evo/Письмо.txt")                                                     # файл без своей программы: чем открыть?
+        d.see("Открыть с помощью", "Тексты", hidden=["Texts", "Music", "Viewer"])
+        d.click("Тексты")
+        self.started(texts, texts + "\0/evo/Письмо.txt")
+        self.ask("/sys/SYSTEM31/APPS/Viewer.app")                                       # «Просмотр» выбрали в списке программ «Файлов»
+        self.started(texts, texts + "\0/evo/Письмо.txt", "/sys/SYSTEM31/APPS/Viewer.app")
+        d.see(hidden=["запускается в первый раз"])
+        self.assertEqual(self.links(), {})
+
+    def test_long_name_of_the_chosen_icon(self) -> None:
+        """Подсказки выключены: длинное имя выделенного значка видно целиком — одной строкой, которая растёт от края экрана."""
+        long = "Reamonn - Supergirl + - FTView 512x288 24p 32 kHz.avi"
+        d = self.start(settings={"shell_folder": "/evo", "shell_hints": "no"}, evo={long: b"x"})
+        d.see("Reamonn")
+        self.assertFalse(any("32 kHz.avi" in line for line in d.tang.lines()))            # под значком имя обрезано
+        d.click("Reamonn")
+        d.see(long)                                                                     # выделили — имя целиком
+        self.assertGreaterEqual(d.at(long)[0], 8)                                       # значок у левого края: строка растёт вправо
+        d.click("24.12.2026")                                                           # нажали на другое — выделение снято, имя снова короткое
+        d.see("Reamonn", hidden=["32 kHz.avi"])
 
     def test_add_from_the_desktop(self) -> None:
         d = self.start(settings={"shell_folder": "/evo/GAMES"})
@@ -407,6 +556,18 @@ class ShelfTest(ShelfCase):
         self.linked(**{"/evo/NEW/Змейка.app": "games"})
         d.see(hidden=[FIRST])
 
+    def test_moved_with_a_file(self) -> None:
+        """Открывали файл, а программа тем временем переехала: на новом месте она открывает его же, хотя сперва спросила о записях."""
+        evo = {"GAMES": {"data": {"Змейка": {"рекорды.txt": b"100"}}}, "APPS": {"Змейка.app": app("games")}, "Письмо.xyz": b"1"}
+        d = self.start(evo=evo, settings=self.put(), real=RealDisks)
+        self.ask("/evo/Письмо.xyz")
+        d.see("Открыть с помощью", "Змейка")
+        d.click("Змейка")
+        d.see("Записи «Змейка» остались на прежнем месте")
+        d.click("Не переносить")
+        self.started("/evo/APPS/Змейка.app\0/evo/Письмо.xyz")
+        self.linked(**{"/evo/APPS/Змейка.app": "games"})
+
     def test_moved_but_not_wanted_in_start(self) -> None:
         d = self.start(evo={"GAMES": {}, "NEW": {"Змейка.app": app("games")}}, settings=self.put(group="-"))
         self.ask("/evo/NEW/Змейка.app")                                                 # из «Пуска» её убрали — и на новом месте не вернётся
@@ -441,7 +602,21 @@ class ShelfTest(ShelfCase):
         d.click("Змейка")
         d.see("Записи «Змейка» остались на прежнем месте", "Карта Evo › GAMES")
         self.assertEqual(d.programs.started, [])
+        self.linked(**{SNAKE: "games"})                                                 # о записях ещё не решено — и ярлык на прежнем месте
         return d
+
+    def test_records_are_not_forgotten(self) -> None:
+        """Закрыли вопрос о записях — в другой раз ОС спросит снова: ярлык переезжает последним."""
+        d = self.records("/evo/APPS", evo={"APPS": {"Змейка.app": app("games")}})
+        d.keyboard.press("esc")
+        d.see(hidden=["остались на прежнем месте"])
+        self.linked(**{SNAKE: "games"})
+        self.menu()
+        d.click("Змейка")
+        d.see("Записи «Змейка» остались на прежнем месте")
+        d.click("Не переносить")
+        self.started("/evo/APPS/Змейка.app")
+        self.linked(**{"/evo/APPS/Змейка.app": "games"})
 
     def test_records_on_the_same_disk(self) -> None:
         d = self.records("/evo/APPS", evo={"APPS": {"Змейка.app": app("games")}})

@@ -3,6 +3,7 @@
 // Протоколы — lwIP (third_party/lwip). Работает она в этой защищённой службе: испорченный пакет из сети может уронить
 // службу, но не ОС. Поток один, и круг у него такой: принять кадры → довести ожидания программ → отправить кадры →
 // заснуть до вызова, события или срока.
+#include "firewall.hpp"
 #include "links.hpp"
 #include "proxy.hpp"
 #include "lwip/init.h"
@@ -82,10 +83,13 @@ static bool has_loopback() {
 
 int main() {
   const int settings = os_open("settings");
-  const int port = os_serve("net"), changes = os_port();
+  // Порт новостей — раньше порта просьб: ядро отдаёт сначала то, что пришло в первый. Человек сменил правило и тут же запустил программу — её
+  // первая просьба застанет уже новое правило.
+  const int changes = os_port(), port = os_serve("net");
   if (settings < 0 || port < 0 || changes < 0) return 1;
   lwip_init();
   watch_settings(settings, changes);
+  firewall_configure(settings);           // раньше, чем в сеть попросится первый
   links_begin(settings);
   proxy_configure();
   sockets_begin();
@@ -107,6 +111,8 @@ int main() {
       if (r.code == OS_CODE_DISCONNECT) watch_settings(settings, changes);  // служба настроек перезапустилась
       links_configure();
       proxy_configure();
+      firewall_configure(settings);
+      sockets_judge();
     }
     else if (r.port != port) links_event(r.port, r.code, r.arg[0]);
     else if (r.code == OS_CODE_DISCONNECT) sockets_forget(r.client);

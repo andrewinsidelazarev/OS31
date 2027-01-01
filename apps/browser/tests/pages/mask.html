@@ -1,0 +1,14 @@
+<!DOCTYPE html><meta charset=utf-8><title>mask</title>
+<style>body { margin: 10px; font: 14px sans-serif } b { display: inline-block; width: 60px; height: 60px; margin: 4px; background: #c03 }
+.icon { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 22 22H2z'/%3E%3C/svg%3E") }
+.a { -webkit-mask: var(--i) no-repeat center / contain; mask: var(--i) no-repeat center / contain }
+.b { mask-image: var(--i); mask-size: 20px 20px; background: linear-gradient(90deg, red, blue) }
+.c { mask: linear-gradient(90deg, transparent, #000) }
+.d { mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); padding: 8px; box-sizing: border-box; border-radius: 12px }
+.e { mask-image: linear-gradient(90deg, transparent, #000 40%), linear-gradient(transparent, #000 40%); mask-composite: intersect }
+.f { mask: url(#m) } .g { mask: linear-gradient(90deg, #000, #fff); mask-mode: luminance } .h { mask: radial-gradient(circle 20px, #000 98%, #0000) 50% 50% / 30px 30px }
+.i { mask: var(--i) center / 30px no-repeat; background: none; color: green; border: 6px solid } p { width: 200px; height: 40px; mask-image: linear-gradient(90deg, #000 60%, transparent) }</style>
+<div class=icon><b class=a></b><b class=b></b><b class=c></b><b class=d></b><b class=e></b><b class=f></b><b class=g></b><b class=h></b><b class=i></b></div>
+<svg width=140 height=70 viewBox="0 0 140 70"><mask id=m><rect width=60 height=60 fill=#fff /><circle cx=30 cy=30 r=16 fill=#000 /></mask><mask id=n fill=#fff><path d="M0 0h50v30H0z"/></mask>
+<rect width=60 height=60 fill=green mask="url(#m)"/><g mask="url(#n)" transform="translate(70)"><circle cx=30 cy=30 r=28 fill=navy /></g></svg>
+<p>Текст уходит в прозрачность у правого края строки

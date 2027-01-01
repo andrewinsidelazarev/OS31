@@ -132,6 +132,8 @@ struct Listener {
     device: u32,
     /// Только новости о языке и устройствах, без нажатого.
     news: bool,
+    /// Программа с диска: ей — только джойстики. Нажатое в чужих окнах, а там бывают и пароли, она слышать не должна; своё приходит в её окно.
+    stranger: bool,
     queue: VecDeque<Event>,
 }
 impl Listener {
@@ -143,11 +145,14 @@ impl Listener {
             self.queue.pop_front();
         }
     }
-    fn wants(&self, event: &Event) -> bool {
+    /// `stick` — событие от джойстика или геймпада.
+    fn wants(&self, event: &Event, stick: bool) -> bool {
         match event.code {
             INPUT_EV_LANGUAGE => true,
-            INPUT_EV_ATTACHED | INPUT_EV_DETACHED if self.news => true,
-            _ => !self.news && [0, event.arg[0]].contains(&self.device),
+            INPUT_EV_ATTACHED | INPUT_EV_DETACHED | INPUT_EV_LOCKS if self.news => true,
+            // О Caps Lock и Num Lock — только тем, кто следит: слушателю клавиш это лишнее событие перед каждой первой клавишей.
+            INPUT_EV_LOCKS => false,
+            _ => !self.news && [0, event.arg[0]].contains(&self.device) && (!self.stranger || stick),
         }
     }
     fn put(&mut self, event: Event) {
@@ -161,6 +166,8 @@ impl Listener {
                     let add = |one: u32, two: u32| one.wrapping_add(two) & 0xFFFF;
                     Some([add(x, a) | add(x >> 16, a >> 16) << 16, add(w, b) | b & 0xFFFF_0000])
                 }
+                // Место новее прежнего: где указатель был раньше, уже неважно.
+                INPUT_EV_PLACE if w >> 16 == b >> 16 => Some([a, w.wrapping_add(b) & 0xFFFF | b & 0xFFFF_0000]),
                 _ => None,
             };
             if let Some([one, two]) = merged {
@@ -187,12 +194,15 @@ pub struct Hub {
     rules: Rules,
     language: u32,
     now: u32,
+    /// На какой клавиатуре печатали последней (0 — ещё ни на какой) и что у неё включено, `INPUT_LIGHT_…`: о чём уже сказано.
+    typed: u32,
+    locks: u32,
 }
 
 impl Hub {
     pub fn new(layouts: Layouts, rules: Rules) -> Hub {
         let language = rules.languages[0];
-        Hub { devices: Vec::new(), listeners: Vec::new(), count: 0, layouts, rules, language, now: 0 }
+        Hub { devices: Vec::new(), listeners: Vec::new(), count: 0, layouts, rules, language, now: 0, typed: 0, locks: 0 }
     }
     /// Человек сменил настройки.
     pub fn set_rules(&mut self, rules: Rules) {
@@ -252,8 +262,9 @@ impl Hub {
     }
     fn remove(&mut self, i: usize) {
         self.release(i); // слушатель не должен думать, что клавишу всё ещё держат
-        let device = self.devices.remove(i);
-        self.tell(device.number, INPUT_EV_DETACHED, device.kind, 0);
+        let (number, kind) = (self.devices[i].number, self.devices[i].kind);
+        self.tell(number, INPUT_EV_DETACHED, kind, 0); // пока устройство в списке: программам с диска говорят только о джойстиках, а вид узнают там
+        self.devices.remove(i);
     }
     /// Какие устройства есть: номер, вид, признаки, название.
     pub fn describe(&self, index: u32) -> Option<([u32; 3], &str)> {
@@ -295,6 +306,10 @@ impl Hub {
                     let buttons = device.buttons;
                     self.tell(number, INPUT_EV_MOUSE, 0, u32::from(buttons) << 16 | u32::from(step) << 24);
                 }
+            }
+            INPUT_PLACE if device.kind == INPUT_MOUSE => {
+                device.buttons = code;
+                self.tell(number, INPUT_EV_PLACE, both, u32::from(item.wheel) | u32::from(code) << 16);
             }
             _ if kind != device.kind => {} // и вид устройства — тот, что объявлен
             INPUT_KEYBOARD => {
@@ -376,11 +391,32 @@ impl Hub {
         }
         if down {
             self.light(i);
+            self.tell_locks(i);
         }
         self.show(i, code, down, false);
         if next {
             self.next_language(number);
         }
+    }
+    /// Что включено у клавиатуры: Num Lock и Caps Lock, `INPUT_LIGHT_…`.
+    fn lights(device: &Device) -> u32 {
+        let (num, caps) = (if device.num { INPUT_LIGHT_NUM } else { 0 }, if device.caps { INPUT_LIGHT_CAPS } else { 0 });
+        num | caps
+    }
+    /// На этой клавиатуре сейчас печатают. Если Caps Lock или Num Lock у неё не такие, как было сказано в прошлый раз (их
+    /// переключили или человек пересел за другую клавиатуру), — сказать тем, кто следит (`INPUT_WATCH`).
+    fn tell_locks(&mut self, i: usize) {
+        let (number, on) = (self.devices[i].number, Hub::lights(&self.devices[i]));
+        if (number, on) != (self.typed, self.locks) {
+            (self.typed, self.locks) = (number, on);
+            self.tell(number, INPUT_EV_LOCKS, on, 0);
+        }
+    }
+    /// Ответ на `INPUT_LOCKS`: клавиатура, на которой печатали последней, а если ещё не печатали или её уже нет — первая.
+    pub fn locks(&self) -> (u32, u32) {
+        let keyboards = || self.devices.iter().filter(|device| device.kind == INPUT_KEYBOARD);
+        let device = keyboards().find(|device| device.number == self.typed).or_else(|| keyboards().next());
+        device.map_or((0, 0), |device| (device.number, Hub::lights(device)))
     }
     /// Рассказать о клавише слушателям: код, признаки и знак.
     fn show(&mut self, i: usize, code: u8, down: bool, repeat: bool) {
@@ -465,6 +501,10 @@ impl Hub {
             self.tell(device, INPUT_EV_LANGUAGE, language, 0);
         }
     }
+    /// Этот язык, если он среди выбранных, а нет — первый из них: пока окно было не впереди, язык могли убрать.
+    pub fn chosen(&self, language: u32) -> u32 {
+        if self.place(language) != 0 { language } else { self.rules.languages[0] }
+    }
     /// Место языка в списке человека, с единицы; 0 — не выбран.
     pub fn place(&self, language: u32) -> u32 {
         self.rules.languages.iter().position(|&one| one == language).map_or(0, |place| place as u32 + 1)
@@ -472,11 +512,11 @@ impl Hub {
 
     // ---- Слушатели ----
 
-    pub fn listen(&mut self, owner: Owner, client: u32, port: Sender, device: u32, news: bool) -> Result {
+    pub fn listen(&mut self, owner: Owner, client: u32, port: Sender, device: u32, news: bool, stranger: bool) -> Result {
         if !owner.may_take(self.listeners.iter().map(|listener| listener.owner), MOST) {
             return Err(Error::FULL);
         }
-        self.listeners.push(Listener { owner, client, port, device, news, queue: VecDeque::new() });
+        self.listeners.push(Listener { owner, client, port, device, news, stranger, queue: VecDeque::new() });
         Ok(())
     }
     /// Клиента больше нет: ни его устройств, ни его подписок.
@@ -488,7 +528,8 @@ impl Hub {
     }
     fn tell(&mut self, device: u32, code: u32, a: u32, b: u32) {
         let event = Event { code, arg: [device, a, b, self.now] };
-        self.listeners.iter_mut().filter(|listener| listener.wants(&event)).for_each(|listener| listener.put(event));
+        let stick = self.devices.iter().any(|one| one.number == device && matches!(one.kind, INPUT_JOYSTICK | INPUT_GAMEPAD));
+        self.listeners.iter_mut().filter(|listener| listener.wants(&event, stick)).for_each(|listener| listener.put(event));
     }
 
     /// Время идёт: автоповтор и события, которым не хватило места у слушателя. Ответ — через сколько мс звать снова.
@@ -500,7 +541,10 @@ impl Hub {
             let device = &mut self.devices[i];
             let Some((code, mut at)) = device.repeating else { continue };
             if device.marks & INPUT_REPEATS != 0 && now.wrapping_sub(device.heard) > SILENCE {
-                device.repeating = None; // клавиатура молчит, а при нажатой клавише она не молчит: отпускание потерялось
+                // Клавиатура молчит, а при нажатой клавише она не молчит: отпускание потерялось. Клавиша отпущена и для слушателей, иначе её
+                // следующее нажатие показалось бы повтором и пропало.
+                (device.repeating, device.armed) = (None, false);
+                self.key(i, code, false);
                 continue;
             }
             if now.wrapping_sub(at) as i32 >= 0 {

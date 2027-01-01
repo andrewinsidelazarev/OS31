@@ -74,7 +74,7 @@ pub fn hunt((number, app): (u32, App), tell: &dyn Fn(Done)) {
         let wanted = || WANTED.load(Ordering::Acquire) == number;
         let mut told = 0;
         // Папки, в которых ещё не были. Последняя добавленная — первая на очереди: так их в памяти меньше.
-        let mut folders: Vec<String> = files.volumes().unwrap_or_default().iter().rev().map(|volume| format!("/{}", volume.name)).collect();
+        let mut folders: Vec<String> = files.disks().unwrap_or_default().iter().rev().map(|volume| format!("/{}", volume.name)).collect();
         while let Some(folder) = folders.pop() {
             if !wanted() {
                 return;

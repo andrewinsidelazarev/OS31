@@ -14,18 +14,19 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent / "host")]
+sys.path[:0] = [str(HERE), str(HERE.parent / "host"), str(HERE.parent / "screen")]
 
 import host                                                                             # noqa: E402
 from fakes import Files, Settings                                                       # noqa: E402
 from host import ABI, Client, Module, OsError, Service, advance                         # noqa: E402,F401
+from nor import samples                                                                 # noqa: E402
 
 N = {name[4:]: value for name, value in ABI.items() if name.startswith("NET_")}
 U = {name[7:]: value for name, value in ABI.items() if name.startswith("UPDATE_")}
 S = {name[6:]: value for name, value in ABI.items() if name.startswith("SLOTS_")}
 E = {name[5:]: value for name, value in ABI.items() if name.startswith("OS_E_")}
-STATE = struct.Struct("<IIIiII120s24sIII24sII24s120s")
-STATE_NAMES = "phase done total status why more text version build other_build other_state other_version last last_build last_version last_text".split()
+STATE = struct.Struct("<IIIiII120s24sIII24sII24s120sI")
+STATE_NAMES = "phase done total status why more text version build other_build other_state other_version last last_build last_version last_text placed".split()
 MODULES, KERNEL = S["MODULES"], S["KERNEL"]
 RUNNING, FAILED, WAITING = ABI["OS_MODULE_RUNNING"], ABI["OS_MODULE_FAILED"], ABI["OS_MODULE_WAITING"]
 
@@ -41,9 +42,16 @@ def make_parts(version: str, seed: int, modules: int = 90000, kernel: int = 7000
     return struct.pack("<8sIII24sI", b"OSMODS2\0", 1, modules, 0, version.encode(), build) + body, core, build
 
 
-def make_release(version: str = "0.3.0", seed: int = 3, chip: bytes = b"esp32s31", layout: int = 1, format: int = 1, extra: bytes = b"", spoil: str = "", **sizes) -> bytes:
+def system_part(files: dict) -> bytes:
+    """Часть system: файлы для диска ОС (abi/release.h). files — путь от корня /sys → содержимое."""
+    body = b"".join(struct.pack("<II", len(path.encode()), len(data)) + path.encode() + data for path, data in files.items())
+    return struct.pack("<8sI", b"OSFILES\0", len(files)) + body
+
+
+def make_release(version: str = "0.3.0", seed: int = 3, chip: bytes = b"esp32s31", layout: int = 1, format: int = 1, extra: bytes = b"", spoil: str = "", system: bytes = b"",
+                 **sizes) -> bytes:
     modules, kernel, build = make_parts(version, seed, **sizes)
-    parts = [(b"modules", modules), *([(b"future", extra)] if extra else []), (b"kernel", kernel)]
+    parts = [(b"modules", modules), *([(b"future", extra)] if extra else []), *([(b"system", system)] if system else []), (b"kernel", kernel)]
     if spoil == "twice":
         parts.append((b"kernel", kernel))
     if spoil == "alone":
@@ -74,6 +82,7 @@ class Slots(Service):
         self.head, self.reset, self.restarted, self.fail, self.log = b"", S["RESET_POWER"], threading.Event(), "", []
         self.lie = False                                                                # читается не то, что записано
         self.prepared = False
+        self.unknown = False                                                            # о рабочей копии ничего не узнать
         super().__init__("slots", "slots", self.answer)
 
     def reboot(self, reset: str = "ASKED") -> None:
@@ -94,6 +103,8 @@ class Slots(Service):
         if code != S["INFO"]:
             self.log.append(code)
         if code == S["INFO"]:
+            if self.unknown and not arg[0]:
+                return E["IO"], (), b""
             copy = self.copies[1 - self.now if arg[0] else self.now]
             version, build = copy.info()
             return 0, (), struct.pack("<24sIIIII", version, build, copy.state if build and copy.state != "new" else S["GOOD"] if build else 0, *self.ROOM, self.reset)
@@ -284,6 +295,33 @@ class Web(Service):
         return 0, (), b""
 
 
+# ---- Экран ----
+
+class Screen(Service):
+    """Служба экрана: принимает ядро для Tang кусками и на последний отвечает, чем всё кончилось."""
+
+    def __init__(self) -> None:
+        self.image, self.asked, self.end = b"", 0, (0, ())
+        self.slot = None                                                                # что лежит в Tang; None — экран этого не знает
+        super().__init__("screen", "screen", self.answer)
+
+    def answer(self, request, data):
+        if request.code == ABI["SCREEN_SLOT"]:
+            return (E["NOT_FOUND"], (), b"") if self.slot is None else (0, (), struct.pack("<32I", *samples(self.slot)))
+        assert request.code == ABI["SCREEN_CORE"]
+        place, last = request.arg[0], request.arg[1]
+        if not place:
+            self.image = b""
+        assert place == len(self.image) and len(data or b"") <= ABI["SCREEN_STEPS"]
+        self.image += data or b""
+        if last:
+            self.asked += 1
+            if not self.end[0]:
+                self.slot = self.image + (self.slot or b"")[len(self.image):]
+            return self.end[0], self.end[1], b""
+        return 0, (), b""
+
+
 # ---- Компьютер в сети ----
 
 class Pc:
@@ -331,6 +369,7 @@ class UpdateTest(unittest.TestCase):
     def stop(self) -> None:
         self.app.stop()
         self.update.stop(restart=True)
+        self.files.reservation = None                                                  # при остановке закрылись и связи update
         self.net.forget()
 
     def tearDown(self) -> None:
@@ -413,13 +452,43 @@ class UpdateTest(unittest.TestCase):
 
 
 class Volumes(Files):
-    """Служба files: том /sys и том /evo."""
+    """Служба files: том /sys и том /evo. free — сколько КБ свободно на /sys, если об этом спросят; room — сколько байтов ещё запишется."""
 
     def __init__(self) -> None:
-        self.flushed = []
+        self.flushed, self.free, self.room = [], None, None
+        self.reservation, self.guards = None, []
+        self.guard_error = self.flush_error = self.guard_checks = 0
+        self.lose_at = None
         super().__init__()
 
     def answer(self, request, data):
+        if request.code == ABI["FILES_GUARD"]:
+            action, reason = request.arg[:2]
+            if action == ABI["FILES_GUARD_LOOK"]:
+                self.guard_checks += 1
+                if self.guard_checks == self.lose_at:
+                    self.reservation = None
+                    return E["RESTARTED"], (), b""
+                if not self.reservation:
+                    return E["NOT_FOUND"], (), b""
+                return 0, (), struct.pack("<6I24s32s", request.process, self.reservation[1], 0, 7, 1, 0, b"update", b"")
+            if action == ABI["FILES_GUARD_TAKE"]:
+                self.guards.append(reason)
+                if self.guard_error or self.reservation:
+                    return self.guard_error or E["BUSY"], (), b""
+                self.reservation = request.client, reason
+                return 0, (), b""
+            if action == ABI["FILES_GUARD_DROP"]:
+                if not self.reservation or self.reservation[0] != request.client:
+                    return E["DENIED"], (), b""
+                self.reservation = None
+                return 0, (), b""
+        if request.code == ABI["FILES_SPACE"] and self.free is not None:
+            return 0, (16320, self.free), b""
+        if request.code == ABI["FILES_WRITE"] and self.room is not None:
+            self.room -= len(data)
+            if self.room < 0:
+                return E["NO_SPACE"], (), b""
         if request.code == ABI["FILES_VOLUME"]:
             volumes = [("sys", ABI["FILES_VOLUME_READY"]), ("usb", ABI["FILES_VOLUME_EMPTY"]), ("evo", ABI["FILES_VOLUME_READY"])]
             if request.arg[0] >= len(volumes):
@@ -428,5 +497,5 @@ class Volumes(Files):
             return 0, (), struct.pack("<IIII32s48s48s", state, 1, 0, 1, name.encode(), b"", b"")
         if request.code == ABI["FILES_FLUSH"]:
             self.flushed.append(data.decode())
-            return 0, (), b""
+            return self.flush_error, (), b""
         return super().answer(request, data)

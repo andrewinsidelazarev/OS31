@@ -3,10 +3,12 @@ panel place=top long=yes room=yes size=34 look=flat
   start size=small
   title
   stretch
+  playing size=small
+  weather size=small
   language size=small
   bluetooth size=small
-  sound size=small
   wifi size=small
+  sound size=small
   clock date=long
 panel place=bottom room=yes margin=8 look=dock
   app name=files size=big

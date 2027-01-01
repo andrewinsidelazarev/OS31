@@ -1,0 +1,21 @@
+name formats
+about Форматы файлов: картинки, тексты, музыка, видео и архивы
+kind service
+version 0.1.1
+provides formats 1.1
+provides picture 1.4
+provides text 1.0
+provides music 1.5
+provides archive 1.0
+provides video 1.0
+provides codec.picture 1.3
+provides codec.text 1.1
+provides codec.sound 1.2
+provides codec.archive 1.3
+provides codec.video 1.0
+needs files 2.4
+right files
+right spawn
+memory 24M
+stack 32K
+priority 6

@@ -1,0 +1,8 @@
+name sid
+about Музыка Commodore 64
+kind program
+version 0.1.0
+needs codec.sound 1.0
+memory 12M
+stack 32K
+priority 9

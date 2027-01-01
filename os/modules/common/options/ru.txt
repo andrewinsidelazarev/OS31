@@ -10,6 +10,9 @@ key.change Изменить
 choose Выбрать…
 file Выбрать файл…
 remove Убрать
+hint.access Сменить имя и пароль
+hint.higher Выше в списке
+hint.lower Ниже в списке
 forget Забыть
 save Сохранить…
 reset Вернуть всё обычное
@@ -26,6 +29,7 @@ wait Подождите…
 reading Читаю…
 up вверх
 this.folder Выбрать эту папку
+b Б
 kb КБ
 mb МБ
 gb ГБ
@@ -33,10 +37,6 @@ point ,
 minutes мин
 hours ч
 days д
-disk.sys Диск ОС
-disk.evo Карта Evo
-disk.part раздел
-disk.tang Карта Tang
 keep Оставить так?
 keep? Если картинка или сеть пропала, просто подождите.
 keep.left Вернётся само через
@@ -51,7 +51,7 @@ tab.language Язык и клавиатура
 tab.mouse Мышь
 tab.bluetooth Bluetooth
 tab.network Сеть
-tab.time Дата и время
+tab.time Время и погода
 tab.disks Диски
 tab.apps Приложения
 tab.trust Защита
@@ -76,7 +76,7 @@ desk.fit? «Заполнить» — без полей, но края могут
 fit.fill Заполнить
 fit.inside Целиком
 desk.folder Что лежит на столе
-desk.folder? На рабочем столе видно содержимое этой папки.
+desk.folder? Значки дисков или содержимое выбранной папки.
 folder.disks Диски
 folder.other Папка…
 desk.widgets Виджеты
@@ -91,11 +91,15 @@ w.bluetooth Bluetooth
 w.sound Звук
 w.wifi Сеть
 w.clock Часы
+w.weather Погода
+w.playing Сейчас играет
 w.title Имя окна
 w.folder Значки на столе
 
 screen.size Размер картинки
 screen.size? Если телевизор обрезает края, уменьшите.
+screen.hints Подсказки у кнопок
+screen.hints? Задержите указатель на кнопке — появится, что она делает и какими клавишами её заменить.
 screen.hz Частота
 screen.hz? 60 Гц подходит почти всем. 50 Гц — для телевизоров, на которых при 60 Гц картинка дёргается.
 hz.60 60 Гц
@@ -178,6 +182,7 @@ wheel.way? «Обычно» — колесо на себя листает вни
 way.usual Обычно
 way.reverse Наоборот
 wheel.lines Строк за один щелчок
+wheel.lines? Если держать клавишу Win, колесо переключает окна, как Alt+Tab.
 mouse.look Указатель
 pointer.color Цвет
 color.white Белый
@@ -279,11 +284,22 @@ share.smb Папка в сети Windows
 share.smb? Доступ по SMB: в Проводнике Windows откройте адрес платы.
 share.ftp FTP
 share.ftp? Для программ, которые умеют FTP.
-share.waits Ещё не готово: нет имени и пароля.
+share.waits Порт занят или сеть ещё не готова: служба пробует снова.
+share.kept Имя и пароль запомнены: доступ откроется с ними.
 share.nonet Будет работать, когда появится сеть.
 share.user имя
 share.password Пароль
 guest.asked Спрашивают имя и пароль
+access.apps Доступ программ
+access.apps? Кому можно в интернет и в домашнюю сеть. Подключиться к плате снаружи можно только из домашней сети.
+access.nobody Программ, которым нужна сеть, пока нет.
+access.services Службы OS31
+access.now Сейчас:
+access.more и ещё
+access.quiet Сейчас не в сети
+access.guest Подключён:
+access.alone Нет подключений
+access.only только домашняя сеть
 proxy Прокси-сервер
 proxy? Компьютер, через который плата ходит в интернет. Нужен, если без него не пускают.
 proxy.on Ходить через прокси
@@ -311,6 +327,28 @@ zone.city Город
 zone.city? По нему ОС знает пояс и летнее время.
 zone.summer Летнее время
 zone.summer? Весной и осенью стрелки переводятся сами.
+weather Погода
+weather.place Место
+weather.place? Город или село, где вы находитесь. Его ищут по названию в интернете; то же место получит заставка с погодой в Wild Commander.
+weather.now Сейчас
+weather.refresh Обновить
+weather.source Служба погоды
+weather.source? У кого брать прогноз.
+weather.waiting Ждём прогноз…
+weather.silent Служба погоды не ответила
+place.hint Наберите название — по-русски или латиницей. Можно и координаты: 46.07, 11.12
+place.seeking Ищу…
+place.silent Справочник мест не ответил. Проверьте, есть ли сеть.
+place.point точка с этими координатами
+sky.1 ясно
+sky.2 переменная облачность
+sky.3 пасмурно
+sky.4 туман
+sky.5 небольшой дождь
+sky.6 дождь
+sky.7 дождь со снегом
+sky.8 снег
+sky.9 гроза
 internet Время из интернета
 internet.on Сверять с интернетом
 internet.on? Раз в несколько часов.
@@ -343,6 +381,8 @@ day7 с воскресенья
 disks.all Диски
 disk.free свободно
 disk.of из
+disk.strange не удалось прочитать
+disk.empty не вставлена или не отвечает
 evodisk.write Запись на диски Evo
 evodisk.write? Разрешить ОС менять файлы на дисках Evo. Выключено — только чтение: и перемены настроек в zifi.ini не попадут.
 files «Файлы»
@@ -355,8 +395,16 @@ files.hidden? Файлы, имена которых начинаются с то
 files.system Показывать диск ОС
 files.system? Файлы самой системы. Их можно смотреть, но не менять.
 cache Системный кэш
+cache.where Где хранить
+cache.where? На диски Evo копии не кладутся: они медленные.
 cache.clean Освободить место
 cache.clean? Копии приложений, с которыми они запускаются быстрее. ОС сделает их снова, когда понадобятся.
+cache.folder папка
+cache.empty пусто
+cache.copies программ:
+cache.nowhere Держать их негде: нужна карта памяти в Tang.
+cache.moving переношу копии, осталось
+cache.away этого диска сейчас нет. Кэш ждёт его, а программы запускаются без копий
 cache.do Очистить
 cache.busy Чищу…
 cache.done Кэш очищен
@@ -375,19 +423,31 @@ rights.none Ещё ничего не разрешали.
 right.files читать файлы
 right.files.write менять файлы
 right.net выходить в сеть
-right.net.listen принимать соединения из сети
-right.input слышать клавиатуру и мышь во всех программах
-right.programs запускать приложения
+right.net.listen принимать соединения из домашней сети
+access.all Интернет и домашняя сеть
+access.home Только домашняя сеть
+access.none Без сети
+service.programs Проверка программ
+service.console Консоль
+service.weather Погода
+service.nettime Время из интернета
+service.update Обновления
+service.smb Общие папки: SMB
+service.ftp Общие папки: FTP
+service.netserial Консоль по сети
+service.netinput Клавиатура и мышь по сети
+right.input видеть джойстики и геймпады
+right.programs запускать и закрывать программы, управлять системным кэшем
 right.clock ставить часы
-right.wc передавать файлы в WC
+right.wc отдать Evo программе WC: ОС останется без её дисков, клавиатуры и звука
 right.bluetooth.listen слушать датчики Bluetooth
-right.bluetooth.data говорить с устройствами Bluetooth
+right.bluetooth.data читать датчики Bluetooth и передавать им данные
 
 lan Домашняя сеть
 lan.absent Обновление не работает
 lan.absent? Его служба не отвечает.
-lan.on Консоль и обновления с компьютеров
-lan.on? Только с тех, где набран код этой платы.
+lan.on Доступ с компьютеров
+lan.on? Консоль, клавиатура и мышь, обновления. Только с тех, где набран код этой платы.
 lan.code Код платы
 lan.code? Наберите его на компьютере один раз.
 code.show Показать
@@ -421,6 +481,8 @@ update.check Проверить
 update.offer На сервере
 update.fresh новее вашей
 update.same та же, что у вас
+update.older старее вашей: назад версию не ставят
+update.rebuilt та же версия, другая сборка
 update.install Поставить
 update.file Поставить из файла
 update.file? Файл .bin с карты памяти или с другого диска.
@@ -434,8 +496,14 @@ last.never Обновлений ещё не было.
 update.asking Спрашиваю сервер…
 update.loading Загружено
 update.checking Проверяю…
+update.core Пишу ядро в Tang. Экран погаснет на полминуты
 update.restarting Перезагружаюсь…
 update.trial Проверяю новую версию в деле…
+update.tang Ядро в Tang
+tang.same то, что пришло с этой версией ОС
+tang.other другое: с этой версией ОС пришло своё
+tang.write Записать
+update.broken Поставить не вышло:
 update.daily Проверять раз в день
 update.daily? ОС только скажет, что вышла новая версия. Сама ничего не поставит.
 update.source Откуда
@@ -443,7 +511,17 @@ source.usual обычный сервер
 
 about.os OS31
 about.board ESP32-S31: два ядра, 32 МБ flash, 32 МБ памяти
+form.language Язык ввода:
+lock.on вкл
+lock.off выкл
 about.memory Память
+about.memory.programs Программам:
+about.memory.kernel Ядру и драйверам:
+about.flash Flash-память
+about.flash.disk Диск ОС:
+about.flash.os Сама ОС, две копии для обновления:
+about.heat Температура
+about.heat.chip Микросхема ESP32-S31:
 about.time Работает
 about.settings Настройки целиком
 settings.save Сохранить в файл
@@ -473,6 +551,8 @@ form.empty Заполните все поля
 form.address Адрес — четыре числа через точку, маска — после черты: 192.168.1.50/24
 form.time Время — 14:30, дата — 25.12.2026
 
+ask.share Забыть имя и пароль?
+ask.share? Чтобы снова открыть доступ, их надо будет придумать заново.
 ask.wifi Забыть эту сеть?
 ask.wifi? Пароль придётся набрать снова.
 ask.air Забыть это устройство?
@@ -482,13 +562,20 @@ ask.stop? Несохранённое пропадёт.
 ask.revoke Отозвать разрешения?
 ask.code Сменить код?
 ask.code? Компьютеры, где набран прежний, больше не войдут.
+ask.cache Скопировать кэш с прежнего диска?
+ask.cache? «Да» — готовые копии программ переедут на новый диск. «Нет» — ОС сделает их заново, когда программы понадобятся. С прежнего диска кэш уберётся в любом случае.
 ask.cert Больше не верить?
 ask.trust Верить этому серверу?
 ask.trust? Соглашайтесь, только если это ваш сервер.
+ask.certificate Верить этому сертификату?
+cert.center Это центр: он подписывает сертификаты других. Назовите сервер, чтобы верить только ему, или оставьте поле пустым — тогда ОС поверит всем, кого он подписал.
+cert.leaf Назовите сервер, которому верить с этим сертификатом: его имя или адрес.
 ask.install Поставить эту версию?
 ask.install? ОС перезагрузится. Не понравится — вернётся прежняя.
 ask.back Вернуть прежнюю версию?
 ask.back? ОС перезагрузится.
+ask.tang Записать это ядро в Tang?
+ask.tang? Экран погаснет на полминуты, и открытые окна закроются.
 ask.restart Перезагрузить ОС?
 ask.restart? Несохранённое пропадёт.
 ask.reset Вернуть все настройки к обычным?
@@ -514,3 +601,8 @@ layout.bad? Нужен текстовый файл: в строке — клав
 save.done Настройки сохранены
 restore.bad Это не файл настроек
 restore.done Настройки взяты из файла
+restore.cut Файл сохранился не целиком
+restore.cut? Настройки не тронуты. Возьмите другой файл.
+restore.same.done Настройки уже такие же
+restore.failed Настройки взять не вышло
+restore.failed? Всё осталось как было.

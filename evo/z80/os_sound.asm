@@ -43,6 +43,7 @@ SND_SAA         equ 4
 SND_OPL0        equ 5
 SND_OPL1        equ 6
 SND_WAVE        equ 7
+SND_MIDI        equ 8
 SND_FINISH      equ #FF
 
 ; порты звуковых карт
@@ -53,6 +54,8 @@ SAA_DATA        equ #00FF
 OPL_STATUS      equ #C4                 ; чтение: разряд 0 — занята, разряд 1 — читает заголовок волны
 WAVE_PORT       equ #7E                 ; номер регистра волновой части OPL4
 GS_COMMAND      equ #BB
+AY_PORT_A       equ 14                  ; регистр AY: восемь выводов порта A
+MIDI_LOW        equ #FB                 ; порт A: разряд 2 — провод MIDI, остальные — единицы
 
 ; какие карты глушить: разряды SndMask
 SNDM_AY         equ 0
@@ -60,6 +63,7 @@ SNDM_FM         equ 1
 SNDM_SAA        equ 2
 SNDM_OPL        equ 3
 SNDM_GS         equ 4
+SNDM_MIDI       equ 5
 
 ; --- прерывание ------------------------------------------------------------------------------------
 ; Включить прерывания (само разрешение, ei, — у того, кто зовёт). Режим 2: процессор берёт адрес
@@ -211,12 +215,14 @@ SndExec:
         SNDBYTE
         cp SND_FINISH
         jp z,.finish
-        cp SND_WAVE+1
+        cp SND_MIDI+1
         jp nc,.bad
         ld c,a
         SNDBYTE                         ; второй байт: сколько пар, ожидание или порт
         ld e,a
         ld a,c
+        cp SND_MIDI
+        jp z,.midi
         or a
         jr z,.wait
         dec a
@@ -310,6 +316,18 @@ SndExec:
         out (c),a
         jp SndExec
 
+; Байты для синтезатора MIDI. Микросхему AY (YM1) уже выбрала запись #FE в порт #FFFD.
+.midi:
+        ld bc,AY_REG
+        ld a,AY_PORT_A
+        out (c),a
+.midi_byte:
+        SNDBYTE
+        call MidiOut
+        dec e
+        jr nz,.midi_byte
+        jp SndExec
+
 .saa:
         ld bc,SAA_REG
         SNDBYTE
@@ -329,6 +347,49 @@ SndExec:
 .last:
         ld (SndLast),a
         scf
+        ret
+
+; Послать байт A синтезатору MIDI. Портит A, BC и флаги; прерывания после неё разрешены.
+;
+; Синтезатор (SAM2695 на ZX-MultiSound) слушает один провод: разряд 2 порта A микросхемы AY. Байт идёт по нему
+; разряд за разрядом, каждый — ровно 32 мкс (31250 в секунду): сначала 0 — «внимание, байт», потом восемь разрядов, младший
+; первым, и 1 — «конец». Регистр порта (AY_PORT_A) уже выбран.
+;
+; Время отмеряем самими командами, поэтому на один байт (320 мкс) процессор переходит на 3,5 МГц: на этой частоте память
+; отвечает без задержек, и команда всегда длится столько, сколько написано в справочнике. На 14 МГц — как повезёт. Один
+; оборот цикла — 112 тактов, это и есть 32 мкс.
+;
+; Прерывания на это время запрещены, а запрос кадрового прерывания живёт всего 9 мкс: не успели — пропало. Поэтому ESP даёт
+; на один тик не больше байтов, чем успевает уйти до следующего прерывания (os/modules/evosound/music.cpp).
+MidiOut:
+        push hl
+        ld l,a
+        ld h,10                         ; разрядов вместе с первым нулём и последней единицей
+        di
+        ld a,(SysClock)
+        and %11111100                   ; 3,5 МГц; заодно CF = 0 — это первый ноль
+        ld bc,SYSCONFIG
+        out (c),a
+        ld bc,AY_DATA
+.bit:                                   ; CF — очередной разряд                    тактов
+        sbc a,a                         ; 1 — #FF, 0 — 0                                4
+        or MIDI_LOW                     ; 1 — #FF, 0 — #FB                              7
+        out (c),a                       ;                                              12
+        ld a,3                          ;                                               7
+.hold:
+        dec a                           ;                                      3 раза по 4
+        jr nz,.hold                     ;                                12, 12 и напоследок 7
+        ld a,0                          ; дотянуть до 112                               7
+        nop                             ;                                               4
+        scf                             ; сверху — единицы: из них выйдет последний разряд  4
+        rr l                            ;                                               8
+        dec h                           ; CF не меняет                                  4
+        jr nz,.bit                      ;                                              12
+        ld a,(SysClock)
+        ld bc,SYSCONFIG
+        out (c),a
+        ei
+        pop hl
         ret
 
 ; Ждать, пока YM2203 не занята: разряд 7 состояния (порт BC = AY_REG). Не дольше SND_POLLS опросов: без
@@ -360,7 +421,7 @@ SndClose:
 SndSilence:
         ld c,a
         ld hl,OffLists
-        ld b,SNDM_GS+1
+        ld b,SNDM_MIDI+1
 .next:
         ld e,(hl)
         inc hl
@@ -477,17 +538,18 @@ DoSndPut:
         xor a
         jr SndAnswer
 
-; SND_CTL: [0 — стоп, 1 — играть, 2 — пауза, 3 — только спросить].
+; SND_CTL: [0 — стоп, 1 — играть, 2 — пауза, 3 — только спросить, 4 — забыть несыгранное].
 DoSndCtl:
         dec bc
         ld a,b
         or c
         jp nz,OrderBad
         ld a,(hl)
-        cp 4
+        cp 5
         jp nc,OrderBad
         cp 3
         jr z,.ask
+        jr nc,.forget
         or a
         jr z,.stop
         ld b,a
@@ -509,6 +571,19 @@ DoSndCtl:
         jr nz,.ask
         ld a,SND_PLAY
         ld (SndState),a
+        jr .ask
+; Буфер пуст, и ждать больше нечего: следующая запись ESP прозвучит в ближайшем тике. Обе стрелки и ожидание меняются
+; вместе, поэтому тик между ними пропустить нельзя.
+.forget:
+        ld a,(SndState)
+        or a
+        jp z,OrderBad
+        di
+        ld hl,(SndRead)
+        ld (SndWrite),hl
+        xor a
+        ld (SndHold),a
+        ei
         jr .ask
 .stop:
         call SndClose
@@ -552,7 +627,7 @@ SndFree:
         ret
 
 ; --- как заглушить карты: записи потока -----------------------------------------------------------------
-OffLists:       dw OffAy,OffFm,OffSaa,OffOpl,OffGs      ; по разрядам SndMask
+OffLists:       dw OffAy,OffFm,OffSaa,OffOpl,OffGs,OffMidi      ; по разрядам SndMask
 ; Громкость всех каналов — 0. Две микросхемы TurboSound выбирает запись #FE и #FF в порт номера регистра.
 OffAy:          db SND_OUT : dw AY_REG : db #FE
                 db SND_AY,3, 8,0, 9,0, 10,0
@@ -585,7 +660,18 @@ WAVE_REG = WAVE_REG+1
 OffGs:          db SND_OUT : dw GS_COMMAND : db #F3
                 db SND_WAIT,1
 
+; Синтезатор MIDI: на всех шестнадцати каналах — ручка 120, «замолчать сразу».
+OffMidi:        db SND_OUT : dw AY_REG : db #FE
+MIDI_CHANNEL = #B0
+                DUP 16
+                db SND_MIDI,3, MIDI_CHANNEL,120,0
+MIDI_CHANNEL = MIDI_CHANNEL+1
+                EDUP
+                db SND_OUT : dw AY_REG : db #FF
+                db SND_WAIT,1
+
 ; --- переменные --------------------------------------------------------------------------------------
+SysClock:       db 0                    ; что записано в SYSCONFIG: частота и кэш
 FrameCount:     dw 0                    ; кадры с начала работы — часы агента
 IntLine:        dw 0                    ; строка, в которой возникнет следующее прерывание
 IntStep:        dw SND_LINES            ; через сколько строк — следующее

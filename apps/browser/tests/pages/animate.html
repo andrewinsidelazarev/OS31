@@ -1,0 +1,51 @@
+<!doctype html><meta charset=utf-8><title>element.animate()</title>
+<style>#box{width:200px;overflow:hidden;opacity:.5}#in{height:120px}#next{height:10px}</style>
+<div id=box><div id=in></div></div><div id=next></div><pre id=out></pre>
+<script>
+const box = document.getElementById('box'), lines = [];
+let good = 0;
+const check = (name, value, want) => { const same = JSON.stringify(value) === JSON.stringify(want); same ? good++ : lines.push(`${name}: ${JSON.stringify(value)}, а надо ${JSON.stringify(want)}`); };
+const near = (value, want, by) => Math.abs(value - want) <= by;
+const high = () => box.getBoundingClientRect().height;
+const pause = ms => new Promise(go => setTimeout(go, ms));
+(async () => {
+    check('высота до', high(), 120);
+    // Первый кадр действует сразу: размер спрашивают, не дожидаясь экрана.
+    const slide = box.animate([{ height: '0px', offset: 0 }, { height: '100px', offset: 1 }], { duration: 300, fill: 'both' });
+    check('высота в начале', high(), 0);
+    check('место соседа', document.getElementById('next').getBoundingClientRect().top - box.getBoundingClientRect().top, 0);
+    check('состояние', slide.playState, 'running');
+    check('у элемента', box.getAnimations().length, 1);
+    await pause(150);
+    check('в пути', high() > 5 && high() < 95, true);
+    let told = null; slide.onfinish = event => { told = event.type; };
+    await slide.finished; await pause(1);
+    check('событие', told, 'finish');
+    check('высота в конце остаётся', high(), 100);
+    slide.cancel();
+    check('после отмены', high(), 120);
+    check('анимаций нет', box.getAnimations().length, 0);
+    // Без fill в конце всё как было; вторая запись кадров; чего не назвали — берётся у элемента.
+    const fade = box.animate({ opacity: [0] }, 60);
+    check('прозрачность в начале', getComputedStyle(box).opacity, '0.5');
+    fade.currentTime = 30; fade.pause();
+    check('на полпути', near(+getComputedStyle(box).opacity, .25, .01), true);
+    fade.play(); await fade.finished; await pause(20);
+    check('прозрачность в конце', getComputedStyle(box).opacity, '0.5');
+    const move = box.animate([{ transform: 'none' }, { transform: 'translateX(40px)' }], { duration: 100, delay: 1000, fill: 'none' });
+    check('задержка', getComputedStyle(box).transform, 'none');
+    move.currentTime = 1050; move.pause();
+    check('сдвиг', box.getBoundingClientRect().left - document.body.getBoundingClientRect().left, 20);
+    move.cancel();
+    const color = box.animate([{ backgroundColor: '#000000' }, { backgroundColor: 'rgb(200, 100, 50)' }], { duration: 100, easing: 'linear' });
+    color.pause(); color.currentTime = 50;
+    check('цвет', getComputedStyle(box).backgroundColor, 'rgb(100, 50, 25)');
+    color.cancel();
+    let refused = ''; const lost = box.animate([], 1000); lost.finished.catch(error => { refused = error.name; }); lost.cancel(); await pause(1);
+    check('отказ', refused, 'AbortError');
+    const turns = box.animate([{ height: '0px' }, { height: '100px' }], { duration: 100, iterations: 2, direction: 'alternate' });
+    turns.pause(); turns.currentTime = 175; check('обратно', high(), 25); turns.cancel();
+    document.getElementById('out').textContent = lines.join('\n') + `\n${good} верно, ${lines.length} нет`;
+    console.log(document.getElementById('out').textContent);
+})();
+</script>

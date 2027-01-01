@@ -61,6 +61,8 @@ pub struct Host {
     /// Поиск: когда начался и когда кончится.
     pub search: Cell<(u64, u64)>,
     pub inquiry: Cell<bool>,
+    /// По скольким связям идёт музыка ([`crate::air::suit`]).
+    pub playing: Cell<u32>,
     pub now_pairing: RefCell<Option<Pairing>>,
     pub refused: Cell<bool>,
     pub question: Cell<(u32, u32)>,
@@ -93,6 +95,7 @@ impl Host {
             calling: RefCell::default(),
             search: Cell::default(),
             inquiry: Cell::default(),
+            playing: Cell::default(),
             now_pairing: RefCell::default(),
             refused: Cell::default(),
             question: Cell::default(),
@@ -579,6 +582,14 @@ impl Host {
                 for _ in 0..rest.byte()? {
                     let (handle, count) = (rest.word()?, rest.word()?);
                     self.link(handle).inspect(|link| self.hci.sent(link, count));
+                }
+            }
+            // Устройство задремало или проснулось.
+            0x14 => {
+                let (why, handle, mode) = (rest.byte()?, rest.word()?, rest.byte()?);
+                if let Some(link) = self.link(handle).filter(|_| why == 0) {
+                    link.dozes.set(mode != 0);
+                    stir();
                 }
             }
             0x01 => {

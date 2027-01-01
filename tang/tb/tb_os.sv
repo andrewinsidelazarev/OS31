@@ -489,8 +489,13 @@ module tb_os;
                         s  = {8'((wd[23:16] * op1) >> 8), 8'((wd[15:8] * op1) >> 8), 8'((wd[7:0] * op1) >> 8)};
                         kk = 256 - (a + (a >> 7));
                     end else begin
-                        hw  = ly_sub[k] + i;
-                        wd  = sdram.mem[ly_st[k] + (y - ly_dy[k]) * ly_sd[k] + hw / 2];
+                        if (k == 1 && ly_sd[k][0]) begin
+                            hw = i * ly_sd[k][21:12] / ly_w[k];
+                            wd = sdram.mem[ly_st[k] + ((y - ly_dy[k]) * ly_sd[k][31:22] / ly_h[k]) * (ly_sd[k] & 'hff8) + hw / 2];
+                        end else begin
+                            hw  = ly_sub[k] + i;
+                            wd  = sdram.mem[ly_st[k] + (y - ly_dy[k]) * ly_sd[k] + hw / 2];
+                        end
                         h16 = hw % 2 ? wd[31:16] : wd[15:0];
                         h16 = {5'((h16[15:11] * op1) >> 8), 6'((h16[10:5] * op1) >> 8), 5'((h16[4:0] * op1) >> 8)};
                         s   = rgb888(h16);
@@ -659,7 +664,7 @@ module tb_os;
         if (v[8] || v[9]) err("подбор SDRAM не нашёл окна или не сошлась сверка");
 
         reg_rd(8'h00, v); if (v !== 32'h5644_4334) err($sformatf("ID %08h", v));
-        reg_rd(8'h01, v); if (v[31:24] !== 8'h10 || v[15:0] !== 16'h000A) err($sformatf("VERSION %08h", v));
+        reg_rd(8'h01, v); if (v[31:24] !== 8'h10 || v[15:0] !== 16'h000B) err($sformatf("VERSION %08h", v));
         reg_wr(8'h0F, 32'hA5C3_0F96); reg_rd(8'h0F, v); if (v !== 32'hA5C3_0F96) err("SCRATCH");
         reg_wr(8'h10, 32'h1);                 // 60 Гц, 100 %
 
@@ -752,6 +757,24 @@ module tb_os;
         exp_base = FA; exp_stride = 640; exp_x0 = 0; exp_y0 = 0; exp_w = 1280; exp_h = 720;
         check_timing("60 Гц", 1650);
         check_frame("60 Гц, 100 %");
+
+        // Видео и указатель поверх рабочего стола. Пока идёт развёртка, GPU пишет следующий кадр.
+        ly_fill565(21'h140000, 320, 320, 360);
+        ly_fill8888(21'h138000, 48, 48, 48, 1'b1);
+        cmd_flip(0);
+        cmd_plane(1, 1, 0, 255, 21'h140000, 0, 0, 0, 1280, 720, (360<<22) | (640<<12) | 321);
+        cmd_plane(4, 1, 1, 255, 21'h138000, 0, 583, 327, 48, 48, 48);
+        cmd_mark(32'h0000_3111);
+        flush_cmds();
+        wait_mark(32'h0000_3111);
+        fork
+            check_frame("60 Гц, 640×360 → 1280×720, указатель и запись в SDRAM");
+            begin
+                cmd_target(1);
+                cmd_fill(16'h5abc, 0, 0, 1216, 684);
+                flush_cmds();
+            end
+        join
 
         // ---- этап 7: плоскости вывода и указатель, 60 Гц, 90 % (рабочая область 1152×648) ----
         ly_fill565(21'h110000, 256, 160, 200);

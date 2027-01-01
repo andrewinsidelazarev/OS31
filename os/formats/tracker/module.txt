@@ -1,0 +1,8 @@
+name tracker
+about Музыка трекеров: MOD, S3M, XM и IT
+kind program
+version 0.1.0
+needs codec.sound 1.0
+memory 20M
+stack 32K
+priority 9

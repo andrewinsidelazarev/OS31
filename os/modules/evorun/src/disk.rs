@@ -67,7 +67,12 @@ pub fn drive(device: u32) -> Option<u8> {
 pub fn look(head: &[u8], size: u64) -> Look {
     if head.starts_with(SIGN) {
         let files = head.get(8).map_or(0, |&files| usize::from(files));
-        let problem = if (1..=FILES).contains(&files) && size > (9 + ENTRY * files) as u64 { 0 } else { EVORUN_E_BROKEN };
+        // Длины файлов в секторах стоят в каталоге. Данных меньше, чем обещано, — архив обрезан: игра получила бы вместо конца файла то, что лежало в
+        // памяти Evo раньше. Больше, чем бывает на дискете, — так игры иногда раздают нарочно, и лишнее в хвосте им не мешает.
+        let names = head.get(9..9 + ENTRY * files).unwrap_or_default();
+        let sectors: usize = names.chunks_exact(ENTRY).map(|entry| usize::from(entry[13])).sum();
+        let whole = (9 + ENTRY * files + sectors * 256) as u64;
+        let problem = if (1..=FILES).contains(&files) && !names.is_empty() && sectors > 0 && size >= whole { 0 } else { EVORUN_E_BROKEN };
         return Look { kind: EVORUN_SCL, problem, ..Look::default() };
     }
     if head.len() < HEAD {

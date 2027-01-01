@@ -84,6 +84,8 @@ pub struct Link {
     leaving: Cell<bool>,
     /// Связь шифруется.
     pub secure: Cell<bool>,
+    /// Устройство «дремлет»: бережёт батарею и встречается с нами редко.
+    pub dozes: Cell<bool>,
     /// Недособранное сообщение.
     part: RefCell<Vec<u8>>,
     /// Пакеты, ждущие места в контроллере, и сколько уже там.
@@ -116,6 +118,7 @@ impl Link {
             closed: Cell::new(None),
             leaving: Cell::new(false),
             secure: Cell::new(false),
+            dozes: Cell::new(false),
             part: RefCell::default(),
             out: RefCell::default(),
             inside: Cell::new(0),

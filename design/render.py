@@ -1,7 +1,7 @@
 """Настройки. Эталонные кадры для SCREEN_OPEN, из заголовка и таблиц C."""
 from pathlib import Path
+from dataclasses import dataclass
 import math
-import os
 import re
 import sys
 import runpy
@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parent
-os.environ["TEMP"] = os.environ["TMP"] = os.environ["TMPDIR"] = r"E:\zx\cache\tmp\codex_settings"
 sys.dont_write_bytecode = True
 sys.path.insert(0,str(ROOT))
 import icons
@@ -28,16 +27,16 @@ TABS = [
     ("apps","Приложения"), ("shield","Защита"), ("update","Обновление"), ("info","О системе")]
 
 
-def config(percent):
+def config(percent, file="os_settings.h", prefix="OS_SET_"):
     """Файл C служит исходной таблицей размеров, а не копией значений из Python."""
-    header = (ROOT/"export/os_settings.h").read_text(encoding="utf-8")
+    header = (ROOT/"export"/file).read_text(encoding="utf-8")
     fields = {}
-    for key,value in re.findall(r"^#define OS_SET_(\w+) (\S+)$",header,re.M):
+    for key,value in re.findall(rf"^#define {prefix}(\w+) (\S+)$",header,re.M):
         if value.startswith("cmd_argb_"):
             value = value.removeprefix("cmd_argb_")
             assert value in icons.COLORS
         else:
-            value = int(value)
+            value = int(value,0)
         key,_,suffix = re.fullmatch(r"(.*?)(_(100|95|90))?",key).groups()
         if not suffix or int(suffix)==percent:
             assert key not in fields
@@ -75,6 +74,22 @@ def rounded(w,h,r,line):
     if line:
         coverage -= (.5-dist-line).clip(0,1)
     return Image.fromarray(np.rint(coverage*255).astype("uint8"))
+
+
+@dataclass(frozen=True)
+class Row:
+    text: str
+    icon: str = ""
+    keys: str = ""
+    note: str = ""
+    now: bool = False
+    apart: bool = False
+    danger: bool = False
+    head: bool = False
+
+    @property
+    def key_width(self):
+        return width(self.keys,14)+24 if self.keys else 0
 
 
 class Canvas:
@@ -161,6 +176,126 @@ class Canvas:
             b = s.FOCUS_OUT if out is None else out
             self.box(x-b,y-b,w+2*b,h+2*b,None,r+b,s.FOCUS,s.FOCUS_LINE)
 
+    # Общие поверхности оболочки. Координаты вызова относительно клиента,
+    # ограничения — по рабочему экрану, как в shell/src/popup.rs.
+    def _popup(self,x,y,w,h,r):
+        self.shadow(x,y,w,h,r,60,144)
+        self.box(x,y,w,h,"pop",r,"edge")
+
+    def _short(self,x,cy,room,label,n,color):
+        if width(label,n)>room:
+            while label and width(label+"…",n)>room:
+                label = label[:-1]
+            label += "…"
+        self.text(x,cy,label,n,color,limit=room)
+
+    def _item(self,x,y,w,h,row,hot,with_icons):
+        cy = y+h//2
+        if hot:
+            self.box(x,y,w,h,"accent",9)
+        ink = "deep" if hot else "red" if row.danger else "ink"
+        dim = "deep" if hot else "dim"
+        if row.icon:
+            self.icon(row.icon,x+22,cy,20,ink if hot or row.danger else None)
+        right = x+w-12
+        if row.now:
+            self.icon("tick",right-9,cy,18,"deep" if hot else "accent")
+            right -= 28
+        if row.keys:
+            right -= self.text(right,cy,row.keys,14,dim,"r")+12
+        left = x+(44 if with_icons else 14)
+        self._short(left,cy-10 if row.note else cy,right-left,row.text,16,ink)
+        if row.note:
+            self._short(left,cy+9,right-left,row.note,14,dim)
+
+    def menu(self,point,title,icon,rows,hot=None):
+        """Меню открытого окна. Служебные команды добавляет оболочка."""
+        rows = [*rows, Row("Свернуть","minimize","Win+↓",apart=bool(rows)),
+                Row("Закрыть","close","Alt+F4",danger=True),
+                Row("Пуск","menu","Win",apart=True)]
+        w = max(width(r.text,18 if r.head else 16)+80+r.key_width for r in rows)
+        w = min(460,max(250,w))
+        frame = 76+13*sum(r.apart for r in rows)
+        pitch = max(28,min(39,(self.ah-16-frame)//len(rows)))
+        h = frame+pitch*len(rows)
+        x = max(8,min(point[0]+self.ox,self.aw-w-8))-self.ox
+        y = max(8,min(point[1]+self.oy,self.ah-h-8))-self.oy
+        self._popup(x,y,w,h,16)
+        if icon:
+            self.icon(icon,x+32,y+30,24)
+        self._short(x+56,y+30,w-72,title,18,"ink")
+        self.box(x+16,y+59,w-32,1,"line")
+        top = y+66
+        for i,row in enumerate(rows):
+            if row.apart:
+                self.box(x+16,top+6,w-32,1,"line")
+                top += 13
+            if row.head:
+                cy = top+(pitch-3)//2
+                if row.icon:
+                    self.icon(row.icon,x+32,cy,24)
+                self._short(x+56,cy,w-72,row.text,18,"ink")
+            else:
+                self._item(x+10,top,w-20,pitch-3,row,i==hot,True)
+            top += pitch
+        return x,y,w,h
+
+    def list(self,field,rows,title="",hot=None,first=None):
+        """Список под полем. hot и first — номера в полном наборе строк."""
+        assert rows
+        fx,fy,fw,fh = field
+        head = 40 if title else 0
+        frame = 16+head
+        steps = [(50 if r.note else 38)+(9 if r.apart else 0) for r in rows]
+        above,below = fy+self.oy-12,self.ah-12-(fy+self.oy+fh)
+        under = frame+sum(steps)<=below or below>=above
+        room = below if under else above
+
+        def place(start):
+            h = frame
+            end = start
+            while end<len(rows) and h+steps[end]<=room:
+                h += steps[end]
+                end += 1
+            return h,end
+
+        last = next(i for i in range(len(rows)) if place(i)[1]==len(rows))
+        if first is None:
+            aim = hot if hot is not None else next((i for i,r in enumerate(rows) if r.now),0)
+            first = next(i for i in range(aim+1) if aim<place(i)[1])
+        first = max(0,min(first,last))
+        h,end = place(first)
+        scroll = end-first<len(rows)
+        with_icons = any(r.icon for r in rows)
+        need = max(max(width(r.text),width(r.note,14))+r.key_width+
+                   (44 if with_icons else 14)+(40 if r.now else 12)+16 for r in rows)
+        w = min(460,max(fw,need))
+        x = max(8,min(fx+self.ox,self.aw-w-8))-self.ox
+        y = fy+fh+4 if under else fy-4-h
+        self._popup(x,y,w,h,12)
+        if title:
+            self._short(x+22,y+26,w-44,title,18,"ink")
+        top = y+8+head
+        across = w-16
+        for i in range(first,end):
+            row = rows[i]
+            if row.apart:
+                self.box(x+16,top+4,w-32,1,"line")
+                top += 9
+            step = 50 if row.note else 38
+            if row.head:
+                self._short(x+22,top+step//2-1,across-28,row.text,14,"dim")
+            else:
+                self._item(x+8,top,across,step-2,row,i==hot,with_icons)
+            top += step
+        if scroll:
+            track = h-frame
+            grip = max(24,track*(end-first)//len(rows))
+            pos = (track-grip)*first//max(1,last)
+            self.box(x+w-6,y+8+head,4,track,"field",2)
+            self.box(x+w-6,y+8+head+pos,4,grip,"muted",2)
+        return x,y,w,h
+
     def field(self,x,cy,w,value,state="",search=False,clear=False,small=False,placeholder=False):
         s = self.s
         h = s.SEARCH_H if small else s.FIELD_H
@@ -206,7 +341,7 @@ class Canvas:
         self.text(x-w//2,cy,label,14,s.KEY_FG,"c")
         return x-w-s.KEY_GAP
 
-    def button(self,x,cy,w,label,kind="normal",state=""):
+    def button(self,x,cy,w,label,kind="normal",state="",*,content_dx=0):
         s = self.s
         small = kind in ("step","remove","add")
         h,r = (s.SMALL_H,s.SMALL_R) if small else (s.BUTTON_H,s.BUTTON_R)
@@ -252,6 +387,7 @@ class Canvas:
             self.text(x+s.DROP_PAD,cy,label,16,fg,limit=w-2*s.DROP_PAD-s.DROP_ICON)
             return
         if kind=="add":
+            cx += content_dx
             half = s.PLUS_SIZE//2
             line = s.PLUS_LINE
             shift = half+s.PLUS_GAP//2
@@ -261,7 +397,7 @@ class Canvas:
             cx += shift
         self.text(cx,cy,label,s.FONT_CONTROL,fg,"c",w-16-(24 if kind=="add" else 0))
 
-    def choice(self,right,cy,w,items,sel,state="",arrows=False,hot=None):
+    def choice(self,right,cy,w,items,sel,state="",arrows=False,hot=None,*,size=None):
         s = self.s
         h = s.CHOICE_H
         x,y = right-w,cy-h//2
@@ -282,7 +418,7 @@ class Canvas:
             if arrows:
                 self.pointer(cx-(width(label)+s.CHOICE_ICON_GAP)//2,cy,s.CHOICE_ICON,i)
                 cx += (s.CHOICE_ICON+s.CHOICE_ICON_GAP)//2
-            self.text(cx,cy,label,s.FONT_CONTROL,fg,"c",v-u-8-(26 if arrows else 0))
+            self.text(cx,cy,label,size or s.FONT_CONTROL,fg,"c",v-u-8-(26 if arrows else 0))
 
     def switch(self,right,cy,on,state=""):
         s = self.s

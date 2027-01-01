@@ -9,13 +9,17 @@
 //
 // Служба не знает, какие в плате диски. /sys есть всегда, остальные приносят дисковые модули: они сообщают о диске
 // (FILES_ATTACH) и дают порт, через который его читать. Новый вид дисков — это новый модуль, а здесь менять нечего.
+#include <ctype.h>
 #include <initializer_list>
 #include <new>
 #include <stdlib.h>
 #include <string.h>
+#include "box.hpp"
 #include "fat.hpp"
 #include "little.hpp"
 #include "paths.hpp"
+#include "shelf.hpp"
+#include "stranger.hpp"
 
 Light files::light;
 
@@ -26,6 +30,7 @@ using namespace files;
 constexpr int disk_limit = 24, program_disks = 12;  // у каждого диска свой поток, а потоков у службы 32. Одной программе — не больше трёх дисков
 
 Store* stores;                          // по порядку подключения; первое — /sys
+Store* boxes;                           // архивы как папки (box.hpp); в списке дисков его нет, и пока нет модуля, нет и его
 Store* leaving;                         // отключённые: их потоки доделывают последнее
 env::Mutex roads;                       // список дисков и раздача: раздают и главный поток, и потоки дисков
 char input[2 * path_limit + 2];
@@ -42,6 +47,7 @@ void add_store(Store* store) {
   *last = store;
 }
 void remove_store(Store* store) {
+  if (store == boxes) boxes = nullptr;
   for (Store** link = &stores; *link; link = &(*link)->next) if (*link == store) { *link = store->next; break; }
   store->next = leaving;
   leaving = store;
@@ -60,7 +66,7 @@ uint32_t free_id() {                    // номера 1–255 по кругу:
   static uint32_t last;
   for (;;) {
     last = last % 255 + 1;
-    bool used = false;
+    bool used = boxes && boxes->id == last;
     for (const Store* list : {stores, leaving}) for (const Store* s = list; s; s = s->next) used |= s->id == last;
     if (!used) return last;
   }
@@ -68,36 +74,81 @@ uint32_t free_id() {                    // номера 1–255 по кругу:
 
 // ---- Права ----
 
-bool may_read(const os_request& r, const Store& store) { return &store == stores || os_right(r.token, "files") == 1 || os_right(r.token, "files.write") == 1; }
+// Чужой программе на диске ОС открыта одна папка SYSTEM31 — общие шрифты, звуки и модули. Рядом с ней лежат журналы, список разрешений и
+// записи приложений ОС: до них ей дела нет, какие бы права ей ни дали.
+bool may_read(const os_request& r, const Store& store, const char* path) {
+  if (&store == stores) return !stranger(r) || (!strncmp(path, "/SYSTEM31", 9) && (!path[9] || path[9] == '/'));
+  return os_right(r.token, "files") == 1 || os_right(r.token, "files.write") == 1;
+}
 // На диск ОС пишут только те, у кого в описании право system.write. Одного звания службы мало: ftp и smb передают просьбы посторонних.
 bool may_write(const os_request& r, const Store& store) {
   return os_right(r.token, &store == stores ? "system.write" : "files.write") == 1;
 }
 
-// Файл настроек — /sys/settings.txt и его замена settings.new: там пароли. Он только для службы settings.
-bool secret(const os_request& r, const Store& store, const char* path) {
-  return &store == stores && !strncmp(path, "/settings.", 10) && !(r.kind == OS_KIND_SERVICE && !strcmp(r.from, "settings"));
+// Тот же это путь на FAT? Большие и малые буквы там равны, а точки и пробелы в конце имени не считаются.
+bool same_path(const char* path, const char* want) {
+  const auto skip = [&path] { while (*path == '.' || *path == ' ') ++path; };
+  for (; *want; ++want, ++path) {
+    if (*want == '/' || *want == '.') while (*path == ' ' || (*path == '.' && *want == '/')) ++path;
+    if (tolower(static_cast<uint8_t>(*path)) != *want) return false;
+  }
+  skip();
+  return !*path;
+}
+
+// Файлы с паролями. Настройки ОС — /sys/settings.txt и его замена settings.new — открыты одной службе settings. А в zifi.ini пароль Wi-Fi
+// записан обычным текстом: так его читает прошивка ZiFi. Хозяину этот файл открыт, программам с дисков — нет, даже если читать диски им
+// разрешили. И саму папку им не переименовать: под другим именем файл открылся бы.
+bool secret(const os_request& r, const Store& store, const char* path, bool write) {
+  if (&store == stores) return !strncmp(path, "/settings.", 10) && !(r.kind == OS_KIND_SERVICE && !strcmp(r.from, "settings"));
+  if (!same_path(path, "/zifi/zifi.ini") && !same_path(path, "/zifi/zifi.new") && !(write && same_path(path, "/zifi"))) return false;
+  return stranger(r);
 }
 
 // ---- То, на что отвечает главный поток ----
 
+constexpr uint32_t shelf_volumes = 8;   // столько томов умеет показать одно хранилище (Store::volume_limit)
+// Модуль приносит диск (FILES_ATTACH) или полку (FILES_SHELF). У диска имя одно, у полки их несколько, через нуль.
 int attach(os_request& r, uint32_t ret[4]) {
   if (os_right(r.token, "disk.source") != 1) return OS_E_DENIED;
-  if (r.passed <= 0 || r.in_size >= sizeof files_volume::name || strlen(input) != r.in_size || !good_disk_name(input)) return OS_E_BAD_VALUE;
+  if (r.passed <= 0 || !r.in_size || r.in_size >= sizeof input) return OS_E_BAD_VALUE;
+  const bool shelf = r.code == FILES_SHELF;
+  uint32_t names = 0;
+  for (const char* name = input; name < input + r.in_size; name += strlen(name) + 1, ++names) {
+    if (strlen(name) >= sizeof files_volume::name || !good_disk_name(name) || names == (shelf ? shelf_volumes : 1u)) return OS_E_BAD_VALUE;
+    for (const Store* s = stores; s; s = s->next) if (s->part_of(name, strlen(name)) >= 0) return OS_E_EXISTS;
+  }
   Taken taken;
   for (const Store* s = stores->next; s; s = s->next) taken.add(s->holder, holder_of(r));
   if (!taken.room(holder_of(r), program_disks, disk_limit)) return OS_E_FULL;
-  for (const Store* s = stores; s; s = s->next) if (!strcmp(s->name(), input)) return OS_E_EXISTS;
-  FatDisk* const disk = make<FatDisk>(input, free_id(), r.client, holder_of(r), static_cast<int>(r.passed), (r.arg[0] & FILES_LATER) != 0);
-  if (!disk) return OS_E_NO_MEMORY;
-  if (!disk->start()) { free(disk); return OS_E_NO_MEMORY; }
+  const int port = static_cast<int>(r.passed);
+  Store* store = nullptr;
+  if (shelf) store = make<Shelf>(input, names, free_id(), r.client, holder_of(r), port);
+  else store = make<FatDisk>(input, free_id(), r.client, holder_of(r), port, (r.arg[0] & FILES_LATER) != 0);
+  if (!store) return OS_E_NO_MEMORY;
+  if (!store->start()) { free(store); return OS_E_NO_MEMORY; }
   r.passed = 0;                         // порт теперь у хранилища
-  add_store(disk);
-  ret[0] = disk->id;
+  add_store(store);
+  ret[0] = store->id;
+  return OS_OK;
+}
+
+// Модуль умеет показывать, что внутри файлов (FILES_INSIDE).
+int attach_inside(os_request& r, uint32_t ret[4]) {
+  if (os_right(r.token, "disk.source") != 1) return OS_E_DENIED;
+  if (r.passed <= 0 || r.in_size) return OS_E_BAD_VALUE;
+  if (boxes) return OS_E_EXISTS;
+  Box* const store = make<Box>(free_id(), r.client, holder_of(r), static_cast<int>(r.passed));
+  if (!store) return OS_E_NO_MEMORY;
+  if (!store->start()) { free(store); return OS_E_NO_MEMORY; }
+  r.passed = 0;                         // порт теперь у хранилища
+  boxes = store;
+  ret[0] = store->id;
   return OS_OK;
 }
 
 int detach(const os_request& r) {
+  if (boxes && boxes->id == r.arg[0] && boxes->owner == r.client) { remove_store(boxes); return OS_OK; }
   for (Store* s = stores->next; s; s = s->next) if (s->id == r.arg[0] && s->owner == r.client) { remove_store(s); return OS_OK; }
   return OS_E_BAD_VALUE;
 }
@@ -143,8 +194,28 @@ Job* make_job(const os_request& request, uint32_t part) {
   if (job) { job->request = request; job->part = part; }
   return job;
 }
+bool writes(const os_request& r);
 int give(Store& store, Job* job) {
+  // Сюда попадают и повторные запросы после перехода по ссылке. Регистрируем
+  // работу до очереди, чтобы TAKE не проскочил между приёмом запроса и его началом.
+  const bool inside = &store == boxes && job->request.code == FILES_OPEN;
+  if (store.physical || inside) {
+    // У архива учитываем открытие вложенного файла от имени программы, а не
+    // служебное чтение сжатых данных, которые formats ещё держит в кэше.
+    const char* disk = store.name();
+    char source[sizeof(files_guard::volume)];
+    if (inside) {
+      const Inside path = split(job->path);
+      if (path.volume_length >= sizeof source) { free(job); return OS_E_BAD_VALUE; }
+      memcpy(source, path.volume, path.volume_length);
+      source[path.volume_length] = 0;
+      disk = source;
+    }
+    const int status = begin_activity(*job, disk, writes(job->request));
+    if (status != OS_OK) { free(job); return status; }
+  }
   if (store.post(job)) return later;
+  end_activity(job->activity);
   free(job);
   return OS_E_FULL;
 }
@@ -157,9 +228,40 @@ Store* store_of(const Inside& inside, uint32_t& part) {
   return nullptr;
 }
 
+// Только имя тома. Ни ярлыки, ни /app и /data не могут дать доступ ко всему диску.
+int audit_volume(const os_request& r) {
+  if (os_right(r.token, "files") != 1) return OS_E_DENIED;
+  const bool format = r.code == FILES_FORMAT_PREPARE || r.code == FILES_FORMAT_START;
+  if (format && (os_right(r.token, "disk.format") != 1 || os_right(r.token, "files.write") != 1)) return OS_E_DENIED;
+  if (r.in_size < 2 || r.in_size >= sizeof input || input[0] != '/' || strlen(input) != r.in_size || strchr(input + 1, '/')) return OS_E_BAD_VALUE;
+  if (r.code == FILES_BUSY) {
+    if (r.arg[0] != 0 && r.arg[0] != FILES_BUSY_INCLUDE_OPEN) return OS_E_BAD_VALUE;
+    if (r.out_size < sizeof(files_busy)) return OS_E_TOO_BIG;
+  }
+  if (r.code == FILES_AUDIT_START) {
+    const uint32_t allowed = r.arg[0] & FILES_AUDIT_SURFACE ? FILES_AUDIT_SURFACE | FILES_AUDIT_SAMPLE : FILES_AUDIT_FULL | FILES_AUDIT_REPAIR;
+    if (r.arg[0] & ~allowed) return OS_E_BAD_VALUE;
+    if ((r.arg[0] & FILES_AUDIT_REPAIR) && os_right(r.token, "files.write") != 1) return OS_E_DENIED;
+  }
+  uint32_t part = 0;
+  Store* const s = store_of(split(input), part);
+  if (!s) return OS_E_NOT_FOUND;
+  // Загрузочный диск Evo остаётся загрузочным независимо от номера раздела и разъёма.
+  if (format && (s == stores || !strcmp(s->name(), "evo"))) return OS_E_DENIED;
+  Job* const job = make_job(r, part);
+  if (job && r.code == FILES_FORMAT_PREPARE) {
+    static uint32_t ticket;  // раздаёт только главный поток, нумерация общая для всех дисков
+    if (!++ticket) ++ticket;
+    job->ticket = ticket;
+  }
+  return job ? give(*s, job) : static_cast<int>(OS_E_NO_MEMORY);
+}
+
 int with_file(const os_request& r) {
-  for (Store* s = stores; s; s = s->next) {
-    if (s->id != r.arg[0] >> 24) continue;
+  const uint32_t id = r.arg[0] >> 24;
+  Store* s = boxes && boxes->id == id ? boxes : stores;
+  while (s && s->id != id) s = s->next;
+  if (s) {
     Job* const job = make_job(r, 0);
     return job ? give(*s, job) : static_cast<int>(OS_E_NO_MEMORY);
   }
@@ -191,6 +293,7 @@ struct files::Route {
   uint8_t stage;                        // переименование между разными дисками: у какого из путей сейчас ищем ссылки
   bool walking;
   bool original;                        // копии приложения не верить
+  Wall box;                             // путь ведёт внутрь архива: где в names[0].real кончается сам архив
   uint32_t input_size;
   char input[];                         // что прислал клиент: пока ссылок нет, seen смотрят сюда, и лишней памяти вызову не нужно
 };
@@ -256,19 +359,25 @@ int locate(const Route& route, Name& name, bool write, Place& to) {
   const Inside inside = split(name.real);
   to.store = store_of(inside, to.part);
   if (!to.store) return OS_E_NOT_FOUND;
-  // Своя папка прав не требует, но на диск самой ОС приложение писать не может и там.
-  const bool mine = own && to.store != stores;
-  if (!mine && !(write ? may_write(r, *to.store) : may_read(r, *to.store))) return OS_E_DENIED;
-  if ((write || r.code == FILES_OPEN) && secret(r, *to.store, inside.path)) return OS_E_DENIED;
+  // Своя папка прав не требует. На диске самой ОС она бывает только у приложений ОС: у остальных она рядом с ними, на их диске.
+  if (!own && !(write ? may_write(r, *to.store) : may_read(r, *to.store, inside.path))) return OS_E_DENIED;
+  if ((write || r.code == FILES_OPEN) && secret(r, *to.store, inside.path, write)) return OS_E_DENIED;
+  if (route.box.length) {               // права — как у самого архива, а отвечать будет не диск
+    if (!boxes) return route.box.was;
+    to.store = boxes;
+    to.part = 0;
+    to.path = name.real;
+    return OS_OK;
+  }
   to.path = inside.path;
   to.top = own ? !name.seen[own] : !inside.path[1];
-  if (mine && name.seen[1] == 'd') to.own = strlen(name.root) - static_cast<size_t>(inside.path - name.real);
+  if (own && name.seen[1] == 'd') to.own = strlen(name.root) - static_cast<size_t>(inside.path - name.real);
   return OS_OK;
 }
 
 bool writes(const os_request& r) {
   return r.code == FILES_REMOVE || r.code == FILES_RENAME || r.code == FILES_FOLDER || r.code == FILES_SET || r.code == FILES_LINK ||
-         (r.code == FILES_OPEN && r.arg[0] & ~static_cast<uint32_t>(FILES_FOR_READ | FILES_ITSELF));
+         (r.code == FILES_OPEN && r.arg[0] & ~static_cast<uint32_t>(FILES_FOR_READ | FILES_ITSELF | FILES_OUTSIDE));
 }
 
 Job* path_job(Route* route, const Place& at) {
@@ -277,6 +386,7 @@ Job* path_job(Route* route, const Place& at) {
   job->path = at.path;
   job->own = at.own;
   job->route = route;
+  job->box = route->box;
   return job;
 }
 
@@ -330,8 +440,24 @@ int files::dispatch(Route* route) {
   return dispatch_now(route);
 }
 
+namespace {
+bool same_letters(const char* a, const char* b) {   // большие и малые латинские буквы равны, как на FAT
+  while (*a && tolower(static_cast<uint8_t>(*a)) == tolower(static_cast<uint8_t>(*b))) ++a, ++b;
+  return !*a && !*b;
+}
+// Два последних имени пути: у папки записей это «data/Hello».
+const char* two_names(const char* path) {
+  const char* const last = strrchr(path, '/');
+  const char* at = last;
+  while (at > path && *--at != '/') {}
+  return at;
+}
+}  // namespace
+
 // Ссылка нашлась в настоящем пути. Где она — внутри того, что назвал клиент, или в самой своей папке приложения? Во втором случае папку
 // перенёс хозяин диска, а на прежнем месте оставил ссылку: приложению это знать незачем, и права здесь ни при чём.
+// Но ссылку на карте мог сделать кто угодно, даже автор самого приложения, а своя папка прав не спрашивает. Поэтому такая ссылка ведёт
+// только туда, где папку зовут по-прежнему, «…/data/Hello», и на диск самой ОС не ведёт никогда: иначе ею открылся бы целый диск.
 int files::follow(Route* route, int which, const char* end, const char* target) {
   Name& name = route->names[route->walking ? route->stage : which];
   if (++route->hops > hop_limit) return OS_E_NOT_FOUND;
@@ -344,14 +470,23 @@ int files::follow(Route* route, int which, const char* end, const char* target) 
   if (!next) return OS_E_NO_MEMORY;
   if (!simplify(next, strlen(next)) || !next[1] || strlen(next) >= path_limit) { free(next); return OS_E_NOT_FOUND; }
   const bool seen_changed = &text == &name.seen;
+  uint32_t part;
+  if (!seen_changed && (!same_letters(two_names(next), two_names(name.root)) ||
+                        (store_of(split(next), part) == stores && store_of(split(name.root), part) != stores))) { free(next); return OS_E_DENIED; }
   drop_real(*route, name);
   drop(*route, text);
   text = next;
   if (seen_changed) drop(*route, name.root);
   return OS_OK;
 }
+void files::go_inside(Route* route, const Job& job, int was) {
+  route->box = job.wall;
+  route->box.length += static_cast<uint32_t>(job.path - route->names[0].real);  // у диска путь без тома
+  route->box.was = was;
+}
 void files::leave_copy(Route* route) {
   route->original = true;
+  route->box = {};
   drop(*route, route->names[0].root);
 }
 const char* files::seen(const Route* route) { return route->names[0].seen; }
@@ -386,7 +521,7 @@ int with_path(const os_request& r, uint32_t ret[4]) {
   }
   const uint32_t how = r.arg[0];
   if (r.code == FILES_OPEN) {
-    if (!(how & (FILES_FOR_READ | FILES_FOR_WRITE)) || how >= 2 * FILES_ITSELF) return OS_E_BAD_VALUE;
+    if (!(how & (FILES_FOR_READ | FILES_FOR_WRITE)) || how >= 2 * FILES_OUTSIDE) return OS_E_BAD_VALUE;
     if (writes(r) && !(how & FILES_FOR_WRITE)) return OS_E_BAD_VALUE;
   }
   const uint32_t what = how & ~static_cast<uint32_t>(FILES_ITSELF);
@@ -405,18 +540,25 @@ int with_path(const os_request& r, uint32_t ret[4]) {
 
 int serve(os_request& r, uint32_t ret[4]) {
   switch (r.code) {
+    case FILES_GUARD: return guard_call(r);
+    case FILES_FORMAT_PREPARE: case FILES_FORMAT_START: case FILES_SMART: case FILES_BUSY:
+    case FILES_AUDIT_START: case FILES_AUDIT_POLL: case FILES_AUDIT_CANCEL: return audit_volume(r);
     case FILES_OPEN: case FILES_STAT: case FILES_LIST: case FILES_REMOVE: case FILES_RENAME: case FILES_FOLDER: case FILES_SET:
     case FILES_CHECK: case FILES_SPACE: case FILES_FLUSH: case FILES_LINK: case FILES_REAL: return with_path(r, ret);
     case FILES_CLOSE: case FILES_READ: case FILES_WRITE: case FILES_RESIZE: case FILES_SYNC: return with_file(r);
     case FILES_WHERE: return os_right(r.token, "disk") == 1 ? with_file(r) : static_cast<int>(OS_E_DENIED);
     case FILES_VOLUME: return volume(r);
-    case FILES_ATTACH: return attach(r, ret);
+    case FILES_ATTACH: case FILES_SHELF: return attach(r, ret);
+    case FILES_INSIDE: return attach_inside(r, ret);
     case FILES_DETACH: return detach(r);
   }
   return OS_E_NO_OPERATION;
 }
 
 void client_left(uint32_t client) {
+  guard_leave(client);
+  if (boxes && boxes->owner == client) remove_store(boxes);
+  else if (boxes) boxes->post_leave(client);
   for (Store* s = stores; s; ) {
     Store* const next = s->next;
     if (s != stores && s->owner == client) remove_store(s);  // ушёл дисковый модуль — его дисков больше нет
@@ -448,6 +590,7 @@ int main() {
     const int status = serve(r, ret);
     roads.unlock();
     if (r.passed > 0) os_close(r.passed);
-    if (status != later) os_reply(r.token, status, ret, nullptr, 0);
+    if (status != later && os_reply(r.token, status, ret, nullptr, 0) != OS_OK &&
+        r.code == FILES_GUARD && r.arg[0] == FILES_GUARD_TAKE && status == OS_OK) guard_leave(r.client);
   }
 }

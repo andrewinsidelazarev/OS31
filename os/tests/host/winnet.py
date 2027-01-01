@@ -26,17 +26,32 @@ def pack(address: tuple) -> bytes:
     return bytes(map(int, address[0].split("."))) + bytes(12) + struct.pack("<HH", address[1], 4)
 
 
+FLOW = "<IBBH2I2III20s24s128s64s"                                                       # struct net_flow
+FLOW_NAMES = ("number", "way", "state", "pause", "done", "high", "total", "total_high", "speed", "ms", "peer", "client", "name", "host")
+
+
+def flow_of(raw: bytes) -> dict:
+    """struct net_flow словами."""
+    text = lambda part: part.split(b"\0")[0].decode()                                   # noqa: E731
+    one = dict(zip(FLOW_NAMES, struct.unpack(FLOW, raw)))
+    return one | {name: text(one[name]) for name in ("client", "name", "host")} | {"peer": unpack(one["peer"])[0]}
+
+
 def unpack(data: bytes) -> tuple:
     return ".".join(map(str, data[:4])), struct.unpack_from("<H", data, 16)[0]
 
 
 class Net(Service):
+    SERVES = "net"
+    names: dict = {}                                                                    # имя сервера → порт на этом ПК: так проверка подставляет свои серверы
+
     def __init__(self, name: str = "os31") -> None:
         self.sockets, self.next, self.ports, self.name_, self.alive, self.taken = {}, random.getrandbits(30), {}, name, True, set()
         self.slow = 0                                                                   # секунд на каждую отправку: медленная сеть
+        self.tales = []                                                                 # рассказы о передачах, NET_FLOW
         self.groups = []                                                                # посылки группам: (адрес, порт, данные). В настоящую сеть не идут
         self.joined = {}                                                                # сокет → группа, в которую он вступил (NET_JOIN)
-        super().__init__("net", "net", self.answer)
+        super().__init__(self.SERVES, self.SERVES, self.answer)
 
     def stop(self, restart: bool = False) -> None:
         self.alive = False
@@ -91,6 +106,11 @@ class Net(Service):
         if code == N["WATCH"] and not arg[0]:
             self.post(request.passed, N["CHANGED"], N["ONLINE"])
             return 0, (), b""
+        if code == N["FLOW"]:
+            tale = flow_of(data)
+            tale["number"] = tale["number"] or len(self.tales) + 1
+            self.tales.append(tale)
+            return 0, (tale["number"],), b""
         if code == N["OPEN"]:
             return 0, (self.add(socket.socket(socket.AF_INET, socket.SOCK_STREAM if arg[0] == N["TCP"] else socket.SOCK_DGRAM)),), b""
         if code == N["READY"]:
@@ -132,6 +152,22 @@ class Net(Service):
                 s.settimeout(None)
                 return 0, (), b""
             return self.later(connect, request)
+        elif code == N["CONNECT_TO"]:
+            name = data.decode()
+            if name not in self.names and name != "127.0.0.1":
+                return E["IO"], (N["E_NO_NAME"],), b""
+            if self.names.get(name) == "FORBIDDEN":                                     # человек не пускает: ответ сразу, и в нём — чего не хватило
+                return E["IO"], (N["E_FORBIDDEN"], N["ACCESS_ALL"]), b""
+
+            def connect_to():
+                try:
+                    s.settimeout(ms / 1000)
+                    s.connect(("127.0.0.1", self.names.get(name, arg[2])))
+                    s.settimeout(None)
+                except OSError:
+                    return E["IO"], (N["E_REFUSED"],), b""
+                return 0, (), b""
+            return self.later(connect_to, request)
         elif code == N["SEND"]:
             whole = data if request.in_size == len(data) else self.fetch(request)
 
@@ -171,3 +207,8 @@ class Net(Service):
         out = (ct.c_char * request.in_size)()
         host.host().host_fetch(self.pointer, request.token, 0, out, request.in_size)
         return out.raw
+
+
+class Tls(Net):
+    """Служба tls: настоящего шифрования здесь нет, но программа ходит через неё так же. Сертификат модуль tls проверяет в своих проверках."""
+    SERVES = "tls"

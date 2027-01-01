@@ -1,0 +1,321 @@
+title Texts
+new New document
+fonts.reading Reading fonts…
+fonts.none There is not a single font
+fonts.where Put .ttf files into SYSTEM31/FONTS on any disk
+opening Reading the file…
+saved Saved
+page Page
+of of
+memory Not enough memory: close other programs
+undo.none Nothing to undo
+redo.none Nothing to redo
+saved.plain Saved. TXT keeps no formatting: it stays only on the screen
+chosen Selected
+size Letter size
+head.text Text
+head.para Paragraph
+head.insert Insert
+head.view View
+state.saved Saved
+state.changed Changed
+style.normal Normal
+later Not made yet
+tip.pin Pin the commands so that they do not hide
+tip.unpin Unpin the commands
+tip.close Close
+tip.first Commands are here: move the pointer to the left edge or
+tip.first.key press F10
+tip.new New document
+tip.open Open
+tip.save Save
+tip.saveas Save as
+tip.page Page settings
+tip.undo Undo
+tip.redo Redo
+tip.find Find and replace
+tip.keys All keys
+tip.style Paragraph style
+tip.font Font
+tip.size Letter size
+tip.bold Bold
+tip.italic Italic
+tip.underline Underlined
+tip.strike Struck through
+tip.clear Remove formatting
+tip.super Superscript
+tip.sub Subscript
+tip.ink Letter colour
+tip.marker Marker
+tip.left Align left
+tip.center Align to the centre
+tip.right Align right
+tip.justify Align both edges
+tip.para Paragraph indents and spacing
+tip.bullets Bulleted list
+tip.numbers Numbered list
+tip.outdent Less indent
+tip.indent More indent
+tip.spacing Line spacing
+tip.picture Insert a picture
+tip.table Insert a table
+tip.break Page break
+tip.link Insert a link
+tip.sign Special sign
+tip.smaller Smaller
+tip.zoom Choose the zoom
+tip.bigger Larger
+tip.gaps Margins between pages
+tip.ruler Ruler
+tip.marks Hidden signs
+tip.theme Theme of the program
+tip.window To a window
+keys.undo Undo / redo
+keys.clip Cut / copy / paste
+keys.all Select all
+keys.find Find / replace
+keys.bold Bold / italic / underline
+keys.index Superscript / subscript
+keys.ink Letter colour / highlighter
+keys.align Left / centre / right / justify
+keys.indent Decrease / increase indent
+keys.lists Bullets / numbering
+keys.zoom Smaller / larger
+zoom.between Between the columns
+zoom.sheet Sheet width
+zoom.text Text width
+zoom.least Already the smallest
+zoom.most Already the largest
+pin.over The commands lie over the text: they can be pinned at a smaller zoom
+keys.wheel.key Ctrl / Shift + wheel
+keys.wheel Zoom / sheet sideways
+keys.window Full screen / window
+keys.bar Show the commands
+keys.menu.key Right Alt / right button
+keys.menu Menu of actions
+keys.esc Close what is open on top
+cancel Cancel
+name File name
+name.hint Name of the file
+kind File type
+kind.txt Plain text .txt
+kind.docx Word document .docx
+kind.rtf Formatted text .rtf
+kind.all All files
+codec.guess Encoding: auto
+unit.kb KB
+unit.mb MB
+disk.evo Evo card
+disk.tang Tang card
+disk.part partition
+disk.documents Documents
+shelf.recent Recent
+shelf.folders By folder
+shelf.types By type
+folder.reading Reading the folder…
+folder.empty No suitable files here
+folder.name Type the folder name
+tip.up Parent folder
+tip.folder New folder
+tip.kind Which files to show
+tip.codec.open Letter encoding. If the text looks garbled, choose another one
+tip.codec.save Letter encoding. UTF-8 is almost always right, DOS 866 suits ZX Spectrum programs
+no.disks There are no disks: insert a card or a USB stick
+no.media The disk was removed
+no.folder There is no such folder
+no.file There is no file with this name here
+not.text This is not text but a program, a picture or an archive
+name.empty Type the file name
+name.bad A name cannot contain / \ : * ? " < > |
+file.empty Choose a file
+exists A file or folder with this name already exists
+disk.locked This disk cannot be written to: choose another one
+disk.full The disk is full: choose another one
+disk.failed The disk does not answer: try again or choose another one
+ask.changes.title Save changes?
+ask.changes The document “%” has been changed.
+ask.drop Don’t save
+ask.replace.title Replace the file?
+ask.replace The file “%” already exists. Its text will be lost and yours will take its place.
+ask.replace.yes Replace
+ask.loss.title Some letters will be lost
+ask.loss Characters missing from {codec}: {count}. Each will be written as “?”. UTF-8 has them all.
+ask.lose Write anyway
+ask.utf8 Write as UTF-8
+ask.make Create
+saved.lost Saved. Some letters were written as “?”
+fonts.net Can be downloaded
+fonts.instead shown as %
+fonts.stop Stop the download
+fonts.hide Hide this message
+fonts.again Try again
+fonts.again.tip Download once more
+fonts.ready is ready
+fonts.free Download. A free font by %
+fonts.theirs Download. The font belongs to %: the terms come first
+fonts.bad The downloaded file is not a font this program can read
+fonts.ask.title Font %
+fonts.ask The font belongs to %. It is free of charge, but it may not be sold separately or altered.
+fonts.licence Licence:
+fonts.agree I agree, download
+size.limits The size can be from 4 to 200
+size.short Size
+net.none no network
+net.none.more The board is not connected. The network is switched on in Settings
+net.silent no answer
+net.silent.more The server did not answer. Try again later
+net.gone not found
+net.gone.more There is no file at this address any more
+net.broken line lost
+net.broken.more The connection broke halfway. Nothing extra is left on the card
+net.wrong wrong file
+net.wrong.more The file is not the one the catalogue describes. It was not put on the card
+net.card no card
+net.card.more Insert a card or a USB stick that can be written to: fonts live in SYSTEM31/FONTS
+net.full disk full
+net.full.more There is not enough room on the disks for this font
+net.disk disk error
+net.disk.more The card or the USB stick did not take the file. Check that it is fully inserted
+net.memory low memory
+net.memory.more Close other programs and try again
+unit.point .
+plural 2
+word.one word
+word.few words
+word.many words
+menu.here At the cursor
+menu.select Select…
+menu.cut Cut
+menu.copy Copy
+menu.paste Paste
+menu.delete Delete
+menu.dress Formatting…
+menu.shape Paragraph…
+menu.word Word
+menu.para Paragraph
+menu.all Whole text
+menu.none Clear selection
+saving Saving…
+kind.docs Documents and texts: .docx, .rtf, .txt, .ini and more
+kind.other The program cannot open such files. It works with DOCX, RTF and plain text
+kind.doc This is an old Word document: save it as DOCX in Word and it will open
+file.broken The file is damaged and cannot be read
+file.locked The document has a password: remove it in Word and try again
+tip.kind.save How to save. DOCX and RTF keep the formatting and pictures, TXT keeps only the letters
+ask.old.title Replace the previous file?
+ask.old It has things the program does not show: %. The new file will not have them.
+ask.old.yes Replace anyway
+ask.old.other Save as…
+ask.dress.title Save as plain text?
+ask.dress TXT loses: %. To keep everything, choose a DOCX document.
+dress.look formatting
+dress.pictures pictures
+dress.tables table borders
+dress.heads headers and footers
+dress.remarks comments
+ask.dress.yes TXT anyway
+ask.dress.other Save as document…
+notice.lost The document has things the program does not show: %. If you save it in the same place, they will be lost.
+notice.ok Got it
+notice.hide Hide this message
+photo.blind This picture cannot be shown, but it stays in the document
+lost.tail the end of the document (the file breaks off)
+lost.letters letters in an unknown encoding
+lost.tables borders of the largest tables
+lost.headers headers and footers of separate sections
+lost.notes footnotes inside other footnotes
+lost.shapes lines, arrows and other shapes
+lost.objects Excel sheets and formulas
+lost.hidden hidden text
+lost.comments comments without the words they belong to
+lost.changes tracked changes
+lost.columns columns
+lost.fields updating of contents and numbers
+lost.trifles borders, shading and other small things
+fonts.miss The document has
+fonts.miss.name the font %.
+fonts.miss.now Now shown in %.
+fonts.miss.same The letters are as wide. Lines stay in place.
+fonts.miss.ask Download, %?
+fonts.miss.yes Download
+fonts.miss.no No, thanks
+fonts.miss.later Do not offer again. The font stays in the list, you can download it later
+page.long Page
+blank Blank page
+thousands ,
+date {day} {month}
+date.long {day} {month} {year}
+tip.language Typing language. Click for the next one
+tip.sound Volume: %
+tip.mute Sound is off
+tip.wifi.off Wi-Fi is off
+tip.wifi.none Wi-Fi: no network
+months January February March April May June July August September October November December
+menu.insert Insert…
+menu.cells Select cells…
+menu.rows Rows and columns…
+menu.back Back to the text
+cells.cell Cell
+cells.row Row
+cells.column Column
+cells.table Whole table
+rows.above Insert row above
+rows.below Insert row below
+rows.before Insert column left
+rows.after Insert column right
+rows.merge Merge cells
+rows.split Split cell
+rows.head Repeat up to this row on every page
+rows.drop.row Delete row
+rows.drop.column Delete column
+rows.drop.table Delete table
+insert.frame Text box
+insert.note Footnote
+insert.endnote Endnote
+insert.remark Comment
+insert.top Header
+insert.foot Footer
+insert.page Page number
+insert.pages Number of pages
+head.drop Remove this header
+note.drop Remove this note
+frame.drop Delete text box
+remark.title Comment
+remark.edit Edit comment
+remark.drop Remove comment
+remark.done Done
+remark.none A comment belongs to a word: put the cursor on one
+break.here Only the main text can start a new page
+table.title Table
+unit.cm cm
+head.cell Dots per character
+head.file File format
+plain.wrap Wrap lines
+plain.lines Line numbers
+plain.tab Tab width
+plain.ends Line ends
+plain.theme Theme
+plain.window Window
+plain.full Screen
+plain.none Plain text holds letters only: formatting and inserting need a DOCX or RTF document
+tip.cell How many dots a character takes
+tip.wrap Wrap long lines
+tip.lines Show line numbers
+tip.tabs Tab width in characters
+tip.ends Line ends in the file: CRLF for Windows and DOS, LF for Unix
+wrap.on Long lines wrap
+wrap.off Long lines run to the right: Shift + wheel
+spot.long Line {line}, column {column}
+spot Ln {line}, col. {column}
+codec.title Another encoding
+codec.ask If the letters are garbled, read the file again as %. If they are right and the file needs this encoding, write it.
+codec.read Read again
+codec.write Write in it
+ends.later Line ends will change when you save the file
+ends.same Line ends stay as they are in the file
+paste.none The clipboard holds no text
+saved.sheet Saved. It is a document now, so you can format it
+keys.wheel.plain Character size / sideways
+keys.cell Usual character size
+keys.codec File encoding
+keys.ends Line ends

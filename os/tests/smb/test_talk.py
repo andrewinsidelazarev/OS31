@@ -7,6 +7,7 @@ import unittest
 
 from smbbench import ABI, PASSWORD, USER, SmbTest, advance, host
 from smbclient import (CLOSE, CREATE, ECHO, FOLDER, LOGOFF, MORE, NEW, OPEN, QUERY, R, READ, RW, SAME, SPNEGO_OID, TREE, UNTREE, Smb, Status, der, wide)
+from test_shelves import Librarian
 
 DIALECTS = ((0x0202,), (0x0210,), (0x0300,), (0x0302,), (0x0311,))
 TRD = bytes(range(256)) * 2000
@@ -18,9 +19,11 @@ class LoginTest(SmbTest):
             client = self.client(dialects=dialects, signed=signed)
             self.assertEqual(client.dialect, max(dialects))
             self.assertEqual(client.most, 65536 if dialects == (0x0202,) else 262144)
+            self.assertEqual(client.max_read, client.most)
+            self.assertEqual(client.max_write, 65536)
             step = client.most if not client.aes or not signed else 9001                 # AES на Python считается долго
             size = 400_001 if step > 9001 else 20_000
-            client.put_file("проба", TRD[:size], step)
+            client.put_file("проба", TRD[:size], min(step, client.max_write))
             self.assertEqual(client.get_file("проба", step), TRD[:size])
             client.ask(LOGOFF, b"\4\0\0\0")
             self.refused(0xC0000203, client.create, "проба")
@@ -235,6 +238,17 @@ class SharesTest(SmbTest):
         self.client("sys")                                                              # но по имени открывается
         self.settings.put("explorer.system", "yes")
         self.assertTrue(listed())
+
+    def test_library_is_not_shared(self) -> None:
+        """Диски библиотеки — результат поиска, а не диски: в списке их нет и по имени не открыть."""
+        self.processes.append(Librarian(["media", "pictures"], {"media": {"песня": "/evo/ЧИТАЙ.TXT"}, "pictures": {}}))
+        self.assertIn("media", self.app.list("/"))                                       # на самой плате диск есть
+        client = self.client("IPC$")
+        ask = struct.pack("<I", 1) + self.text("os31") + struct.pack("<IIIIIIII", 1, 1, 1, 0, 0, 0xFFFFFFFF, 1, 0)
+        answer = self.rpc(client, self.bind(client), 15, ask, "ioctl")
+        for name, there in (("evo", True), ("media", False), ("pictures", False)):
+            self.assertEqual(f"{name}\0".encode("utf-16-le") in answer, there, name)
+            if not there: self.refused(0xC00000CC, client.tree, name)
 
     def test_list_of_shares(self) -> None:
         self.settings.put("explorer.system", "yes")

@@ -1,0 +1,5 @@
+kind video
+format tgv TGA Video
+mime video/x-tgv
+names tgv
+starts 54 47 41 20 56 69 64 65 6F

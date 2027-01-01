@@ -1,0 +1,5 @@
+kind sound
+format saa E-Tracker (SAM Coupé)
+mime audio/x-etracker
+names saa cop
+at 10 45 54 72 61 63 6B 65 72

@@ -108,6 +108,8 @@ class Air(Service):
         self.queue, self.scanning, self.once, self.said = [], False, False, set()
         self.dialing, self.page, self.next, self.inside = None, 0, 0x40, {}
         self.inquiring, self.naming = False, None
+        self.music, self.policy, self.window = False, {}, 0                             # идёт ли музыка; что разрешено связи; какую долю времени слушает поиск
+        self.masters = set()                                                            # чьи связи ведёт само устройство, а не мы
         for device in self.devices:
             if device.handle is not None:
                 device.closed()
@@ -161,6 +163,9 @@ class Air(Service):
                     size, = struct.unpack_from("<H", data, at)
                     self.message(data[at + 2:at + 2 + size])
                     at = (at + 2 + size + 3) // 4 * 4
+                return 0, (), b""
+            if request.code == H["SOUND"]:
+                self.music = bool(request.arg[0])
                 return 0, (), b""
         return ABI["OS_E_NO_OPERATION"], (), b""
 
@@ -218,6 +223,21 @@ class Air(Service):
             self.done(code, struct.pack("<HBHH", 1021, 0, self.rooms[0], 0))
         elif code == 0x2002:
             self.done(code, struct.pack("<HB", 251, self.rooms[1]))
+        elif code == 0x200B:
+            self.window = struct.unpack_from("<HH", data, 1)[::-1]
+            self.done(code)
+        elif code == 0x0809:
+            self.done(code, data + bytes((self.links.get(struct.unpack("<H", data)[0]) in self.masters,)))
+        elif code == 0x080B:
+            self.begun(code)
+            self.masters = {device for device in self.masters if device.address != data[:6]}
+            self.event(0x12, b"\0" + data)
+        elif code == 0x080D:
+            handle, self.policy[handle] = struct.unpack("<HH", data)[0], struct.unpack("<HH", data)[1]
+            self.done(code, data[:2])
+        elif code == 0x0804:
+            self.begun(code)
+            self.event(0x14, b"\0" + data + bytes(3))
         elif code == 0x200C:
             self.scanning, self.once, self.said = bool(data[0]), bool(data[1]), set()
             self.done(code)

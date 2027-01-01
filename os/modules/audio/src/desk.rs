@@ -1,4 +1,7 @@
-//! Пульт: все потоки, все выходы и громкости. Здесь потоки складываются в один звук.
+//! Пульт: все потоки, все выходы и громкости. Здесь потоки складываются в один звук — для каждого выхода свой.
+//!
+//! Обычно всё идёт на один выход, его выбрал человек. Но программа может попросить свой: музыка играет в наушниках, а звуки системы — в
+//! колонках. Тогда играют два выхода сразу, у каждого своя частота и своё время. Всё это лежит в `Lane`.
 //!
 //! Один замок на всё: потоков у службы два (главный и `pump`), и держат его недолго — пока смешивается кусок в 5 мс.
 use crate::{
@@ -19,6 +22,25 @@ use os::{
 /// Кадр выхода.
 pub type Out = [i32; 2];
 
+/// Смешивание для одного выхода.
+struct Lane {
+    /// Выход включён, и вот частота.
+    rate: Option<u32>,
+    /// Когда здесь последний раз кто-то играл и когда выход последний раз забирал звук.
+    played: u64,
+    pulled: u64,
+    /// Когда прозвучит кадр, который смешают следующим.
+    heard: u64,
+    gain: f32,
+    tail: [Frame; FADE],
+    limiter: Limiter,
+}
+impl Lane {
+    fn new() -> Lane {
+        Lane { rate: None, played: 0, pulled: 0, heard: 0, gain: 1.0, tail: [[0.0; 2]; FADE], limiter: Limiter::new() }
+    }
+}
+
 pub struct Output {
     pub number: u32,
     pub kind: u32,
@@ -35,19 +57,23 @@ pub struct Output {
     pub missed: u32,
     /// Просили начать, а он звука не забирает.
     stuck: bool,
+    lane: Lane,
+}
+impl Output {
+    pub fn rate(&self) -> u32 {
+        self.lane.rate.unwrap_or(0)
+    }
 }
 
-/// Кому отдавать звук прямо сейчас.
+/// Что сейчас носить потоку `pump`. Остальные выходы забирают звук сами.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Job {
-    /// Играть нечего.
+    /// Нечего.
     Rest,
-    /// В ЦАП, с этой частотой.
-    Dac(u32),
+    /// В ЦАП: номер выхода и частота.
+    Dac(u32, u32),
     /// Никуда: выходов нет. Время для программ всё равно идёт.
     Nowhere(u32),
-    /// Выход заберёт сам.
-    Pulled,
 }
 
 const RATES: [(u32, u32); 7] = [
@@ -61,7 +87,7 @@ const RATES: [(u32, u32); 7] = [
 ];
 const STREAMS: usize = 32;
 const STREAMS_OF_ONE: usize = 8;
-const BYTES_OF_ONE: usize = 512 * 1024;
+const BYTES_OF_ONE: usize = 1024 * 1024;
 const OUTPUTS: usize = 8;
 /// Столько тишины выход ещё держим включённым: между песнями он не должен щёлкать.
 const HOLD: u64 = 2_000_000;
@@ -73,21 +99,13 @@ pub struct Desk {
     pub outputs: Vec<Output>,
     /// Который выбрал человек: постоянное имя. Пусто — последний появившийся.
     pub chosen: String,
-    /// Куда идёт звук; 0 — выходов нет.
+    /// Куда идёт звук ОС; 0 — выходов нет.
     pub current: u32,
     pub programs: Vec<(String, u32)>,
     pub watchers: Vec<(u32, u32, Sender)>,
-    /// Выход включён, и вот частота.
-    pub rate: Option<u32>,
     count: u32,
-    /// Когда последний раз кто-то играл и когда выход последний раз забирал звук.
-    played: u64,
-    pulled: u64,
-    /// Когда прозвучит кадр, который смешают следующим.
-    pub heard: u64,
-    gain: f32,
-    tail: [Frame; FADE],
-    limiter: Limiter,
+    /// Вместо выхода, когда их нет.
+    nowhere: Lane,
     sum: Vec<Frame>,
     spare: Vec<Frame>,
     filters: Vec<(u32, Weak<Filter>)>,
@@ -102,14 +120,8 @@ impl Desk {
             current: 0,
             programs: Vec::new(),
             watchers: Vec::new(),
-            rate: None,
             count: 0,
-            played: 0,
-            pulled: 0,
-            heard: 0,
-            gain: 1.0,
-            tail: [[0.0; 2]; FADE],
-            limiter: Limiter::new(),
+            nowhere: Lane::new(),
             sum: Vec::new(),
             spare: Vec::new(),
             filters: Vec::new(),
@@ -118,6 +130,13 @@ impl Desk {
     fn next(&mut self) -> u32 {
         self.count += 1;
         self.count
+    }
+    /// Смешивание выхода с этим номером. Просит только поля, а не весь пульт: потоки в это время нужны тоже.
+    fn lane<'a>(outputs: &'a mut [Output], nowhere: &'a mut Lane, place: u32) -> Option<&'a mut Lane> {
+        if place == 0 { Some(nowhere) } else { outputs.iter_mut().find(|output| output.number == place).map(|output| &mut output.lane) }
+    }
+    fn lane_at(&mut self, place: u32) -> Option<&mut Lane> {
+        Desk::lane(&mut self.outputs, &mut self.nowhere, place)
     }
 
     // ---- Потоки ----
@@ -129,6 +148,7 @@ impl Desk {
         }
         stream.number = self.next();
         stream.program = self.programs.iter().find(|known| known.0 == stream.from).map_or(100, |known| known.1);
+        stream.place = self.current;
         let out = (stream.number, stream.frames());
         self.streams.push(stream);
         self.changed();
@@ -140,7 +160,19 @@ impl Desk {
     /// Поток и место для хвостов тех, кого обрывают.
     pub fn stream_and_tail(&mut self, client: u32, number: u32) -> Result<(&mut Stream, &mut [Frame; FADE])> {
         let stream = self.streams.iter_mut().find(|stream| stream.number == number && stream.client == client).ok_or(Error::NOT_FOUND)?;
-        Ok((stream, &mut self.tail))
+        let lane = Desk::lane(&mut self.outputs, &mut self.nowhere, stream.place).ok_or(Error::NOT_FOUND)?;
+        Ok((stream, &mut lane.tail))
+    }
+    /// Через сколько мкс прозвучит кадр, который сейчас уйдёт выходу этого потока.
+    pub fn wait(&mut self, client: u32, number: u32, now: u64) -> u64 {
+        let place = self.stream(client, number).map_or(0, |stream| stream.place);
+        self.lane_at(place).map_or(0, |lane| lane.heard.saturating_sub(now))
+    }
+    /// ЦАП сказал, когда на самом деле прозвучит следующий кадр.
+    pub fn told(&mut self, place: u32, heard: u64) {
+        if let Some(lane) = self.lane_at(place) {
+            lane.heard = heard;
+        }
     }
     pub fn close(&mut self, mut keep: impl FnMut(&Stream) -> bool) {
         let mut at = 0;
@@ -150,7 +182,9 @@ impl Desk {
                 continue;
             }
             let mut stream = self.streams.remove(at);
-            stream.cut(&mut self.tail);
+            if let Some(lane) = Desk::lane(&mut self.outputs, &mut self.nowhere, stream.place) {
+                stream.cut(&mut lane.tail);
+            }
             stream.refuse();
             self.changed();
         }
@@ -176,6 +210,18 @@ impl Desk {
         }
         Ok(())
     }
+    /// Программа выбрала выход для своего потока; 0 — пусть идёт туда же, куда весь звук ОС. Помним постоянное имя, а не номер: наушники
+    /// выключились и включились снова — поток вернётся на них сам.
+    pub fn direct(&mut self, client: u32, number: u32, output: u32) -> Result {
+        let wish = if output == 0 { String::new() } else { self.outputs.iter().find(|known| known.number == output).ok_or(Error::NOT_FOUND)?.id.clone() };
+        let stream = self.stream(client, number)?;
+        if stream.wish != wish {
+            stream.wish = wish;
+            self.settle();
+            self.changed();
+        }
+        Ok(())
+    }
 
     // ---- Выходы ----
 
@@ -187,7 +233,8 @@ impl Desk {
             return Err(Error::BAD_VALUE);
         }
         let number = self.next();
-        self.outputs.push(Output { number, kind, id, name, rates, own_volume, volume, muted: false, client, port, missed: 0, stuck: false });
+        self.outputs.push(Output { number, kind, id, name, rates, own_volume, volume, muted: false, client, port, missed: 0, stuck: false, lane: Lane::new() });
+        self.tell_volume(number);
         self.settle();
         self.changed();
         Ok(number)
@@ -202,38 +249,65 @@ impl Desk {
         }
         found
     }
+    /// Какой выход человек сейчас слушает. Играет что-нибудь — тот, где оно звучит; стоит на паузе — где зазвучит снова; тихо — тот, куда
+    /// идёт весь звук ОС. Музыка в наушниках и звуки программ в ЦАПе бывают сразу: главнее та музыка, которую туда отправили нарочно, а
+    /// из двух одинаковых — та, что начата позже.
+    pub fn heard(&self) -> u32 {
+        let apart = |stream: &Stream| stream.place != self.current;
+        let last = self.streams.iter().filter(|stream| stream.place != 0).max_by_key(|stream| (stream.state != AUDIO_PAUSED, apart(stream), stream.number));
+        last.map_or(self.current, |stream| stream.place)
+    }
+    /// 0 — тот, который сейчас слушают.
     pub fn output(&mut self, number: u32) -> Option<&mut Output> {
-        let number = if number == 0 { self.current } else { number };
+        let number = if number == 0 { self.heard() } else { number };
         self.outputs.iter_mut().find(|output| output.number == number)
     }
-    fn now_playing(&self) -> Option<&Output> {
-        self.outputs.iter().find(|output| output.number == self.current)
+    fn known(&self, place: u32) -> Option<&Output> {
+        self.outputs.iter().find(|output| output.number == place)
     }
-    /// Решить, куда идёт звук.
+    /// Решить, куда идёт звук каждого потока.
     pub fn settle(&mut self) {
         let good = || self.outputs.iter().filter(|output| !output.stuck);
-        let next = good().find(|output| output.id == self.chosen).or_else(|| good().next_back()).map_or(0, |output| output.number);
-        if next == self.current {
-            return;
-        }
-        let lost = self.current != 0 && !self.outputs.iter().any(|output| output.number == self.current);
-        if self.rate.is_some() {
-            self.stop();
-        }
-        self.current = next;
-        for stream in &self.streams {
+        let current = good().find(|output| output.id == self.chosen).or_else(|| good().next_back()).map_or(0, |output| output.number);
+        let place = |wish: &str| if wish.is_empty() { current } else { good().find(|output| output.id == wish).map_or(current, |output| output.number) };
+        let places: Vec<u32> = self.streams.iter().map(|stream| place(&stream.wish)).collect();
+        self.current = current;
+        let mut left = Vec::new();
+        for (stream, next) in self.streams.iter_mut().zip(places) {
+            let old = core::mem::replace(&mut stream.place, next);
+            if old == next {
+                continue;
+            }
+            let lane = Desk::lane(&mut self.outputs, &mut self.nowhere, old);
+            let lost = lane.is_none(); // прежнего выхода больше нет
+            if let Some(lane) = lane {
+                stream.cut(&mut lane.tail); // другим потокам на том выходе он не должен щёлкнуть
+            }
             if let Some(port) = &stream.events {
                 let _ = port.post(AUDIO_EV_MOVED, [stream.number, u32::from(lost), 0, 0]);
             }
+            left.push(old);
         }
-        if self.streams.iter().any(|stream| stream.state == AUDIO_PLAYS) {
-            self.start();
+        for old in left {
+            if !self.busy(old) {
+                self.stop(old);
+            }
         }
-        self.tell_volume();
+        let silent: Vec<u32> = self.streams.iter().filter(|stream| stream.state == AUDIO_PLAYS).map(|stream| stream.place).collect();
+        for place in silent {
+            if self.lane_at(place).is_some_and(|lane| lane.rate.is_none()) {
+                self.start(place);
+            }
+        }
     }
-    /// Сообщить громкость выходу, который меняет её сам.
-    pub fn tell_volume(&self) {
-        if let Some(output) = self.now_playing().filter(|output| output.own_volume)
+    /// На этом выходе сейчас кто-то играет.
+    fn busy(&self, place: u32) -> bool {
+        self.streams.iter().any(|stream| stream.place == place && stream.state == AUDIO_PLAYS)
+    }
+    /// Сообщить громкость выходу, который меняет её сам; 0 — тому, который сейчас слушают.
+    pub fn tell_volume(&self, number: u32) {
+        let number = if number == 0 { self.heard() } else { number };
+        if let Some(output) = self.known(number).filter(|output| output.own_volume)
             && let Some(port) = &output.port
         {
             let _ = port.post(AUDIO_EV_VOLUME, [output.number, if output.muted { 0 } else { output.volume }, 0, 0]);
@@ -242,10 +316,11 @@ impl Desk {
 
     // ---- Включить и выключить ----
 
-    /// Частота для этих потоков: родная для самого быстрого, если выход её умеет. Тогда пересчитывать нечего.
-    fn best_rate(&self) -> u32 {
-        let able = self.now_playing().map_or(PCM_RATE_44100 | PCM_RATE_48000, |output| output.rates);
-        let wanted = self.streams.iter().filter(|stream| stream.state == AUDIO_PLAYS).map(|stream| stream.rate).max().unwrap_or(48000);
+    /// Частота для потоков этого выхода: родная для самого быстрого, если выход её умеет. Тогда пересчитывать нечего.
+    fn best_rate(&self, place: u32) -> u32 {
+        let able = self.known(place).map_or(PCM_RATE_44100 | PCM_RATE_48000, |output| output.rates);
+        let playing = self.streams.iter().filter(|stream| stream.place == place && stream.state == AUDIO_PLAYS);
+        let wanted = playing.map(|stream| stream.rate).max().unwrap_or(48000);
         let list = || RATES.iter().filter(|known| known.1 & able != 0).map(|known| known.0);
         // Нет родной — ближайшая сверху, которая делится на неё без остатка; нет и такой — 48000 или что есть.
         list()
@@ -256,44 +331,44 @@ impl Desk {
             .or_else(|| list().next_back())
             .unwrap_or(48000)
     }
-    fn start(&mut self) {
-        let (rate, now) = (self.best_rate(), os::clock_us());
-        self.rate = Some(rate);
-        (self.played, self.pulled, self.heard) = (now, now, now);
-        self.limiter = Limiter::new();
-        if let Some(output) = self.now_playing()
-            && let Some(port) = &output.port
-        {
-            let _ = port.post(AUDIO_EV_START, [output.number, rate, 0, 0]);
+    fn start(&mut self, place: u32) {
+        let (rate, now) = (self.best_rate(place), os::clock_us());
+        let Some(lane) = self.lane_at(place) else { return };
+        lane.rate = Some(rate);
+        (lane.played, lane.pulled, lane.heard) = (now, now, now);
+        lane.limiter = Limiter::new();
+        if let Some(port) = self.known(place).and_then(|output| output.port.as_ref()) {
+            let _ = port.post(AUDIO_EV_START, [place, rate, 0, 0]);
         }
     }
-    fn stop(&mut self) {
-        self.rate = None;
-        self.tail = [[0.0; 2]; FADE];
-        if let Some(output) = self.now_playing()
-            && let Some(port) = &output.port
-        {
-            let _ = port.post(AUDIO_EV_STOP, [output.number, 0, 0, 0]);
+    fn stop(&mut self, place: u32) {
+        let Some(lane) = self.lane_at(place) else { return };
+        lane.tail = [[0.0; 2]; FADE];
+        if lane.rate.take().is_none() {
+            return;
+        }
+        if let Some(port) = self.known(place).and_then(|output| output.port.as_ref()) {
+            let _ = port.post(AUDIO_EV_STOP, [place, 0, 0, 0]);
         }
     }
     pub fn job(&self) -> Job {
-        match (self.rate, self.now_playing()) {
-            (None, _) => Job::Rest,
-            (Some(rate), None) => Job::Nowhere(rate),
-            (Some(rate), Some(output)) if output.client == 0 => Job::Dac(rate),
-            _ => Job::Pulled,
+        let dac = self.outputs.iter().find(|output| output.client == 0);
+        match (dac.and_then(|dac| dac.lane.rate.map(|rate| (dac.number, rate))), self.nowhere.rate) {
+            (Some((number, rate)), _) => Job::Dac(number, rate),
+            (None, Some(rate)) => Job::Nowhere(rate),
+            (None, None) => Job::Rest,
         }
     }
     /// Начать потоки, которым пора, и посмотреть, жив ли выход. Возвращает, когда посмотреть снова.
     pub fn turn(&mut self) -> u64 {
         let now = os::clock_us();
         let mut next = u64::MAX;
-        let mut begun = false;
+        let mut begun = Vec::new();
         for stream in &mut self.streams {
             if stream.ready(now) {
                 stream.state = AUDIO_PLAYS;
-                begun = true;
-            } else if let (AUDIO_WAITS, Some(since)) = (stream.state, stream.since) {
+                begun.push(stream.place);
+            } else if let (AUDIO_WAITS, Some(since), false) = (stream.state, stream.since, stream.live()) {
                 next = next.min(since + Stream::PATIENCE);
             }
             stream.finish(now);
@@ -301,26 +376,30 @@ impl Desk {
                 next = next.min(stream.heard.max(now + 1000));
             }
         }
-        if begun {
-            // Играть начинает один, а выход остался включён после других, с их частотой: переключить.
-            let alone = self.streams.iter().filter(|stream| stream.state == AUDIO_PLAYS).all(Stream::fresh);
-            if self.rate.is_none() || alone && self.rate != Some(self.best_rate()) && matches!(self.job(), Job::Dac(_) | Job::Nowhere(_)) {
-                self.start();
+        for &place in &begun {
+            // Играть начинает один, а выход остался включён после других, с их частотой: переключить. Наушникам частоту на ходу не меняем.
+            let alone = self.streams.iter().filter(|stream| stream.place == place && stream.state == AUDIO_PLAYS).all(Stream::fresh);
+            let ours = self.known(place).is_none_or(|output| output.client == 0);
+            let (best, rate) = (self.best_rate(place), self.lane_at(place).and_then(|lane| lane.rate));
+            if rate.is_none() || alone && ours && rate != Some(best) {
+                self.start(place);
             }
+        }
+        if !begun.is_empty() {
             self.changed();
         }
-        if self.job() == Job::Pulled {
-            let limit = self.pulled + STUCK;
+        let mut stuck = false;
+        for output in self.outputs.iter_mut().filter(|output| output.client != 0 && output.lane.rate.is_some()) {
+            let limit = output.lane.pulled + STUCK;
             if now >= limit {
-                let current = self.current;
-                if let Some(output) = self.outputs.iter_mut().find(|output| output.number == current) {
-                    os::warn!("{} does not take the sound", output.name);
-                    output.stuck = true;
-                }
-                self.settle();
+                os::warn!("{} does not take the sound", output.name);
+                (output.stuck, stuck) = (true, true);
             } else {
                 next = next.min(limit);
             }
+        }
+        if stuck {
+            self.settle();
         }
         next
     }
@@ -337,17 +416,19 @@ impl Desk {
         filters.push((key, Arc::downgrade(&made)));
         made
     }
-    /// Следующий кусок звука. Прозвучит он через `wait` мкс от этого мига — или сразу за прежним, если `None`.
-    pub fn mix(&mut self, out: &mut [Out], wait: Option<u64>) {
+    /// Следующий кусок звука для выхода `place`. Прозвучит он через `wait` мкс от этого мига — или сразу за прежним, если `None`.
+    pub fn mix(&mut self, place: u32, out: &mut [Out], wait: Option<u64>) {
         let now = os::clock_us();
         self.turn();
-        let Some(rate) = self.rate else { return out.fill([0; 2]) };
-        let begin = wait.map_or(self.heard.max(now), |wait| now + wait);
+        let new = self.goal(place);
+        let lane = Desk::lane(&mut self.outputs, &mut self.nowhere, place);
+        let Some((lane, rate)) = lane.and_then(|lane| lane.rate.map(|rate| (lane, rate))) else { return out.fill([0; 2]) };
+        let begin = wait.map_or(lane.heard.max(now), |wait| now + wait);
         let end = begin + out.len() as u64 * 1_000_000 / u64::from(rate);
-        self.heard = end;
+        lane.heard = end;
         self.sum.clear();
         self.sum.resize(out.len(), [0.0; 2]);
-        for stream in self.streams.iter_mut().filter(|stream| stream.state == AUDIO_PLAYS) {
+        for stream in self.streams.iter_mut().filter(|stream| stream.place == place && stream.state == AUDIO_PLAYS) {
             stream.tune(rate, |step, edge| Desk::filter(&mut self.filters, step, edge));
             let more = stream.play(&mut self.sum, &mut self.spare);
             stream.heard = end;
@@ -355,24 +436,32 @@ impl Desk {
             if !more {
                 stream.dry(now);
             }
-            self.played = now;
+            lane.played = now;
         }
-        for (sum, last) in self.sum.iter_mut().zip(&mut self.tail) {
+        for (sum, last) in self.sum.iter_mut().zip(&mut lane.tail) {
             *sum = [sum[0] + last[0], sum[1] + last[1]];
             *last = [0.0; 2];
         }
-        self.volume();
-        self.limiter.pass(&mut self.sum, rate);
+        // Громкость выхода. К новой — плавно.
+        let old = core::mem::replace(&mut lane.gain, new);
+        if old != 1.0 || new != 1.0 {
+            let slope = (new - old) / self.sum.len().max(1) as f32;
+            for (i, frame) in self.sum.iter_mut().enumerate() {
+                let gain = old + slope * i as f32;
+                *frame = [frame[0] * gain, frame[1] * gain];
+            }
+        }
+        lane.limiter.pass(&mut self.sum, rate);
         for (out, sum) in out.iter_mut().zip(&self.sum) {
             *out = [(sum[0] * 2_147_483_648.0) as i32, (sum[1] * 2_147_483_648.0) as i32]; // что не помещается, `as` прижимает к краю
         }
-        if now > self.played + HOLD {
-            self.stop();
+        if now > lane.played + HOLD {
+            self.stop(place);
         }
     }
-    /// Громкость выхода. К новой — плавно.
-    fn volume(&mut self) {
-        let new = self.now_playing().map_or(1.0, |output| {
+    /// Во сколько раз менять отсчёты этого выхода.
+    fn goal(&self, place: u32) -> f32 {
+        self.known(place).map_or(1.0, |output| {
             if output.own_volume {
                 1.0
             } else if output.muted {
@@ -380,16 +469,7 @@ impl Desk {
             } else {
                 gain(output.volume)
             }
-        });
-        let old = core::mem::replace(&mut self.gain, new);
-        if old == 1.0 && new == 1.0 {
-            return;
-        }
-        let slope = (new - old) / self.sum.len().max(1) as f32;
-        for (i, frame) in self.sum.iter_mut().enumerate() {
-            let gain = old + slope * i as f32;
-            *frame = [frame[0] * gain, frame[1] * gain];
-        }
+        })
     }
     /// Выход пришёл за звуком.
     pub fn pull(&mut self, number: u32, out: &mut [Out], wait: u64) -> Result {
@@ -397,11 +477,9 @@ impl Desk {
             output.stuck = false; // ожил
             self.settle();
         }
-        if number != self.current || self.rate.is_none() {
-            return Err(Error::STOPPED);
-        }
-        self.pulled = os::clock_us();
-        self.mix(out, Some(wait));
+        let lane = self.lane_at(number).filter(|lane| lane.rate.is_some()).ok_or(Error::STOPPED)?;
+        lane.pulled = os::clock_us();
+        self.mix(number, out, Some(wait));
         Ok(())
     }
 

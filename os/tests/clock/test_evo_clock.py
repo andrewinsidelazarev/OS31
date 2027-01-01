@@ -121,6 +121,23 @@ class EvoClockTest(unittest.TestCase):
         self.until(lambda: self.evo.sets == 1)
         self.assertLess(abs((self.evo.shows() - self.clock()[0]).total_seconds() - 3600), 2)
 
+    def test_winter_came_while_off(self) -> None:
+        """Последний раз часы Evo сверяли летом, а включили зимой и без сети: они спешат на час, и служба это знает."""
+        self.start("2026-12-24 22:49:00", evoclock_zone="120")
+        self.until(lambda: self.near(self.evo.shows(), "2026-12-24 21:49:02"))
+        self.assertTrue(self.near(self.clock()[0], "2026-12-24 20:49:02"))
+        self.assertEqual((self.clock()[1], self.evo.sets), (60, 1))
+        self.until(lambda: self.settings.text("evoclock.zone") == "60")
+
+    def test_zone_is_kept(self) -> None:
+        """Пояс записывается один раз, а выбранный человеком город за перевод стрелок не принимается, даже если разница — час."""
+        self.start("2026-12-24 21:49:00")
+        self.until(lambda: self.settings.text("evoclock.zone") == "60")
+        self.settings.put("clock.zone", "Kyiv")
+        self.until(lambda: self.settings.text("evoclock.zone") == "120")
+        self.until(lambda: self.near(self.clock()[0], "2026-12-24 19:49:01"))
+        self.assertEqual((self.evo.sets, self.settings.log.count("evoclock.zone")), (0, 2))
+
     def test_another_city(self) -> None:                                                # переехали: стрелки на Evo верные, Гринвич — другой
         self.start("2026-12-24 21:00:00", zone="Rome")
         self.until(lambda: self.near(self.clock()[0], "2026-12-24 20:00:00"))

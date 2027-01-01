@@ -1,0 +1,25 @@
+<!DOCTYPE html><meta charset=utf-8><title>Правила CSS: пояснения, части элементов, проценты высоты, чтение таблиц</title>
+<link id=own rel=stylesheet href=rules.css><link id=alien rel=stylesheet href="http://other/pages.css">
+<style>body { margin: 0 } body::after { content: 'one'; display: none } @media (min-width: 40em) { body::after { content: 'wide' } }
+#a { /* c */ clear: both } #b {/* c */clear: both; } #c { clear: both /* c */ } #d { clear: /* c */ both } #e { clear/* c */: both } #f { color: red; /* a: b; */ clear: both } #g { color: red /* a: b */; clear: both }
+p::before { content: "x" attr(id); color: red } a { float: left; clear: left; display: block }
+.t31 { height: 31px } .t31 img, .t40 img { height: 100% } .t40 { height: 40px } .t40 span { display: block; height: 50% }</style>
+<p id=a>a<p id=b>b<p id=c>c<p id=d>d<p id=e>e<p id=f>f<p id=g>g<p id=h style="/* c */ clear: both">h<p id=i style="color: red; /* c: d */ clear: both">i</p>
+<a class=t31><img></a><a class=t40><span><img></span></a><div class=linked id=l>linked</div>
+<script>
+const $ = q => document.querySelector(q), wide = q => Math.round($(q).getBoundingClientRect().width), of = (q, part) => getComputedStyle($(q), part);
+for (const image of document.images) image.src = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 20'/>";
+onload = () => {
+    let refused = '';
+    try { $('#alien').sheet.cssRules } catch (error) { refused = error.name }
+    const sheet = $('#own').sheet, count = sheet.cssRules.length, first = sheet.cssRules[0].selectorText;
+    const checks = [
+        ...[...'abcdefghi'].map(id => [of('#' + id).clear, 'both']), [of('#f').color, 'rgb(255, 0, 0)'], [of('#g').color, 'rgb(255, 0, 0)'],
+        [of('body', '::after').content, '"wide"'], [of('body', '::after').display, 'none'], [of('p', '::before').content, '"xa"'], [of('p', '::before').color, 'rgb(255, 0, 0)'], [of('p', '::after').content, 'none'],
+        [wide('.t31'), 155], [wide('.t31 img'), 155], [wide('.t40'), 100], [wide('.t40 img'), 100],
+        [of('#l').color, 'rgb(1, 2, 3)'], [of('#l').width, '77px'], [count, 2], [first, '.linked'], [refused, 'SecurityError'],
+    ];
+    const bad = checks.flatMap(([got, want], at) => Object.is(got, want) ? [] : [`${at}: ${got}, а надо ${want}`]);
+    console.log(window.out = bad.length ? 'WRONG ' + bad.join('; ') : `rules: all ${checks.length} right`);
+};
+</script>

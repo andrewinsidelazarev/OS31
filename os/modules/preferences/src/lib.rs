@@ -20,24 +20,33 @@ use os::{
     Error, Event, Message, Port, Result, Service,
     abi::*,
     alloc::{
+        format,
         string::{String, ToString},
         vec,
         vec::Vec,
     },
     icons,
+    menu::{Menu, Shown},
+    net::Access,
     screen::*,
     settings::{Setting, Settings},
-    shell::{self, Item, Shell},
+    shell::Shell,
     ui::{self, Line},
     words::{Language, Words},
 };
 use over::Over;
 use page::{Act, Control, Dialog, Drawing, Edit, Kind, LINE, Place, Row, Slide, Wrapped};
+use trial::Change;
 use work::{Done, Job, LOOK, QUICK, WORK};
 
+#[path = "../../common/account.rs"]
+mod account;
 #[path = "../../common/chord.rs"]
 mod chord;
+mod copy;
 mod facts;
+#[path = "../../common/interrupt.rs"]
+mod interrupt;
 #[path = "../../common/options.rs"]
 mod options;
 mod over;
@@ -46,15 +55,29 @@ mod page;
 #[path = "../../common/places.rs"]
 mod places;
 mod tabs;
+#[path = "../../common/trial.rs"]
+mod trial;
 mod work;
 
 os::program!(main);
 
 /// Слова лежат отдельно от программы: по ним же ищет настройки «Пуск».
 static LANGUAGES: [Language; 3] = [
-    Language { mark: "en", name: "English", words: include_str!("../../common/options/en.txt") },
-    Language { mark: "ru", name: "Русский", words: include_str!("../../common/options/ru.txt") },
-    Language { mark: "it", name: "Italiano", words: include_str!("../../common/options/it.txt") },
+    Language {
+        mark: "en",
+        name: "English",
+        words: concat!(include_str!("../../common/options/en.txt"), include_str!("../../common/genres/en.txt"), include_str!("../../common/places/en.txt"), include_str!("../../common/interrupt/en.txt")),
+    },
+    Language {
+        mark: "ru",
+        name: "Русский",
+        words: concat!(include_str!("../../common/options/ru.txt"), include_str!("../../common/genres/ru.txt"), include_str!("../../common/places/ru.txt"), include_str!("../../common/interrupt/ru.txt")),
+    },
+    Language {
+        mark: "it",
+        name: "Italiano",
+        words: concat!(include_str!("../../common/options/it.txt"), include_str!("../../common/genres/it.txt"), include_str!("../../common/places/it.txt"), include_str!("../../common/interrupt/it.txt")),
+    },
 ];
 
 type Canvas<'a> = ui::Canvas<'a, Act>;
@@ -93,11 +116,14 @@ const KEEP: u64 = 15_000_000;
 
 struct Preferences {
     screen: Screen,
+    interrupt: interrupt::Dialog<Job>,
     settings: Settings,
     port: Port,
     /// Сюда оболочка пришлёт, какой пункт меню выбрали.
     choice: Port,
-    offered: Vec<Act>,
+    offered: Shown<Act>,
+    /// У какой программы открыт список «кого пускать в сеть».
+    listed: Option<String>,
     /// Новости Bluetooth: чем кончилось сопряжение и о чём спросить. Слушаем с тех пор, как открыли его вкладку.
     air: Port,
     listening: Option<Service>,
@@ -112,18 +138,26 @@ struct Preferences {
     /// На сколько точек прокручена вкладка.
     top: i32,
     query: String,
+    /// Поле поиска выбрано: по нему щёлкнули или в него печатали. Печатать можно и без этого, но человек должен видеть, что ввод начался.
+    asking: bool,
     /// Строка, к которой привёл поиск: она подсвечена.
     found: Option<&'static str>,
     /// До этого времени вкладка держит на виду строку `found`: пока службы отвечают, строки прибавляются, и место её меняется.
     seeking: u64,
     edit: Option<Edit>,
     over: Option<Over>,
+    /// Что показать, когда ответят «Оставить так?».
+    later: Option<Over>,
     drag: Option<Drag>,
     /// За полосу прокрутки тащат.
     bar: bool,
     pointer: Option<(i32, i32)>,
     held: Option<(Part, Act)>,
     hand: bool,
+    /// Подсказки у кнопок включены (настройка `shell.hints`).
+    hints: bool,
+    /// О какой кнопке без слов сейчас сказано оболочке: слова её подсказки.
+    hinted: Option<String>,
     /// Место, выбранное клавишами: часть, номер места и что оно делает. Мышь сдвинули — его нет.
     focus: Option<(Part, usize, Act)>,
     wrapped: RefCell<Wrapped>,
@@ -146,6 +180,7 @@ fn main() -> Result {
     let calls = Port::serve("app.settings")?;
     let news = Port::new()?;
     let settings = Settings::open()?;
+    trial::undo(&settings); // в прошлый раз программа кончилась раньше, чем ей ответили
     settings.watch("", &news)?;
     let screen = Screen::open()?;
     let port = Port::new()?;
@@ -155,13 +190,21 @@ fn main() -> Result {
     for worker in [&LOOK, &WORK, &QUICK] {
         worker.start(work::work)?;
     }
+    // Язык ввода и Caps Lock показывают окна со строкой набора. О переменах служба ввода говорит сама — в этот порт.
+    let typing = Port::new()?;
+    let keyboard = os::input::Devices::open().ok();
+    let follow = |port: &Port| keyboard.as_ref().map(|keyboard| keyboard.watch(port));
+    let _ = follow(&typing);
+    over::look_at_keyboard();
     let mut it = Preferences {
         state: screen.state().ok(),
         screen,
+        interrupt: interrupt::Dialog::new()?,
         settings,
         port,
         choice: Port::new()?,
-        offered: Vec::new(),
+        offered: Shown::default(),
+        listed: None,
         air: Port::new()?,
         listening: None,
         look: &DARK,
@@ -172,15 +215,19 @@ fn main() -> Result {
         tab: 0,
         top: 0,
         query: String::new(),
+        asking: false,
         found: None,
         seeking: 0,
         edit: None,
         over: None,
+        later: None,
         drag: None,
         bar: false,
         pointer: None,
         held: None,
         hand: false,
+        hints: true,
+        hinted: None,
         focus: None,
         wrapped: RefCell::default(),
         drawn: Vec::new(),
@@ -192,12 +239,16 @@ fn main() -> Result {
     it.changed_settings();
     let mut buffer = vec![0; 1024];
     while !it.finished {
-        let mut wait = [&LOOK, &WORK, &QUICK].iter().fold(it.pause(), |wait, worker| worker.pause(wait));
+        let mut wait = [&LOOK, &WORK, &QUICK].iter().fold(it.interrupt.pause(it.pause()), |wait, worker| worker.pause(wait));
         for _ in 0..64 {
             let (from, message) = match os::receive_any(&mut buffer, wait) {
                 Err(_) => break,
                 Ok(got) => got,
             };
+            if it.interrupt.hears(&it.screen, from, &message) {
+                wait = Duration::ZERO;
+                continue;
+            }
             match message {
                 Message::Event(event) if from == it.port.id() || from == view.id() => {
                     if let Some(input) = Input::of(event) {
@@ -206,7 +257,10 @@ fn main() -> Result {
                 }
                 Message::Event(event) if from == it.choice.id() => it.chosen(event),
                 // Служба screen перезапустилась: окна больше нет.
-                Message::Gone(_) if from == view.id() => it.finished = true,
+                Message::Gone(_) if from == view.id() => {
+                    it.turn_back(); // и ответить на «Оставить так?» уже негде
+                    it.finished = true;
+                }
                 Message::Gone(_) if from == news.id() => {
                     let _ = it.settings.watch("", &news);
                     it.changed_settings();
@@ -216,6 +270,14 @@ fn main() -> Result {
                 }
                 Message::Event(_) if from == news.id() => it.changed_settings(),
                 Message::Event(event) if from == it.air.id() => it.aired(event),
+                // Сменили язык ввода или Caps Lock: открытое окно со строкой набора покажет это сразу.
+                Message::Event(_) if from == typing.id() => {
+                    over::look_at_keyboard();
+                    it.dirty |= it.over.is_some();
+                }
+                Message::Gone(_) if from == typing.id() => {
+                    let _ = follow(&typing);
+                }
                 Message::Request(request, what) if from == calls.id() => {
                     let what = core::str::from_utf8(what).map(String::from);
                     let done = match what {
@@ -232,8 +294,17 @@ fn main() -> Result {
             }
             wait = Duration::ZERO;
         }
+        if it.finished {
+            it.interrupt.cancel(&it.screen);
+            break;
+        }
         for done in [&LOOK, &WORK, &QUICK].iter().flat_map(|worker| worker.take()) {
             it.done(done);
+        }
+        match it.interrupt.tick(&it.screen) {
+            Ok(Some(job)) => it.give(job),
+            Ok(None) => {}
+            Err(error) => it.say("error.other", format!("{error}")),
         }
         it.tick();
         it.render();
@@ -266,7 +337,7 @@ impl Preferences {
     }
     fn open(&mut self) -> Result {
         self.size = self.wanted_size()?;
-        self.window = self.screen.window_with(self.size.0, self.size.1, self.words.say("settings"), SCREEN_MENUS, &self.port)?;
+        self.window = self.screen.window_with(self.size.0, self.size.1, &format!("app_settings\t{}", self.words.say("settings")), SCREEN_MENUS, &self.port)?;
         self.drawn.clear();
         self.wrapped.borrow_mut().clear();
         LOOK.give(Job::Look(self.tab, true));
@@ -279,7 +350,10 @@ impl Preferences {
             if self.window == 0 || self.wanted_size().is_ok_and(|size| size == self.size) {
                 return;
             }
-            let _ = self.screen.close(self.window); // панели стали другими: окно откроется снова, по новому месту
+            let _ = self.screen.close_to_reopen(self.window); // панели стали другими: окно откроется снова, по новому месту
+        }
+        if self.state != state {
+            self.interrupt.cancel(&self.screen);
         }
         self.state = state;
         if self.window != 0 && state.is_some() {
@@ -294,8 +368,12 @@ impl Preferences {
             self.facts.settings = all;
         }
         self.slid();
+        self.hints = !self.settings.get("shell.hints").is_ok_and(|value| value == "no");
         let language = self.words.now;
         self.words.choose(&self.settings);
+        if self.window != 0 {
+            let _ = self.screen.title(self.window, self.words.say("settings")); // язык мог смениться
+        }
         let look = self.screen.look();
         if look.light != self.look.light || language != self.words.now {
             self.look = look;
@@ -311,7 +389,15 @@ impl Preferences {
         self.finished = true;
     }
     fn pause(&self) -> Duration {
-        Duration::from_millis(if matches!(self.over, Some(Over::Keep { .. })) { 250 } else { 2000 })
+        // В окне «Место» набрали новое, а справочник об этом ещё не спрошен — просыпаться чаще: спросим, когда набирать перестанут.
+        let seeking = matches!(&self.over, Some(Over::List { places: Some(places), query, .. }) if places.asked != query.trim());
+        Duration::from_millis(if seeking {
+            150
+        } else if matches!(self.over, Some(Over::Keep { .. })) {
+            250
+        } else {
+            2000
+        })
     }
     fn tick(&mut self) {
         let now = os::clock_us();
@@ -320,6 +406,28 @@ impl Preferences {
                 self.turn_back();
             }
             self.dirty = true;
+        }
+        // Окно «Место»: набирать перестали (тишина 0,6 секунды) — спрашиваем справочник. На каждую букву не спрашиваем: ответ
+        // идёт из интернета секунду-другую, и к его приходу нужно было бы уже другое.
+        let language = String::from(self.facts.get("shell.language"));
+        let words = self.words;
+        if let Some(Over::List { places: Some(places), query, all, wait, top, cursor, .. }) = &mut self.over {
+            let wanted = query.trim();
+            if places.typed != wanted {
+                (places.typed, places.since) = (wanted.into(), now);
+            }
+            if places.asked != wanted && now >= places.since + 600_000 {
+                places.asked = wanted.into();
+                (places.trouble, *top, *cursor, *wait) = (false, 0, 0, false);
+                all.clear();
+                if let Some(point) = over::point(wanted, &words) {
+                    all.push(point);
+                } else if wanted.chars().count() >= 2 {
+                    *wait = true;
+                    WORK.give(Job::Places(wanted.into(), if language.len() == 2 { language } else { "en".into() }));
+                }
+                self.dirty = true;
+            }
         }
         if self.window != 0 && now >= self.looked + 2_000_000 && !LOOK.busy() {
             self.looked = now;
@@ -347,7 +455,7 @@ impl Preferences {
     /// Места строк от начала вкладки и её высота.
     fn heights(&self, rows: &[Row]) -> (Vec<Place>, i32) {
         let mut wrapped = self.wrapped.borrow_mut();
-        let mut drawing = Drawing { wrapped: &mut wrapped, edit: None, found: None };
+        let mut drawing = Drawing { wrapped: &mut wrapped, edit: None, found: None, open: None };
         page::layout(&self.screen, &self.words, &mut drawing, rows, self.view().w)
     }
     fn last_top(&self) -> i32 {
@@ -362,15 +470,16 @@ impl Preferences {
     fn side(&self, c: &mut Canvas) {
         let look = c.look;
         c.steps.fill(Rect::new(0, 0, SIDE, self.size.1), look.panel);
-        let field = Rect::new(8, 12, SIDE - 22, 40);
+        // Слева к полю окна прибавляется его рамка того же цвета, справа — черта: на вид по 15 точек с каждой стороны.
+        let field = Rect::new(8, 12, SIDE - 24, 40);
         c.zone(field, Act::Search);
-        let seeking = !self.query.is_empty();
+        let seeking = self.asking || !self.query.is_empty();
         over::search_field(c, field, &self.query, seeking && self.over.is_none());
         // В низком окне вкладки стоят теснее, но видны все.
         let top = if self.size.1 >= 600 { 64 } else { 60 };
         let pitch = ((self.size.1 - top - 10) / TABS.len() as i32).min(40);
         for (number, tab) in TABS.iter().enumerate() {
-            let row = Rect::new(8, top + number as i32 * pitch + 2, SIDE - 22, pitch - 4);
+            let row = Rect::new(8, top + number as i32 * pitch + 2, SIDE - 24, pitch - 4);
             let (hot, on) = (c.zone(row, Act::Tab(number)), number == self.tab && !seeking);
             if hot || on {
                 c.steps.round(row, if on { look.accent } else { look.hover }, 9);
@@ -395,7 +504,7 @@ impl Preferences {
             }
         }
         let mut wrapped = self.wrapped.borrow_mut();
-        let mut drawing = Drawing { wrapped: &mut wrapped, edit: self.edit.as_ref(), found: self.found };
+        let mut drawing = Drawing { wrapped: &mut wrapped, edit: self.edit.as_ref(), found: self.found, open: self.listed.as_deref() };
         for (row, place) in rows.iter().zip(&tops) {
             let at = Rect::new(view.x, view.y + place.top - self.top, view.w, place.high);
             // Невидимые строки тоже проходим: их места нужны клавишам, а сам рисунок — нет.
@@ -438,6 +547,13 @@ impl Preferences {
         }
         if let Some(focus) = &self.focus {
             return if focus.0 == part { placed(focus, zones) } else { None };
+        }
+        self.under(part, zones)
+    }
+    /// Какое место этой части под самим указателем, что бы ни выбрали клавишами.
+    fn under(&self, part: Part, zones: &[ui::Zone<Act>]) -> Option<usize> {
+        if self.over.is_some() != (part == Part::Plate) {
+            return None;
         }
         let (x, y) = self.pointer?;
         let view = self.view();
@@ -504,7 +620,20 @@ impl Preferences {
         {
             *focus = (focus.0, number, drawn.zones[number].act.clone());
         }
-        let hand = self.zone().is_some_and(|(_, act)| act != Act::Bar);
+        // Подсказка у кнопки без слов (шестерёнка, стрелки порядка): рисует её оболочка, мы только называем слова. Говорим лишь
+        // тогда, когда указатель перешёл на другое место. Выбранному клавишами подсказка не нужна: указатель может стоять где угодно.
+        let named = |act: Act| if let Act::Named(key, _) = act { Some(String::from(self.words.say(key))) } else { None };
+        let hint = self.zone().filter(|_| self.hints && self.focus.is_none()).and_then(|(_, act)| named(act));
+        if hint != self.hinted {
+            let _ = Shell::open().and_then(|shell| shell.hint(self.window, hint.as_deref().unwrap_or(""), ""));
+            self.hinted = hint;
+        }
+        let hand = self
+            .drawn
+            .iter()
+            .rev()
+            .find_map(|drawn| self.under(drawn.part, &drawn.zones).map(|zone| &drawn.zones[zone].act))
+            .is_some_and(|act| *act != Act::Bar);
         if hand != self.hand && self.screen.pointer(self.window, if hand { SCREEN_HAND } else { SCREEN_ARROW }).is_ok() {
             self.hand = hand;
         }
@@ -531,6 +660,9 @@ impl Preferences {
                 self.dirty = true;
             }
             Input::Mouse(mouse) => self.mouse(mouse),
+            // Печатают теперь в другое окно: курсор в пустом поле обманывал бы.
+            Input::Focus(_, false) => (self.asking, self.dirty) = (false, true),
+            Input::Language => self.dirty = true, // поле ввода пишет язык справа
             Input::Key(key) if matches!(self.over, Some(Over::Catch { .. })) => self.catch(key),
             Input::Key(key) if key.down => self.key(key),
             Input::Items(_, at) => self.menu(at),
@@ -564,6 +696,7 @@ impl Preferences {
             self.held = zone.clone();
             self.found = None;
             let act = zone.as_ref().map(|(_, act)| act.clone());
+            self.asking = act == Some(Act::Search); // видно сразу, как нажали, а не когда отпустили
             if !matches!(act, Some(Act::Edit(key)) if self.edit.as_ref().is_some_and(|edit| edit.key == key)) {
                 self.commit();
             }
@@ -710,7 +843,7 @@ impl Preferences {
         match key.code {
             INPUT_KEY_ESC => {
                 self.query.clear();
-                self.found = None;
+                (self.found, self.asking) = (None, false);
             }
             INPUT_KEY_BACKSPACE => drop(self.query.pop()),
             INPUT_KEY_TAB if !key.alt => self.next(back),
@@ -740,7 +873,7 @@ impl Preferences {
                     }
                 } else if self.query.chars().count() < 40 {
                     self.query.push(sign);
-                    (self.top, self.focus) = (0, None);
+                    (self.top, self.focus, self.asking) = (0, None, true);
                 }
             }
         }
@@ -836,6 +969,11 @@ impl Preferences {
         }
     }
     fn key_over(&mut self, key: Key) {
+        // Анкета с паролем показывает язык ввода и Caps Lock: после любой клавиши они могли стать другими.
+        if matches!(&self.over, Some(Over::Form { fields, .. }) if fields.iter().any(|entry| entry.secret)) {
+            over::look_at_keyboard();
+            self.dirty = true;
+        }
         let size = self.size;
         let rows = self.over.as_ref().map_or(1, |over| over.rows(size)) as isize;
         let count = self.over.as_ref().map_or(0, |over| over.matching().len());
@@ -847,6 +985,8 @@ impl Preferences {
                     INPUT_KEY_ENTER | INPUT_KEY_PAD_ENTER => {
                         if let Some(act) = self.over.as_ref().and_then(Over::yes) {
                             self.act(act);
+                        } else if let Some(Over::List { places: Some(places), .. }) = &mut self.over {
+                            places.since = 0; // Enter — «я набрал»: ищем сразу
                         }
                         return;
                     }
@@ -869,7 +1009,7 @@ impl Preferences {
                         return;
                     }
                 };
-                *cursor = (*cursor as isize).saturating_add(by).clamp(0, count as isize - 1).max(0) as usize;
+                *cursor = (*cursor as isize).saturating_add(by).clamp(0, count.saturating_sub(1) as isize) as usize; // не нашлось ничего — стоим на месте
                 *top = (*top).clamp((*cursor + 1).saturating_sub(rows as usize), *cursor);
             }
             (Over::Form { fields, now, trouble, .. }, code) => match code {
@@ -944,20 +1084,34 @@ impl Preferences {
         let (tops, _) = self.heights(&rows);
         let right = at.is_none_or(|(x, _)| x > SIDE);
         let usual = tops.iter().rposition(|place| place.top <= y).filter(|_| right).and_then(|number| rows[number].usual.clone());
-        let mut items = Vec::new();
-        self.offered.clear();
+        let mut menu = Menu::new("app_settings", self.words.say("settings"));
         if let Some(act) = usual {
-            items.push(Item::new("restart", self.words.say("usual")));
-            self.offered.push(act);
+            menu.add(act, "restart", self.words.say("usual"), "");
         }
-        items.push(Item::new("search", self.words.say("search")));
-        self.offered.push(Act::Search);
-        if let Ok(shell) = Shell::open() {
-            let _ = shell.menu(self.window, at.unwrap_or((SIDE + 40, HEAD)), self.words.say("settings"), &items, &self.choice);
+        menu.add(Act::Search, "search", self.words.say("search"), "");
+        if let Ok(shown) = menu.show(self.window, at, (SIDE + 40, HEAD), &self.choice) {
+            self.offered = shown;
+        }
+    }
+    /// Список под кнопкой: насколько далеко пускать эту программу в сеть.
+    fn list_access(&mut self, program: String) {
+        let act = Act::Access(program.clone());
+        let Some(field) = self.zones(Part::Page).iter().find(|zone| zone.act == act).map(|zone| zone.at) else { return };
+        let now = Access::read(self.facts.get(&Access::key(&program)));
+        let mut list = Menu::new("", "");
+        for access in Access::ALL {
+            list.add(Act::Give(program.clone(), access), "", self.words.say(access.word()), "").now(access == now);
+        }
+        if let Ok(shown) = list.under(self.window, field, &self.choice) {
+            (self.offered, self.listed) = (shown, Some(program));
         }
     }
     fn chosen(&mut self, event: Event) {
-        if let Some(act) = shell::chosen(&event).and_then(|number| self.offered.get(number).cloned()) {
+        // Списка больше нет: из него выбрали или его просто закрыли. Весть о прежнем списке, на месте которого открыт новый, нового не касается.
+        if self.offered.closed(&event) {
+            self.dirty |= self.listed.take().is_some();
+        }
+        if let Some(act) = self.offered.chosen(&event) {
             self.act(act);
         }
     }
@@ -997,35 +1151,56 @@ impl Preferences {
     }
     fn act(&mut self, act: Act) {
         self.dirty = true;
+        // Кнопка без слов носит с собой слова подсказки; само дело — внутри.
+        let act = match act {
+            Act::Named(_, inner) => *inner,
+            plain => plain,
+        };
         // Выбрали в списке или ответили — плита своё сделала. Папка и поле анкеты её не закрывают.
         let stays = matches!(act, Act::Yes | Act::No | Act::Field(_) | Act::Dialog(_));
         if self.over.is_some() && !stays {
+            self.turn_back(); // занялись другим, не ответив «Оставить»
             (self.over, self.focus) = (None, None);
         }
         match act {
             Act::Tab(tab) => {
                 self.query.clear();
+                self.asking = false;
                 self.go(tab, None);
             }
             Act::Go(tab, row) => {
                 self.query.clear();
-                self.focus = None;
+                (self.focus, self.asking) = (None, false);
                 self.go(tab, Some(row));
             }
             Act::Set(key, value) => self.set(key, value),
-            Act::Risky(key, value) => {
-                let before = self.before(key);
-                self.set(key, value);
-                self.keep(vec![(key, before)]);
-            }
+            Act::Sets(all) => self.sets(all),
+            Act::Risky(key, value) => self.risk(vec![(key.into(), value)], None),
+            Act::Risks(all) => self.risk(all, None),
             Act::Do(job) => self.give(job),
+            Act::Access(program) => self.list_access(program),
+            Act::Give(program, access) => {
+                match access.give(&self.settings, &program) {
+                    Ok(()) => self.facts.put(&Access::key(&program), access.value()),
+                    Err(error) => self.say("error.setting", error.to_string()),
+                }
+                LOOK.give(Job::Look(self.tab, false));
+            }
             Act::Edit(key) => {
-                if self.edit.as_ref().is_none_or(|edit| edit.key != key) {
+                // Поле уже открыто — нажатие в нём ставит курсор к этой букве.
+                let at = self.zones(Part::Page).iter().find(|zone| zone.act == act).map(|zone| zone.at);
+                let x = self.pointer.filter(|_| self.focus.is_none()).map(|(x, _)| x);
+                if let (Some(edit), Some(at), Some(x)) = (self.edit.as_mut().filter(|edit| edit.key == key), at, x) {
+                    page::put(&self.screen, &mut edit.line, at, x);
+                } else if self.edit.as_ref().is_none_or(|edit| edit.key != key) {
                     self.commit();
                     self.edit = Some(Edit { key, line: Line::new(self.facts.get(key)) });
                 }
             }
-            Act::Dialog(what) => self.ask(Over::open(what, &self.words, &self.facts)),
+            Act::Dialog(what) => {
+                over::look_at_keyboard(); // анкета с паролем сразу покажет язык ввода и Caps Lock
+                self.ask(Over::open(what, &self.words, &self.facts))
+            }
             Act::Unfold(what) => {
                 if self.facts.busy.contains(&what) {
                     self.facts.busy.retain(|one| *one != what);
@@ -1039,15 +1214,28 @@ impl Preferences {
                 (self.over, self.focus) = (None, None);
             }
             Act::Field(number) => {
-                if let Some(Over::Form { now, .. }) = &mut self.over {
+                let at = self.zones(Part::Plate).iter().find(|zone| zone.act == act).map(|zone| zone.at);
+                let x = self.pointer.filter(|_| self.focus.is_none()).map(|(x, _)| x);
+                if let Some(Over::Form { now, fields, .. }) = &mut self.over {
                     *now = number;
+                    if let (Some(at), Some(x), Some(entry)) = (at, x, fields.get_mut(number)) {
+                        entry.line.secret = entry.secret;
+                        page::put(&self.screen, &mut entry.line, at, x);
+                    }
                 }
             }
-            Act::Search | Act::Slide(_) | Act::Twice | Act::Bar => {}
+            // Named сюда не доходит: его дело вынуто в начале.
+            Act::Search => self.asking = true,
+            Act::Slide(_) | Act::Twice | Act::Bar | Act::Named(..) => {}
         }
     }
     /// Показать плиту.
     fn ask(&mut self, over: Over) {
+        // «Оставить так?» никто не перебивает: вместе с этим вопросом пропало бы и то, что нужно вернуть. Остальное подождёт ответа.
+        if matches!(self.over, Some(Over::Keep { .. })) {
+            self.later = Some(over);
+            return;
+        }
         if let Over::List { files: Some((purpose, path)), .. } = &over {
             WORK.give(Job::Folder(*purpose, path.clone()));
         }
@@ -1068,6 +1256,10 @@ impl Preferences {
     fn yes(&mut self) {
         let Some(over) = self.over.take() else { return };
         self.focus = None;
+        if matches!(over, Over::Keep { .. }) {
+            trial::end(&self.settings);
+            return self.answered_keep();
+        }
         let Over::Form { what, title, about, mut fields, now, .. } = over else { return };
         if let Dialog::Ask("air.code", ..) = what {
             let code = fields[0].line.text.trim().parse().unwrap_or(0);
@@ -1084,36 +1276,89 @@ impl Preferences {
         } else {
             fields.iter_mut().filter(|field| field.secret).for_each(|field| field.line.text.clear());
         }
-        let network = ["net.wifi.address", "net.wifi.gateway", "net.wifi.dns"].map(|key| (key, self.before(key)));
         for act in acts {
             match act {
                 Act::Do(job) => self.give(job),
                 act => self.act(act),
             }
         }
-        if let (Dialog::Address, Some(Over::Keep { back, .. })) = (what, &mut self.over) {
-            *back = network.into();
-        }
     }
     fn before(&self, key: &str) -> Option<String> {
         self.facts.has(key).then(|| self.facts.get(key).into())
     }
-    /// «Оставить так?» — и 15 секунд на ответ.
-    fn keep(&mut self, back: Vec<(&'static str, Option<String>)>) {
-        self.ask(Over::Keep { until: os::clock_us() + KEEP, back });
+    /// Поставить то, с чем может пропасть картинка или сеть, и спросить «Оставить так?» — на ответ 15 секунд. Прежнее сначала записывается отдельно: оно
+    /// вернётся, даже если Evo сейчас выключат. Что-то не записалось — не меняется ничего. `back` — что вернуть, если кроме этих меняли и другие.
+    fn risk(&mut self, new: Vec<Change>, back: Option<Vec<Change>>) {
+        self.turn_back(); // прошлый такой вопрос, если на него ещё не ответили
+        let back = back.unwrap_or_else(|| new.iter().map(|(key, _)| (key.clone(), self.before(key))).collect());
+        let mut risky = back.clone();
+        risky.retain(|(key, _)| copy::RISKY.contains(&key.as_str()));
+        let done = trial::begin(&self.settings, &risky).and_then(|()| new.iter().try_for_each(|(key, value)| self.write(key, value.clone())));
+        match done {
+            Ok(()) => self.ask(Over::Keep { until: os::clock_us() + KEEP, back }),
+            Err(error) => {
+                let _ = self.put_back(back); // не вернулось — запись осталась, а сказать нужно о первой неудаче
+                self.say("error.setting", error.to_string());
+            }
+        }
     }
     /// Не ответили или сказали «Вернуть»: всё как было.
     fn turn_back(&mut self) {
-        if let Some(Over::Keep { back, .. }) = &mut self.over {
-            for (key, value) in core::mem::take(back) {
-                self.set(key, value);
-            }
-            (self.over, self.focus) = (None, None);
-            self.dirty = true;
+        let Some(Over::Keep { back, .. }) = &mut self.over else { return };
+        let back = core::mem::take(back);
+        (self.over, self.focus) = (None, None);
+        match self.put_back(back) {
+            Ok(()) => self.answered_keep(),
+            Err(error) => self.say("error.setting", error.to_string()),
+        }
+    }
+    /// Прежние значения — на место, все, какие получится. Не получилось — запись о них остаётся, и вернёт их следующий запуск.
+    fn put_back(&mut self, back: Vec<Change>) -> Result {
+        let mut done = Ok(());
+        for (key, value) in back {
+            done = done.and(self.write(&key, value));
+        }
+        if done.is_ok() {
+            trial::end(&self.settings);
+        }
+        done
+    }
+    /// На «Оставить так?» ответили: теперь можно показать то, что ждало.
+    fn answered_keep(&mut self) {
+        self.dirty = true;
+        if let Some(over) = self.later.take() {
+            self.ask(over);
         }
     }
     /// Записать настройку; `None` или пусто — убрать её.
     fn set(&mut self, key: &str, value: Option<String>) {
+        if let Err(error) = self.write(key, value) {
+            self.say("error.setting", error.to_string());
+        }
+    }
+    /// Несколько настроек об одном: место погоды — это и координаты, и страна, и название. Не записалась одна — возвращаем и остальные, иначе
+    /// под названием одного города показывалась бы погода другого.
+    fn sets(&mut self, all: Vec<(&'static str, Option<String>)>) {
+        let mut back = Vec::new();
+        for (key, value) in all {
+            let old = match self.settings.get(key) {
+                Err(Error::NOT_FOUND) => Ok(None),
+                got => got.map(Some),
+            };
+            match old.and_then(|old| self.write(key, value).map(|()| old)) {
+                Ok(old) => back.push((key, old)),
+                Err(error) => {
+                    for (key, old) in back.into_iter().rev() {
+                        if let Err(error) = self.write(key, old) {
+                            os::error!("cannot put {key} back: {error}");
+                        }
+                    }
+                    return self.say("error.setting", error.to_string());
+                }
+            }
+        }
+    }
+    fn write(&mut self, key: &str, value: Option<String>) -> Result {
         let value = value.filter(|value| !value.is_empty());
         let done = match &value {
             Some(value) if key == "net.proxy.password" => self.settings.set_secret(key, value),
@@ -1123,12 +1368,12 @@ impl Preferences {
                 done => done,
             },
         };
-        match done {
-            Ok(()) => self.facts.put(key, value.as_deref()),
-            Err(error) => self.say("error.setting", error.to_string()),
+        if done.is_ok() {
+            self.facts.put(key, value.as_deref());
         }
         LOOK.give(Job::Look(self.tab, false));
         self.dirty = true;
+        done
     }
     /// Правка поля кончилась: записать.
     fn commit(&mut self) {
@@ -1147,6 +1392,9 @@ impl Preferences {
         self.ask(Over::Say { title: self.words.say(key).into(), about, trouble: !key.ends_with(".done") });
     }
     fn give(&mut self, job: Job) {
+        if job.interruption().is_some() && self.interrupt.active(&self.screen) {
+            return;
+        }
         let name = job.name();
         if !name.is_empty() {
             if self.facts.busy.contains(&name) {
@@ -1165,6 +1413,13 @@ impl Preferences {
     fn done(&mut self, done: Done) {
         self.dirty = true;
         match done {
+            Done::Blocked(job, info) => {
+                if let Some(title) = job.interruption()
+                    && let Err(error) = self.interrupt.show(&self.screen, self.words, title, job, info)
+                {
+                    self.say("error.other", format!("{error}"));
+                }
+            }
             Done::News(news) => {
                 news(&mut self.facts);
                 self.slid();
@@ -1186,6 +1441,16 @@ impl Preferences {
                     *all = over::folder(purpose, &path, found.unwrap_or_default(), &words);
                 }
             }
+            Done::Places(asked, found) => {
+                // Пока шёл ответ, могли набрать другое: тогда этот ответ уже не нужен.
+                if let Some(Over::List { places: Some(places), all, wait, .. }) = &mut self.over
+                    && places.asked == asked
+                {
+                    *wait = false;
+                    places.trouble = found.is_err();
+                    *all = over::places(&found.unwrap_or_default());
+                }
+            }
             Done::Joined(0) => {
                 if let Some(Over::Form { what: Dialog::Join(_) | Dialog::Hidden, .. }) = &self.over {
                     self.over = None;
@@ -1195,6 +1460,12 @@ impl Preferences {
                 Some(Over::Form { what: Dialog::Join(_) | Dialog::Hidden, trouble, wait, .. }) => (*trouble, *wait) = (Some(over::wifi_why(why)), false),
                 _ => self.say(over::wifi_why(why), String::new()),
             },
+            Done::Risky(risky, back) => self.risk(risky, Some(back)),
+            // Из файла: какому серверу верить с ним, говорит человек.
+            Done::Met(host, certificate, about) if host.is_empty() => {
+                let what = Dialog::Certificate(certificate, facts::word(&about.name), about.flags & TLS_CENTER != 0);
+                self.ask(Over::open(what, &self.words, &self.facts));
+            }
             Done::Met(host, certificate, about) => {
                 let title = self.words.say("ask.trust").into();
                 let about = [host.clone(), facts::word(&about.name), self.words.say("ask.trust?").into()].join("\n");

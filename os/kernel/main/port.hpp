@@ -59,6 +59,7 @@ struct Session {
   uint32_t id = 0;
   int users = 1;                 // ручка и идущие сейчас вызовы
   bool known = false;            // служба уже видела этого клиента и могла завести для него состояние
+  bool told = false;             // ответ на принятый вызов уже сказал клиенту о перезапуске: второй раз не нужно
   bool restarted = false;        // с тех пор она перезапустилась: клиенту об этом скажет следующий вызов
   char from[OS_NAME_SIZE] = {};
   uint32_t kind = 0;
@@ -72,6 +73,7 @@ void session_release(Session* session);  // под замком: на одног
 void session_close(Session* session);    // то же, замок берёт сама
 int port_call(Session* session, Call& call, uint32_t timeout_ms);  // под замком; пока ждёт, отпускает его
 int port_post(Session* session, uint32_t code, const uint32_t arg[4]);
+int port_tell(Port* port, uint32_t code, const uint32_t arg[4]);  // под замком: событие от самого ядра
 int port_receive(Process& process, int handle, os_request& request, const Memory& buffer, uint32_t timeout_ms);
 int call_fetch(Process& process, uint32_t token, uint32_t offset, const Memory& to);
 int call_store(Process& process, uint32_t token, uint32_t offset, const Memory& from);

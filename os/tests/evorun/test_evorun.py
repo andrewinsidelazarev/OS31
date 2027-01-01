@@ -11,14 +11,16 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent / "host"), str(HERE.parent / "files"), str(HERE.parent / "wc"), str(HERE)]
+sys.path[:0] = [str(HERE.parent / "host"), str(HERE.parent / "files"), str(HERE.parent / "wc"), str(HERE.parent / "archives"), str(HERE)]
 
+import formatbench                                                                      # noqa: E402
 import host                                                                             # noqa: E402
 import test_wc                                                                          # noqa: E402
 from host import ABI, Client, Module, OsError                                           # noqa: E402
 from bench import CREATE, WRITE                                                         # noqa: E402
 from fakes import Serial                                                                # noqa: E402
 from images import make, mbr                                                            # noqa: E402
+from packs import zipped                                                                # noqa: E402
 from programs import PAGE, catalog, hobeta, noise, scl, spg, trd                        # noqa: E402
 from test_wc import NEMO, SD, SD2, SMUC, Card, E                                        # noqa: E402
 
@@ -102,8 +104,8 @@ class Player(Client):
         mark, kind, problem, clock, saves, title = struct.unpack("<32sIIII68s", data)
         return dict(mark=mark, kind=kind, problem=WHY.get(problem, problem), clock=clock, saves=saves, title=title.split(b"\0")[0].decode())
 
-    def start(self, path: str, choice: int = R["USUAL"], timeout: int = 60000) -> None:
-        self.call(self.link, R["START"], choice, data=path.encode(), timeout=timeout)
+    def start(self, path: str, choice: int = R["USUAL"], timeout: int = 60000, sure: int = 0) -> None:
+        self.call(self.link, R["START"], choice, sure, data=path.encode(), timeout=timeout)
 
     def state(self) -> list:
         return self.call(self.link, R["STATE"])[0][:3]
@@ -117,12 +119,15 @@ class RunTest(test_wc.EvoFilesTest):
         finally:
             test_wc.Evo = real
         self.service = Module("evorun")
-        self.player = Player()
+        self.player, self.packers = Player(), []
         self.processes.append(self.player)
 
     def tearDown(self) -> None:
         self.assertEqual(self.service.faults(), 0, host.journal())
         self.service.stop()
+        if self.packers:
+            for part in (*self.processes, *self.packers):
+                part.stop()
         super().tearDown()
 
     def forget(self) -> None:
@@ -386,6 +391,32 @@ class RunTest(test_wc.EvoFilesTest):
         self.player.start("/sys/b.trd")
         self.check_memory_disk(trd(200000), b"b.trd")
 
+    def test_game_in_an_archive(self):
+        """Игра запускается прямо из архива. На диске Evo её байтов нет, поэтому сама Evo прочесть её не может: всё посылает ОС."""
+        blocks, disk = [(2, 0, noise(8192, 2)), (0x40, 0, noise(PAGE, 6))], trd(200000)
+        file = spg(blocks)
+        self.packers = [Module("archives"), Module("formats"), formatbench.Runner("zip")]
+        self.card({"games.zip": zipped({"Мой пример.spg": file, "b.trd": disk})} | formatbench.tree("zip"))
+        self.wait(lambda: "b.trd" in self.listed("/evo/games.zip"))
+        self.evo.done.clear()
+        self.player.start("/evo/games.zip/Мой пример.spg")
+        self.assertEqual(self.evo.started, (LAST, SPREAD, 0))
+        self.assertNotIn(O["FETCH"], self.evo.done)
+        self.pages({LAST: self.over(self.over(junk(LAST), (0, BLOBS["spg"])), (0x1000, file[:1024])), SHADOW2: self.over(bytes(PAGE), (0, blocks[0][2])), SHADOW5: bytes(PAGE),
+                    0x40: blocks[1][2]})
+        self.forget()
+        self.begin(SD)
+        self.wait(lambda: "b.trd" in self.listed("/evo/games.zip"))
+        self.assertEqual(self.player.look("/evo/games.zip/b.trd")["saves"], 0)
+        self.player.start("/evo/games.zip/b.trd")
+        self.check_memory_disk(disk, b"b.trd")
+
+    def listed(self, path: str) -> dict:
+        try:
+            return self.app.list(path)
+        except host.OsError:
+            return {}
+
     def check_memory_disk(self, disk: bytes, name: bytes, by_blocks: int = 1) -> None:
         whole = bytearray(b"".join(junk(page) for page in range(0xC0, 0xE8)))
         whole[:len(disk)] = disk
@@ -418,8 +449,9 @@ class RunTest(test_wc.EvoFilesTest):
         no_marks = bytearray(disk)
         no_marks[0x8E3] = no_marks[0x8E7] = 0
         self.card({"short.trd": disk[:2303], "alien.trd": bytes(no_marks), "none.scl": b"", "zero.scl": pack[:8] + b"\0" + pack[9:], "many.scl": pack[:8] + b"\x81" + pack[9:] + bytes(9000),
-                   "cut.scl": pack[:23], "sign.scl": pack[:8]})
-        for name, why in (("short.trd", "KIND"), ("alien.trd", "KIND"), ("none.scl", "KIND"), ("zero.scl", "BROKEN"), ("many.scl", "BROKEN"), ("cut.scl", "BROKEN"), ("sign.scl", "BROKEN")):
+                   "cut.scl": pack[:23], "sign.scl": pack[:8], "tail.scl": pack[:23 + 3 * 256 - 1], "whole.scl": pack[:23 + 3 * 256]})
+        self.assertEqual(self.player.look("/evo/whole.scl")["problem"], 0)              # без суммы в конце — не беда, все данные на месте
+        for name, why in (("short.trd", "KIND"), ("alien.trd", "KIND"), ("none.scl", "KIND"), ("zero.scl", "BROKEN"), ("many.scl", "BROKEN"), ("tail.scl", "BROKEN"), ("cut.scl", "BROKEN"), ("sign.scl", "BROKEN")):
             self.fails("BAD_MODULE", why, f"/evo/{name}")
         self.pages({})
 
@@ -514,6 +546,21 @@ class RunTest(test_wc.EvoFilesTest):
                 self.evo.fail = {O[order]: list(codes)}
                 self.fails(status, "ORDER", "/evo/a.spg", detail=code)
                 self.assertEqual(self.evo.fail, {})
+
+    def test_unsaved_disk(self):
+        """Диск не принял последнее записанное: игра даже не грузится. Согласились это потерять — запускается."""
+        self.card({"a.spg": spg([(0x10, 0, noise(9000))])}, scatter=1)
+        self.pending_sync()
+        self.evo.broken = {SD}
+        for sure in (0, 0, 1):                                                          # и со второго раза без спроса не запускается
+            self.evo.done.clear()
+            if sure:
+                self.player.start("/evo/a.spg", sure=1)
+                self.assertIsNotNone(self.evo.started)
+                continue
+            self.fails("IO", "DISK", "/evo/a.spg", detail=list(self.app.volumes()).index("evo"))
+            self.assertNotIn(O["FETCH"], self.evo.done)
+            self.assertIsNone(self.evo.started)
 
     def test_card_changed(self):
         self.card({"a.spg": spg([(0x10, 0, noise(9000))])})
@@ -623,12 +670,16 @@ class RunTest(test_wc.EvoFilesTest):
         other = Player("other")
         self.processes.append(other)
         other.call(other.link, R["STOP"])                                               # нечего останавливать
+        system = self.program("disk", kind=host.SERVICE)
         go, thread, out = self.begin_slow(20)
+        self.refuse("BUSY", system.do, "GUARD", ABI["FILES_GUARD_TAKE"], ABI["FILES_BUSY_RESTART"])
         other.call(other.link, R["STOP"])
         go.set()
         thread.join()
         self.assertEqual((host.ERRORS.get(out[0].status), out[0].ret[0]), ("OS_E_STOPPED", 0))
         self.assertEqual((len(self.evo.done), self.evo.started, other.state()[0]), (21, None, 0))
+        system.do("GUARD", ABI["FILES_GUARD_TAKE"], ABI["FILES_BUSY_RESTART"])
+        system.do("GUARD", ABI["FILES_GUARD_DROP"])
         self.evo.gate = None
         self.player.start("/sys/a.spg")                                                 # прежняя остановка новому запуску не мешает
         self.assertEqual(self.evo.started, (LAST, SPREAD, 0))
@@ -654,6 +705,12 @@ class RunTest(test_wc.EvoFilesTest):
         self.app.put("/evo/новый", noise(5000))
         number, _ = self.app.open_file("/evo/журнал", WRITE | CREATE)                   # а этот ещё пишут: сам он лёг бы на карту позже
         self.app.write(number, 0, noise(3000, 9))
+        self.assertEqual(self.player.look("/evo/a.spg")["kind"], R["SPG"])
+        for sure in (0, 1):
+            self.refuse("BUSY", self.player.start, "/evo/a.spg", sure=sure)
+            self.assertEqual(self.evo.done, [])
+            self.assertIsNone(self.evo.started)
+        self.app.close_file(number)
         self.player.start("/evo/a.spg")
         report = self.sound(self.evo.disk_then[SD][:32768 * 512])
         self.assertEqual((report.files()["/новый"], report.files()["/журнал"]), (noise(5000), noise(3000, 9)))

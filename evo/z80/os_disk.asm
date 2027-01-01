@@ -83,6 +83,14 @@ BLK_WRITE:
         jp z,SD_WRITE
         jp IdeWrite
 
+; Прочитать сектор без суммы — только что записанный, для сверки: DE:HL — номер, BC — куда. Карта SD свой CRC отдаёт всегда
+; (по SD_CRC_PTR), диск IDE читается без подсчёта суммы.
+BLK_READ_BACK:
+        ld a,(DevKind)
+        cp DEV_SD
+        jp z,DevRead
+        jp IdeReadPlain
+
 ; SYNC: [устройство] — всё записанное дописать на диск.
 DoSync:
         call DiskOrder
@@ -99,7 +107,7 @@ DiskDone:                               ; A — итог: ошибка — вк�
         ret z
         jr BLK_FAILED
 
-; INFO: [устройство] → [вид][данные]: карта SD — вид адреса, CSD и CID; диск IDE — ответ на IDENTIFY.
+; INFO: [устройство] → [вид][данные]. Запрос с подкомандой обрабатывает DoInfoExt (os_smart.asm).
 DoInfo:
         call DiskOrder
         ret nz

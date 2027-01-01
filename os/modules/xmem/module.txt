@@ -1,0 +1,12 @@
+name xmem
+about Внешняя память программ и служб
+kind service
+version 0.1.0
+provides xmem 1.0
+wants evo 1.3
+wants xmem.spram 1.0
+right xmem.device
+memory 256K
+stack 8K
+priority 5
+restart always

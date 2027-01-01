@@ -1,0 +1,7 @@
+kind archive
+format lha LHA
+mime application/x-lzh-compressed application/x-lha application/x-lzh
+names lha lzh
+at 2 2D 6C 68 ?? 2D
+or
+at 2 2D 6C 7A ?? 2D

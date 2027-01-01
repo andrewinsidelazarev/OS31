@@ -106,14 +106,57 @@ class OwnFoldersTest(FilesTest):
             self.refuse("DENIED", self.hello("relative/b.app", data="relative").stat, path)
         self.assertEqual(sorted(self.app.list("/")), ["evo", "sys"])
 
-    def test_system_disk_stays_closed(self):
+    def test_application_of_the_system(self):
+        """Приложение самой ОС: на её диске ему открыты только его записи."""
         service = self.program(kind=host.SERVICE)
         service.folder("/sys/t.app")
         service.put("/sys/t.app/program.elf", b"t")
         app = self.hello("/sys/t.app", name="t", data="/sys/data/t")
         self.assertEqual(app.get("/app/program.elf"), b"t")
-        self.refuse("DENIED", app.put, "/data/a", b"1")
-        self.assertEqual(list(service.list("/sys")), ["t.app"])
+        self.assertEqual(app.list("/data"), {})
+        app.put("/data/a.new", b"1")
+        app.rename("/data/a.new", "/data/a")
+        app.put("/data/a.new", b"22")
+        app.rename("/data/a.new", "/data/a")                                            # новый файл встаёт на место прежнего
+        self.assertEqual((list(app.list("/data")), app.get("/data/a"), service.get("/sys/data/t/a")), (["a"], b"22", b"22"))
+        self.refuse("READ_ONLY", app.put, "/app/program.elf", b"x")
+        for path in ("/sys/t.app/program.elf", "/sys/data/other", "/data/../sys/new"):
+            self.refuse("DENIED", app.put, path, b"x")
+        self.assertEqual(sorted(service.list("/sys")), ["data", "t.app"])
+
+    def test_system_disk_for_strangers(self):
+        """Чужой программе на диске ОС открыта только папка SYSTEM31: журналы и записи других приложений ей не прочесть даже с правами."""
+        service = self.program(kind=host.SERVICE)
+        for path in ("/sys/SYSTEM31", "/sys/SYSTEM31/FONTS", "/sys/data", "/sys/data/Music"):
+            service.folder(path)
+        for path in ("/sys/journal1.txt", "/sys/SYSTEM31/FONTS/a.ttf", "/sys/data/Music/queue.txt"):
+            service.put(path, b"x")
+        stranger = self.hello("/evo/GAMES/Hello.app", rights="files files.write", data="/evo/GAMES/data/hello")
+        self.assertEqual((stranger.list("/sys/SYSTEM31"), stranger.get("/sys/SYSTEM31/FONTS/a.ttf")), (service.list("/sys/SYSTEM31"), b"x"))
+        for path in ("/sys/journal1.txt", "/sys/data/Music/queue.txt", "/sys/SYSTEM31/../journal1.txt", "/sys/SYSTEM310", "/sys"):
+            self.refuse("DENIED", stranger.stat, path)
+            self.refuse("DENIED", stranger.open_file, path)
+            self.refuse("DENIED", stranger.list, path)
+        ours = self.hello("/sys/SYSTEM31/APPS/Music.app", rights="files", name="music", data="/sys/data/Music")
+        self.assertEqual((ours.get("/sys/journal1.txt"), ours.get("/data/queue.txt")), (b"x", b"x"))
+
+    def test_password_in_zifi_ini(self):
+        """Пароль Wi-Fi лежит в zifi.ini обычным текстом. Хозяин и сама ОС его читают, программа с диска — нет, как она ни назови файл."""
+        for kind in KINDS:
+            with self.subTest(kind):
+                self.insert(images.make(kind, self.tree | {"zifi": {"zifi.ini": images.File(b"password=x"), "OS.SPG": images.File(b"spg")}}))
+                stranger = self.hello(rights="files files.write")
+                for path in ("/evo/zifi/zifi.ini", "/evo/ZIFI/Zifi.INI", "/evo/zifi/zifi.ini.", "/evo/zifi/zifi.ini ", "/evo/zifi./zifi.ini", "/evo/zifi/../zifi//zifi.ini"):
+                    with self.assertRaises(host.OsError, msg=path):
+                        stranger.get(path)
+                stranger.link("/evo/trap", "/evo/zifi/zifi.ini")
+                for step in (lambda: stranger.get("/evo/trap"), lambda: stranger.rename("/evo/zifi/zifi.ini", "/evo/a"), lambda: stranger.rename("/evo/zifi", "/evo/b"),
+                             lambda: stranger.remove("/evo/zifi/zifi.ini"), lambda: stranger.put("/evo/zifi/zifi.ini", b""), lambda: stranger.rename("/evo/secret.txt", "/evo/zifi/zifi.new")):
+                    self.refuse("DENIED", step)
+                self.assertEqual((stranger.get("/evo/zifi/OS.SPG"), stranger.stat("/evo/zifi/zifi.ini")[1]), (b"spg", 10))
+                for ours in (self.app, self.hello("/sys/SYSTEM31/APPS/Viewer.app", rights="files", name="viewer", data="/sys/data/Viewer")):
+                    self.assertEqual(ours.get("/evo/zifi/zifi.ini"), b"password=x")
+                self.detach("evo")
 
     def test_read_only_disk(self):
         self.insert(images.make("fat32", self.tree), flags=ABI["BLOCK_FLAG_REMOVABLE"] | ABI["BLOCK_FLAG_READ_ONLY"])

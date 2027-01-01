@@ -17,6 +17,11 @@ impl Devices {
     pub fn watch(&self, port: &Port) -> Result {
         self.0.watch(INPUT_WATCH, &[], port)
     }
+    /// Что включено у клавиатуры, на которой печатают: её номер (0 — клавиатур нет) и `INPUT_LIGHT_NUM`, `INPUT_LIGHT_CAPS`.
+    /// С версии 1.4 интерфейса. Нужно там, где набранного не видно: у поля с паролем.
+    pub fn locks(&self) -> Result<(u32, u32)> {
+        self.0.call(Call::new(INPUT_LOCKS)).map(|answer| (answer.ret[0], answer.ret[1]))
+    }
     /// Язык ввода сейчас.
     pub fn language(&self) -> Result<u32> {
         self.0.call(Call::new(INPUT_LANGUAGE)).map(|answer| answer.ret[0])
@@ -34,6 +39,10 @@ impl Devices {
     /// Следующий по порядку.
     pub fn next_language(&self) -> Result {
         self.0.call(Call::new(INPUT_LANGUAGE).args([2, 0, 0, 0])).map(drop)
+    }
+    /// Раскладка ли это: спрашивают до того, как записать её в `input.own`. С версии 1.5 интерфейса.
+    pub fn check(&self, text: &str) -> Result {
+        self.0.call(Call::new(INPUT_CHECK).send(text.as_bytes())).map(drop)
     }
     /// Все раскладки, которые знает ОС.
     pub fn layouts(&self) -> Vec<Layout> {

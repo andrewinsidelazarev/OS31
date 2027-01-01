@@ -1,0 +1,5 @@
+kind picture
+format jpeg JPEG
+mime image/jpeg
+names jpg jpeg jpe jfif
+starts FF D8

@@ -201,7 +201,13 @@ fn list_mic(key: &[u8; 16], flags: u32, list: &[u8], from_client: bool) -> [u8; 
     let mut sum = [0; 8];
     sum.copy_from_slice(&hmac_md5(&md5(&[key, sign]), &[&[0; 4], list])[..8]);
     if flags & KEY_EXCHANGE != 0 {
-        let length = if flags & KEY_128 != 0 { 16 } else if flags & 0x8000_0000 != 0 { 7 } else { 5 };
+        let length = if flags & KEY_128 != 0 {
+            16
+        } else if flags & 0x8000_0000 != 0 {
+            7
+        } else {
+            5
+        };
         rc4(&md5(&[&key[..length], seal]), &mut sum);
     }
     let mut out = [0; 16];

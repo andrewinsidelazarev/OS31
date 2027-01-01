@@ -246,7 +246,7 @@ int main() {
   check_broken();
   check_cache();
   os_sleep_ms(500);                               // копировщик, может быть, ещё работает
-  for (const char* path : {"/ram32/Guest.app", "/ram32/data", "/ram32/SYSTEM", "/ram16/Big.app", "/ram16/data"}) wipe(path);
+  for (const char* path : {"/ram32/Guest.app", "/ram32/data", "/ram32/SYSTEM31", "/ram16/Big.app", "/ram16/data"}) wipe(path);
   on(FILES_REMOVE, "/ram32/secret.txt");
   os_print(OS_LOG_INFO, "        приложения: верно %d, ошибок %d", good, bad);
   return bad;

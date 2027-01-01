@@ -1,0 +1,8 @@
+name aac
+about AAC потоком и файлы M4A: AAC-LC, HE-AAC, HE-AAC v2 и ALAC
+kind program
+version 0.1.0
+needs codec.sound 1.1
+memory 4M
+stack 32K
+priority 9

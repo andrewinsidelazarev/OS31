@@ -25,7 +25,7 @@ from host import ABI                                                            
 from PIL import Image                                                                   # noqa: E402
 from tang import save                                                                   # noqa: E402
 from disks import RealDisks                                                             # noqa: E402
-from fakes_preferences import Audio, Bluetooth                                          # noqa: E402
+from fakes_preferences import Audio, Bluetooth, Weather                                 # noqa: E402
 from fakes_shell import app                                                             # noqa: E402
 from test_shell import Desk                                                             # noqa: E402
 from prefs import Prefs, TABS                                                            # noqa: E402
@@ -75,7 +75,12 @@ def picture(tang, out: Path, name: str) -> Path:
     for table in (CORE / "rtl").glob("*.hex"):
         shutil.copy(table, work)
     start = time.monotonic()
-    run = subprocess.run([program, "+dir=.", f"+n={count}", f"+dump={2 * FRAME + 3 * POINTER * POINTER}"], cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert count <= 1 << 21, f"команд больше, чем принимает стенд ядра: {count}"
+    (work / "demo_mem.hex").unlink(missing_ok=True)                                      # чтобы вместо новой картинки не вышла прошлая
+    # При прокрутке источник развёртки может лежать за двумя кадровыми
+    # буферами. Сохраняем видимый кадр целиком, включая смещение в ленте.
+    words_needed = max(2 * FRAME + 3 * POINTER * POINTER, base + FRAME)
+    run = subprocess.run([program, "+dir=.", f"+n={count}", f"+dump={words_needed}"], cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace")
     words = [int(w, 16) for w in (work / "demo_mem.hex").read_text().split() if not w.startswith("//")]
     frame = words[base:base + FRAME]
     pixels = bytearray()
@@ -155,7 +160,7 @@ def ownnames(d) -> None:
 def choices(d) -> None:
     start(d)
     d.click("Настройки")
-    d.see("Дата и время")
+    d.see("Время и погода")
 
 
 def find(d) -> None:
@@ -167,7 +172,7 @@ def find(d) -> None:
 
 def volume(d) -> None:
     x, _ = d.at("24.12.2026")
-    d.hand.click(x - 84, 694)
+    d.hand.click(x - 40, 694)
     d.see("Без звука")
 
 
@@ -183,7 +188,7 @@ def menu(d) -> None:
 
 def wifi(d) -> None:
     x, _ = d.at("24.12.2026")
-    d.hand.click(x - 40, 694)
+    d.hand.click(x - 84, 694)
     d.see("Сосед")
 
 
@@ -207,6 +212,23 @@ def share(d) -> None:
 def calendar(d) -> None:
     d.click("24.12.2026")
     d.see("Декабрь 2026")
+
+
+def weather(d) -> None:
+    """Плита прогноза: её открывает нажатие на виджет погоды."""
+    d.weather.tell()
+    d.see("+3°")
+    d.hand.click(*d.at("+3°"))
+    d.see("Сегодня", "Прогноз")
+    d.hand.to(250, 430)                                                                 # указатель — в сторону: он не часть картинки
+
+
+def noplace(d) -> None:
+    """Места ещё не выбирали: виджет — тусклый значок, плита предлагает выбрать."""
+    d.see("Погода")                                                                   # у виджета — значок места и слово «Погода»
+    d.hand.click(*d.at("Погода"))
+    d.see("Место не выбрано")
+    d.hand.to(300, 300)
 
 
 def consent(d) -> None:
@@ -365,8 +387,25 @@ def copying(d) -> None:
     d.see("Здесь пусто")
     d.disks.disks["evo"][0].set(delay_ms=2)
     d.keyboard.press("v", host.ABI["INPUT_CTRL"])
+    d.see("Копировать?")                                                               # сначала вопрос «Да / Нет»
+    d.keyboard.press("\r")
     d.see("Копирую", "5 % ·", "из 7,7 МБ")                                               # часть файла уже там
     d.disks.disks["evo"][0].set(delay_ms=200)                                           # и картинка успеет сняться
+
+
+def ask(d) -> None:
+    """Вопрос перед копированием в другую панель: что и куда."""
+    commander(d)
+    d.keyboard.press("f5")
+    d.see("Копировать?", "Куда:")
+
+
+def marks(d) -> None:
+    """Вложенное меню «Отметить…»."""
+    files(d)
+    d.click("MUSIC", button=2)
+    d.click("Отметить…")
+    d.see("Снять отметки")
 
 
 def filemenu(d) -> None:
@@ -378,10 +417,13 @@ def filemenu(d) -> None:
 GAMES = {"sys": {}, "evo": {"GAMES": {"Elite.spg": b"elite", "Dizzy 7 - Crystal Kingdom.scl": b"dizzy", "Saboteur.trd": b"saboteur"}}}
 GAMELINK = {"shell_app_1": "/evo/GAMES/Saboteur.trd\ngames\n" + "00" * 32 + "\n\ngames\n01000100"}
 SCENES = {"desk": ({}, None), "folder": ({"shell_folder": "/evo"}, None), "start": ({}, start), "opened": ({}, opened), "settings": ({}, choices), "menu": ({}, menu), "find": ({}, find), "volume": ({}, volume), "language": ({}, language), "small": ({"shell_garden": "macos"}, None), "free": ({"shell_garden": "free"}, None), "wifi": ({}, wifi), "network": ({}, network), "share": ({}, share),
-          "calendar": ({}, calendar), "consent": ({}, consent), "console": ({}, console), "files": ({}, files), "commander": ({"explorer_two": "yes"}, commander), "remove": ({}, remove), "filemenu": ({}, filemenu), "copying": ({}, copying, DISKS | {"evo": DISKS["evo"] | {"Фильм.mpg": b"m" * 8_000_000}}), "first": ({"shell_language": ""}, None),
+          "calendar": ({}, calendar), "consent": ({}, consent), "console": ({}, console), "files": ({}, files), "commander": ({"explorer_two": "yes"}, commander), "remove": ({}, remove), "filemenu": ({}, filemenu), "ask": ({"explorer_two": "yes"}, ask), "marks": ({}, marks), "copying": ({}, copying, DISKS | {"evo": DISKS["evo"] | {"Фильм.mpg": b"m" * 8_000_000}}), "first": ({"shell_language": ""}, None),
           "firstlaunch": ({}, firstlaunch, SHELF), "game": ({}, game, GAMES), "floppy": ({}, floppy, GAMES), "tune": (GAMELINK, tune, GAMES), "loading": (GAMELINK, loading, GAMES), "newgroup": ({}, newgroup, SHELF), "groups": (LINKS, groups, SHELF), "groupsdown": (LINKS, groupsdown, SHELF),
           "shortcut": (LINKS, shortcut, SHELF), "pinned": (LINKS | {"shell_pins": "games\n=Наши гонки"}, pinned, SHELF), "lost": (LINKS, lost, SHELF), "nodisk": (LINKS, nodisk, SHELF), "hunt": (LINKS, hunt, SHELF),
           "ownnames": ({}, ownnames, {name: {} for name in ("evo", "evo_p2", "evo_sd1", "evo_sd2", "evo_nemo2", "usb1")}),
+          "weather": ({"weather_place": "Тренто"}, weather), "weatherfree": ({"weather_place": "Тренто", "shell_garden": "free"}, weather),
+          "weathersmall": ({"weather_place": "Тренто", "shell_garden": "macos"}, weather), "weathernone": ({}, noplace),
+          "weatherwall": ({"weather_place": "Тренто", "shell_garden": "free", "shell_wallpaper": "/evo/Закат.jpg"}, None),
           "wall": ({"shell_wallpaper": "/evo/Закат.jpg", "shell_folder": "/evo"}, wall), "wallsettings": ({"shell_wallpaper": "/evo/Закат.jpg"}, wallsettings)}
 
 
@@ -451,18 +493,21 @@ def main() -> None:
     if not asked.scenes:
         return print(*SCENES, *("tab:" + tab for tab in TABS))
     asked.out.mkdir(parents=True, exist_ok=True)
-    host.build_all("screen", "shell", "terminal", "console", "lastlog", "explorer", "files", "pictures")
+    host.build_all("screen", "shell", "terminal", "console", "lastlog", "explorer", "files", "formats")
     extra = dict(pair.replace(".", "_", 1).split("=", 1) for pair in asked.set)
     for name in asked.scenes:
         if name.startswith("tab:"):
             preferences(name, extra, asked.out)
             continue
         settings, steps, *own = SCENES[name]                                            # у некоторых сцен свои диски
-        with_files = name in ("files", "commander", "remove", "filemenu", "copying", "wall", "wallsettings")
-        disks = DISKS | {"evo": DISKS["evo"] | {"Закат.jpg": photo()}} if name.startswith("wall") else own[0] if own else DISKS
+        with_files = name in ("files", "commander", "remove", "filemenu", "ask", "marks", "copying", "wall", "wallsettings")
+        disks = DISKS | {"evo": DISKS["evo"] | {"Закат.jpg": photo()}} if "wall" in name else own[0] if own else DISKS
         host.forget()
+        sky = [Weather()] if name.startswith("weather") else []                          # виджет погоды есть, только когда есть её служба
         desk = Desk(settings={"explorer_system": None} | settings | extra, disks=disks, real=RealDisks if with_files else None, extra=("console", "terminal") if name == "console" else ("explorer",) if with_files else (),
-                    more=(Audio(), Bluetooth()), boot=host.ABI["EVO_NEMO_MASTER"] if name == "ownnames" else host.ABI["EVO_SD"])
+                    more=(Audio(), Bluetooth(), *sky), boot=host.ABI["EVO_NEMO_MASTER"] if name == "ownnames" else host.ABI["EVO_SD"], pictures="wall" in name)
+        if sky:
+            desk.weather, sky[0].settings = sky[0], desk.settings
         try:
             desk.see("MUSIC" if "shell_folder" in settings else "Evo") if name != "first" else desk.see("Italiano")
             if steps:

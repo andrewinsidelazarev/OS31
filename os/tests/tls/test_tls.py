@@ -101,6 +101,12 @@ class TalkTest(TlsTest):
         self.net.goodbye(server)
         self.assertEqual(self.app.receive_all(socket), b"answer")
 
+    def test_forbidden(self) -> None:
+        """Человек не пускает программу в интернет: через tls она узнаёт то же, что и прямо от net, — и чего ей не хватило."""
+        self.serve = lambda name, port: "FORBIDDEN"
+        why = self.refused("IO", "FORBIDDEN", self.app.connect)
+        self.assertEqual(why.ret[1], N["ACCESS_ALL"])
+
     def test_close_says_goodbye(self) -> None:
         """Закрыли сразу после отправки, а сеть занята: последнее всё равно доходит, и сервер видит честный конец."""
         socket, server = self.pair()
@@ -240,6 +246,18 @@ class TalkTest(TlsTest):
 
 
 class ResumeTest(TlsTest):
+    def test_each_program_has_its_own(self) -> None:
+        """Билет одной программы не достанется другой: сервер решил бы, что это она же."""
+        socket, server = self.pair()
+        self.net.reply_from(server, b"x")
+        self.app.receive_some(socket)
+        first, self.app = self.app, self.make_app(name="other")
+        fresh, second = self.pair()
+        self.assertEqual((self.app.info(fresh)["resumed"], second.tls.session_reused), (0, False))
+        self.app = first
+        again, third = self.pair()
+        self.assertEqual((self.app.info(again)["resumed"], third.tls.session_reused), (1, True))
+
     def test_resumed(self) -> None:
         """Второе соединение с тем же сервером продолжает прежний разговор: без сертификатов."""
         for version in (V13, V12):
@@ -574,6 +592,21 @@ class TrustTest(TlsTest):
         self.app.distrust(added["print"])
         self.refused("IO", "NOT_TRUSTED", self.app.connect)
         self.assertEqual(len(self.app.list()), 142)
+
+    def test_list_is_not_read(self) -> None:
+        """Диск на миг отказал: сертификаты человека не пропали, и новый не ляжет поверх них."""
+        added = self.app.trust(certificates.pem("root"))
+        self.module.stop(restart=True)
+        self.files.broken.add("/sys/trust.dat")
+        self.module = host.Module("tls")
+        self.app = self.make_app(name="after")
+        self.refused("IO", None, self.app.trust, certificates.pem("other-root"))
+        self.refused("IO", None, self.app.do, "LIST", 0, room=500)
+        self.files.broken.clear()
+        self.assertEqual(self.app.list()[0], added)
+        self.app.trust(certificates.pem("other-root"))
+        self.assertEqual(len(self.app.list()), 144)
+        self.app.connect()
 
     def test_one_server(self) -> None:
         """Самодельный сертификат роутера: верим ему, но только у этого сервера."""

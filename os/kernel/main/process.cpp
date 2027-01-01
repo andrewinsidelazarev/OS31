@@ -61,22 +61,42 @@ static bool stale_translation(Thread& thread, uint32_t cause) {
 // часов ведёт счёт (Load), и если процесс слишком долго занимает больше своей доли, его потоки уходят на нижнюю ступень: там такие
 // же работают по очереди, а все остальные — раньше них. Счёт вернулся к нулю — и они вернулись на своё место.
 // Доля программы — восьмая часть ядра процессора. Больше нельзя: три программы, берущие по трети, вместе заняли бы всё.
-constexpr uint32_t program_weight = 8, service_weight = 2;      // сколько прибавляет тик работы
-constexpr uint32_t program_limit = 40 * 7, service_limit = 1000;  // с какого числа доля исчерпана: 40 мс работы подряд; секунда
+// Доля службы — половина. А модулю, который готовит звук, положены восемь девятых: шестьдесят голосов песни MIDI занимают больше
+// половины ядра, и это не жадность. Раньше его опускали ниже экрана, и музыка заикалась от каждого движения на нём (28.12.2026).
+constexpr struct { uint32_t weight, limit; } program_share = {64, 40 * (64 - Load::pace)},  // сколько прибавляет тик работы и с какого
+                                             service_share = {16, 1000 * (16 - Load::pace)},  // числа доля исчерпана: 40 мс работы
+                                             sound_share = {9, 1000 * (9 - Load::pace)};      // подряд, у остальных — секунда
+// Звуку — своё ядро процессора, второе. Поток, который хоть раз считал дробные числа, ESP-IDF навсегда оставляет на том ядре, где это
+// случилось, и звук с экраном могли оказаться на одном, а другое стояло без дела. Поэтому остальные такие потоки живут на первом:
+// ordinary_core в trap.cpp.
+constexpr BaseType_t sound_core = 1;
 // Служба, которая работает столько времени и ни разу не позвала ядро, зациклилась: ответа от неё никто не дождётся.
 constexpr uint32_t hang_limit = 10000;
 
-int level_of(uint32_t kind, uint32_t priority) { return kind == OS_KIND_PROGRAM ? program_level + (priority - 1) / 4 : service_level + priority - 1; }
+int level_of(uint32_t kind, uint32_t priority) {
+  if (kind != OS_KIND_PROGRAM) return service_level + priority - 1;
+  return priority > 8 ? sound_level : program_level + (priority - 1) / 4;
+}
+
+// Сколько тиков каждое ядро процессора стояло без дела и сколько работало само ядро ОС: драйверы, радио, сеть.
+static volatile uint32_t idle_ticks[2], kernel_ticks[2];
+static TaskHandle_t idle_tasks[2];
 
 // Прерывание системных часов на каждом из двух ядер процессора. Всё, что ему нужно, — во внутренней памяти.
 static void IRAM_ATTR on_tick() {
+  const int core = xPortGetCoreID();
   Thread* const thread = Thread::current();
-  if (!thread) return;
+  if (!thread) {
+    volatile uint32_t& ticks = xTaskGetCurrentTaskHandleForCore(core) == idle_tasks[core] ? idle_ticks[core] : kernel_ticks[core];
+    ticks = ticks + 1;
+    return;
+  }
   Usage& usage = *thread->usage;
-  Load& load = usage.load[xPortGetCoreID()];
+  usage.busy[core] = usage.busy[core] + 1;
+  Load& load = usage.load[core];
   const TickType_t now = xTaskGetTickCountFromISR();
-  const uint32_t limit = thread->service ? service_limit : program_limit;
-  load.sum = load.left(now) + (thread->service ? service_weight : program_weight);
+  const uint32_t limit = !thread->generous ? program_share.limit : thread->sound ? sound_share.limit : service_share.limit;
+  load.sum = load.left(now) + (!thread->generous ? program_share.weight : thread->sound ? sound_share.weight : service_share.weight);
   load.at = now;
   if (load.sum > limit) {
     load.sum = limit;                                   // дальше не копим: иначе после часа счёта пришлось бы час спать
@@ -86,7 +106,9 @@ static void IRAM_ATTR on_tick() {
   if ((usage.greedy && !thread->lowered) || (thread->service && thread->silent == hang_limit)) ask_stop(*thread->context, Attend);
 }
 
-static int greedy_level(const Thread& thread) { return !thread.lowered ? thread.level : thread.service ? busy_service_level : busy_program_level; }
+static int greedy_level(const Thread& thread) {
+  return !thread.lowered ? thread.level : thread.service ? busy_service_level : thread.generous || thread.level == sound_level ? program_level : busy_program_level;
+}
 
 // Поток вышел из программы по просьбе on_tick(). Приоритет он меняет себе сам: в прерывании это делать нельзя.
 static void attend(Thread& thread) {
@@ -141,6 +163,8 @@ int Process::add_thread(uint32_t entry, uint32_t argument, uint32_t stack_size, 
   stack_size = stack_size + page_mask & ~page_mask;
   if (priority < 1 || priority > 10 || stack_size > 0x1000000) return OS_E_BAD_VALUE;
   const bool service = module->description.kind != OS_KIND_PROGRAM;
+  const bool sound = priority > 8;
+  Usage* const count = &usage[sound];
   if (!service && !kernel_has_room(thread_count)) return OS_E_NO_MEMORY;
   uint32_t stack;
   int result;
@@ -157,18 +181,21 @@ int Process::add_thread(uint32_t entry, uint32_t argument, uint32_t stack_size, 
   }
   if (thread) {
     thread->process = this;
-    thread->usage = usage;
+    thread->usage = count;
     thread->stack = stack;
     thread->stack_size = stack_size;
     thread->end_word = end_word;
     thread->service = service;
+    thread->generous = service || urgent;
+    thread->sound = sound;
     thread->level = level_of(module->description.kind, priority);
-    thread->lowered = usage->greedy;
+    thread->lowered = count->greedy;
     thread->context->pc() = entry;
     thread->context->sp() = stack + stack_size;
     thread->context->a(0) = argument;
     thread->context->satp = space.satp();
-    if (xTaskCreateWithCaps(thread_main, module->description.name, kernel_stack, thread, greedy_level(*thread), &thread->task, MALLOC_CAP_SPIRAM) == pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(thread_main, module->description.name, kernel_stack, thread, greedy_level(*thread), &thread->task,
+                                        sound ? sound_core : tskNO_AFFINITY, MALLOC_CAP_SPIRAM) == pdPASS) {
       kernel.lock();
       result = stopping ? OS_E_STOPPED : thread_count == thread_limit ? OS_E_FULL : OS_OK;
       if (result == OS_OK) {
@@ -211,18 +238,18 @@ static void forget_program(const Process* process) {
   for (Process** link = &programs; *link; link = &(*link)->next) if (*link == process) { *link = process->next; return; }
 }
 
-int Process::start(Module* module, const Memory& image, const Memory& arguments, Process** result) {
+int Process::start(Module* module, const Memory& image, const Memory& arguments, Process** result, bool urgent) {
   const Description& description = module->description;
   const bool program = description.kind == OS_KIND_PROGRAM;
   if (program && !kernel_has_room()) return OS_E_NO_MEMORY;
   Process* const process = make<Process>(true);  // в PSRAM: одни таблицы ручек и вызовов — 2,5 КБ
   if (!process) return OS_E_NO_MEMORY;
-  process->usage = static_cast<Usage*>(heap_caps_calloc(1, sizeof(Usage), MALLOC_CAP_INTERNAL));
+  process->usage = static_cast<Usage*>(heap_caps_calloc(2, sizeof(Usage), MALLOC_CAP_INTERNAL));
   if (!process->usage) { destroy(process); return OS_E_NO_MEMORY; }
   process->module = module;
-  // Восьмая часть страниц (3 МБ) программам не достаётся. Столько занимают все службы вместе, поэтому любая сможет перезапуститься
-  // и тогда, когда программы заняли всё, что могли.
-  int status = process->space.begin(description.memory / page_size, program ? pages.total() / 8 : 0) ? OS_OK : OS_E_NO_MEMORY;
+  process->urgent = urgent;
+  // Запас служб программам не достаётся: любая служба сможет перезапуститься и тогда, когда программы заняли всё, что могли.
+  int status = process->space.begin(description.memory / page_size, program ? service_pages : 0) ? OS_OK : OS_E_NO_MEMORY;
   uint32_t entry = 0;
   if (status == OS_OK) status = elf_load_program(image, process->space, &entry);
   if (status == OS_OK && arguments.size) {
@@ -241,11 +268,28 @@ int Process::start(Module* module, const Memory& image, const Memory& arguments,
     process->watchers = result ? 1 : 0;
     kernel.unlock();
     status = process->add_thread(entry, 0, description.stack, description.priority, 0);
-    if (status != OS_OK) { Guard guard(kernel); module->process = nullptr; forget_program(process); }
+    if (status != OS_OK) {
+      kernel.lock();
+      module->process = nullptr;
+      forget_program(process);
+      process->module = nullptr;  // описание сейчас удалит тот, кто запускал
+      kernel.unlock();
+    }
   }
   if (status != OS_OK) {
+    process->space.~AddressSpace();
+    new (&process->space) AddressSpace;
     heap_caps_free(process->arguments);
-    destroy(process);
+    process->arguments = nullptr;
+    kernel.lock();
+    // Программа уже стояла в списке, и служба programs могла успеть взять на неё ручку: для неё это программа, которая сразу кончилась.
+    if (result && process->watchers) --process->watchers;
+    process->exit.reason = OS_EXIT_KILLED;
+    process->finished = true;
+    process->ended.wake_all();
+    if (process->parent) process->parent->children.wake_all();
+    if (!process->watchers) destroy(process);
+    kernel.unlock();
     return status;
   }
   if (result) *result = process;
@@ -309,13 +353,21 @@ static void clean_up(Process* process) {
   // Принятые, но не отвеченные вызовы: ответа уже не будет.
   for (auto& token : process->tokens) {
     if (!token.call) continue;
-    token.call->session->restarted = false;
-    token.call->session->known = false;
+    token.call->session->told = true;
     call_finish(token.call, OS_E_RESTARTED);
   }
+  // Порты интерфейсов закрываются под тем же замком: port_server_lost() вернёт и те вызовы знакомых клиентов, что ещё ждали в очереди, — иначе они
+  // достались бы новой службе с номерами, которых она не знает. Вызовы новых клиентов останутся в очереди, и их выполнит перезапущенная служба.
+  for (int i = 0; i < process->handle_top; ++i) {
+    Handle& handle = process->handles[i];
+    if (handle.type != Handle::Receive) continue;
+    Port* const port = static_cast<Port*>(handle.object);
+    if (!port->name[0]) continue;
+    handle = {};
+    port->receiving = false;
+    port_server_lost(port, Port::Idle);
+  }
   kernel.unlock();
-  // Порты интерфейсов закрываются здесь же: port_server_lost() оставит в очереди новые вызовы, и их
-  // выполнит перезапущенная служба.
   for (int handle = 1; handle <= process->handle_top; ++handle) process->close(handle);
   process->space.~AddressSpace();
   new (&process->space) AddressSpace;
@@ -374,9 +426,31 @@ static void reaper(void*) {
   }
 }
 
+int processor_load(uint32_t index, os_load* row) {
+  const auto of_kernel = [row](const char* name, const volatile uint32_t* ticks) {
+    strlcpy(row->name, name, sizeof row->name);
+    row->busy = ticks[0] + ticks[1];
+    return static_cast<int>(OS_OK);
+  };
+  if (index == 0) return of_kernel("idle", idle_ticks);
+  if (index == 1) return of_kernel("kernel", kernel_ticks);
+  const Process* process = nullptr;
+  uint32_t left = index - 2;
+  for (uint32_t at = 0; const Module* const module = module_at(at); ++at) {
+    if (module->process && left-- == 0) { process = module->process; break; }
+  }
+  for (const Process* p = process ? nullptr : programs; p; p = p->next) if (left-- == 0) { process = p; break; }
+  if (!process) return OS_E_NOT_FOUND;
+  memcpy(row->name, process->module->description.name, sizeof row->name);
+  row->process = process->id;
+  for (int kind = 0; kind < 2; ++kind) row->busy += process->usage[kind].busy[0] + process->usage[kind].busy[1];
+  return OS_OK;
+}
+
 void processes_begin() {
   ended_threads = xQueueCreate(32, sizeof(Thread*));
   xTaskCreate(reaper, "reaper", 6144, nullptr, reaper_priority, nullptr);
+  for (int core = 0; core < 2; ++core) idle_tasks[core] = xTaskGetIdleTaskHandleForCore(core);
   for (int core = 0; core < 2; ++core) ESP_ERROR_CHECK(esp_register_freertos_tick_hook_for_cpu(on_tick, core));
 }
 

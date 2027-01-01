@@ -1,0 +1,15 @@
+name weather
+about Погода в выбранном месте
+kind service
+version 0.1.0
+provides weather 1.0
+needs net 1.1
+needs tls 1.0
+needs settings 1.0
+wants clock 1.1
+right net
+memory 1M
+stack 16K
+priority 4
+start boot
+restart always

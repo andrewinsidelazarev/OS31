@@ -16,6 +16,7 @@
 #include "os_driver.h"
 #include <cstdio>
 #include "esp_bt.h"
+#include "esp_coexist.h"
 #include "esp_heap_caps.h"
 #include "esp_hci_internal.h"
 #include "esp_log.h"
@@ -152,11 +153,19 @@ int take(const os_request* request, os_driver_call* call) {
   return OS_OK;
 }
 
+// ---- Музыка в эфире ----
+
+// Библиотека, которая делит радио между Wi-Fi и Bluetooth, выбирает по этому признаку другое расписание.
+void music(bool on) {
+  (on ? esp_coex_status_bit_set : esp_coex_status_bit_clear)(ESP_COEX_ST_TYPE_BT, ESP_COEX_BT_ST_A2DP_STREAMING);
+}
+
 // ---- Включить и выключить ----
 
 const esp_vhci_host_callback_t callbacks = {.notify_host_send_available = nullptr, .notify_host_recv = on_packet};
 
 void off() {
+  music(false);
   if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED) esp_bt_controller_disable();
   if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED) esp_bt_controller_deinit();
 }
@@ -228,6 +237,12 @@ int hci_call(void*, const os_request* request, os_driver_call* call) {
   switch (request->code) {
     case HCI_SEND: return send(request, call);
     case HCI_TAKE: return take(request, call);
+    case HCI_SOUND: {
+      Lock lock(sending);                    // держит и work(): выключенному контроллеру музыка не нужна
+      { Lock busy_lock(busy); if (state != HCI_READY) return OS_E_BUSY; }
+      music(request->arg[0] != 0);
+      return OS_OK;
+    }
   }
   return OS_E_NO_OPERATION;
 }

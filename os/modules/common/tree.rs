@@ -3,7 +3,7 @@ use os::{
     Error,
     abi::*,
     alloc::{format, string::String, vec},
-    files::Files,
+    files::{File, Files},
 };
 
 /// Почему не вышло и на чём споткнулись. `STOPPED` — остановил тот, кто просил.
@@ -27,10 +27,14 @@ impl Tree<'_> {
         let trouble = |error: Error| (error, String::from(name));
         self.go(name, 0)?;
         let info = self.files.info_itself(from).map_err(trouble)?;
+        // На диске библиотеки вместо файлов ссылки, но человек копирует саму песню, а не ссылку на неё.
+        if info.link && crate::places::on_shelf(from) {
+            let real = self.files.real(from).map_err(trouble)?;
+            return self.copy(&real, to);
+        }
         if info.link {
             let target = self.files.target(from).map_err(trouble)?;
-            let _ = self.files.remove(to);
-            return self.files.link(to, &target).map_err(trouble);
+            return self.link(to, &target);
         }
         if info.folder {
             match self.files.create_folder(to) {
@@ -42,8 +46,9 @@ impl Tree<'_> {
             }
         } else {
             // Пишем рядом и лишь потом даём настоящее имя: прерванное копирование не испортит того, что там лежало.
-            let part = format!("{to}.part");
-            let done = self.fill(from, &part, name).and_then(|()| self.files.rename(&part, to).map_err(trouble));
+            let source = self.files.file(from, FILES_FOR_READ).map_err(trouble)?;
+            let (target, part) = self.files.fresh(to).map_err(trouble)?;
+            let done = self.fill(&source, target, name).and_then(|()| self.files.replace(&part, to).map_err(trouble));
             if done.is_err() {
                 let _ = self.files.remove(&part);
                 return done;
@@ -54,10 +59,48 @@ impl Tree<'_> {
         }
         Ok(())
     }
-    fn fill(&mut self, from: &str, to: &str, name: &str) -> Done {
+    /// Перенести на другой диск. Каждый файл удаляется сразу, как скопирован, и только он сам: появился в папке за это время новый — он останется
+    /// на месте, и папка вместе с ним. Удаляй мы потом всю папку разом, он пропал бы.
+    #[allow(dead_code)] // нужно «Файлам»: рабочий стол переносит одни программы
+    pub fn carry(&mut self, from: &str, to: &str) -> Done {
+        let name = name_of(from);
         let trouble = |error: Error| (error, String::from(name));
-        let source = self.files.file(from, FILES_FOR_READ).map_err(trouble)?;
-        let target = self.files.file(to, FILES_FOR_WRITE | FILES_CREATE | FILES_EMPTY).map_err(trouble)?;
+        let info = self.files.info_itself(from).map_err(trouble)?;
+        if !info.folder || info.link {
+            self.copy(from, to)?;
+            return self.files.patiently(|| self.files.remove(from)).map_err(trouble);
+        }
+        self.go(name, 0)?;
+        match self.files.create_folder(to) {
+            Err(Error::EXISTS) => {}
+            done => done.map_err(trouble)?,
+        }
+        for (inner, _) in self.files.list(from).map_err(trouble)? {
+            self.carry(&format!("{from}/{inner}"), &format!("{to}/{inner}"))?;
+        }
+        if info.modified != 0 {
+            let _ = self.files.set(to, Some(info.modified), None);
+        }
+        match self.files.patiently(|| self.files.remove(from)) {
+            Err(_) if self.files.list(from).is_ok_and(|left| !left.is_empty()) => Ok(()),
+            done => done.map_err(trouble),
+        }
+    }
+    /// Ссылка `to`, ведущая на `target`. Она появляется рядом, под другим именем, и только потом занимает место прежнего: не вышло — оно цело.
+    pub fn link(&mut self, to: &str, target: &str) -> Done {
+        let name = name_of(to);
+        let trouble = |error: Error| (error, String::from(name));
+        let ((), part) = self.files.aside(to, |part| self.files.link(part, target)).map_err(trouble)?;
+        let old = self.files.info_itself(to).is_ok_and(|info| info.folder && !info.link);
+        let cleared = if old { self.remove(to) } else { Ok(()) };
+        let done = cleared.and_then(|()| self.files.replace(&part, to).map_err(trouble));
+        if done.is_err() {
+            let _ = self.files.remove(&part);
+        }
+        done
+    }
+    fn fill(&mut self, source: &File, target: File, name: &str) -> Done {
+        let trouble = |error: Error| (error, String::from(name));
         let mut block = vec![0; 64 * 1024];
         let mut at = 0;
         loop {
@@ -80,6 +123,6 @@ impl Tree<'_> {
                 self.remove(&format!("{path}/{inner}"))?;
             }
         }
-        self.files.remove(path).map_err(trouble)
+        self.files.patiently(|| self.files.remove(path)).map_err(trouble)
     }
 }

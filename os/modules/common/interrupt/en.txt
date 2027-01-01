@@ -1,0 +1,18 @@
+interrupt.restart Restart OS31
+interrupt.install Install OS31
+interrupt.back Restore the previous OS31
+interrupt.core Update the Tang core
+interrupt.evo Run on Evo
+interrupt.wc Start Wild Commander
+interrupt.busy This would interrupt an operation
+interrupt.wait Wait
+interrupt.stop Stop operation
+interrupt.cancel Cancel
+interrupt.resume Continue
+interrupt.free The resource is available
+interrupt.later Waiting for the resource
+interrupt.stopping Stopping the operation…
+interrupt.auto This action will resume automatically when ready.
+interrupt.ask Wait for the operation to finish or stop it.
+interrupt.safe This operation cannot be stopped safely.
+interrupt.count Active operations

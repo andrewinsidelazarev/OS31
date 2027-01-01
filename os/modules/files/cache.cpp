@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "places.hpp"
+#include "os.h"
 
 namespace files {
 
@@ -12,6 +13,7 @@ void SectorCache::clear() {
   }
   Places::cache(holder_, -static_cast<int>(taken_));
   taken_ = 0;
+  tight_ = false;
 }
 
 int SectorCache::find(uint32_t block) const {
@@ -19,18 +21,46 @@ int SectorCache::find(uint32_t block) const {
   return -1;
 }
 
+int SectorCache::oldest() const {
+  int index = -1;
+  for (uint32_t i = 0; i < slot_count; ++i) {
+    if (!slots_[i].data) continue;
+    if (index < 0 || static_cast<int32_t>(slots_[i].used - slots_[index].used) < 0) index = static_cast<int>(i);
+  }
+  return index;
+}
+
+// Кэш чистый, ждать записи на диск не нужно. При нехватке памяти оставляем самые ходовые 64 КБ.
+// Два порога, чтобы возвращённые страницы не заставили нас тут же разрастись снова.
+uint32_t SectorCache::trim() {
+  if (!tight_ && taken_ <= small) return OS_FOREVER;
+  const uint32_t now = env::millis(), passed = now - checked_;
+  if (passed < 1000) return 1000 - passed;
+  checked_ = now;
+  os_memory_info info{};
+  if (os_memory(&info) == OS_OK) tight_ = info.pages_free * info.page_size < (tight_ ? 7u : 6u) * 1024 * 1024;
+  if (tight_ && taken_ > small) {
+    const uint32_t excess = taken_ - small;
+    while (taken_ > small) {
+      Slot& slot = slots_[oldest()];
+      free(slot.data);
+      slot = {};
+      --taken_;
+    }
+    Places::cache(holder_, -static_cast<int>(excess));
+  }
+  return 1000;
+}
+
 // Кусок для новых данных: ещё не взятый, а если больше не дают — тот, что дольше всех не нужен. -1 — нет ни одного.
 int SectorCache::room() {
-  int oldest = -1, fresh = -1;
-  for (uint32_t i = 0; i < slot_count; ++i) {
-    if (!slots_[i].data) { if (fresh < 0) fresh = static_cast<int>(i); continue; }
-    if (oldest < 0 || static_cast<int32_t>(slots_[i].used - slots_[oldest].used) < 0) oldest = static_cast<int>(i);
-  }
-  if (fresh >= 0 && Places::cache(holder_, 1)) {
-    if ((slots_[fresh].data = static_cast<uint8_t*>(malloc(slot_size)))) { ++taken_; return fresh; }
+  if (taken_ < (tight_ ? small : slot_count) && Places::cache(holder_, 1)) {
+    uint32_t fresh = 0;
+    while (slots_[fresh].data) ++fresh;
+    if ((slots_[fresh].data = static_cast<uint8_t*>(malloc(slot_size)))) { ++taken_; return static_cast<int>(fresh); }
     Places::cache(holder_, -1);
   }
-  return oldest;
+  return oldest();
 }
 
 int SectorCache::load(uint32_t block, uint32_t end, int& index) {

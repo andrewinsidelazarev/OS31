@@ -1,0 +1,77 @@
+# Categories and genres of programs, shared by Start and Files: one for a program, many for a folder.
+theme.games Games
+theme.media Music and video
+theme.pictures Pictures
+theme.internet Internet
+theme.documents Documents
+theme.tools Tools
+theme.demo Demos
+theme.other Others
+one.games Game
+one.media Music and video
+one.pictures Pictures
+one.internet Internet
+one.documents Documents
+one.tools Tool
+one.demo Demo
+one.other Program
+genre.arcade arcade
+genre.adventure adventure
+genre.strategy strategy
+genre.puzzle puzzle
+genre.racing racing
+genre.role-playing role-playing
+genre.sport sport
+genre.platformer platformer
+genre.shooter shooter
+genre.logic logic
+genre.simulator simulator
+genre.board board game
+genre.player player
+genre.music-editor music editor
+genre.video-player video player
+genre.viewer viewer
+genre.graphics-editor graphics editor
+genre.browser browser
+genre.messenger messenger
+genre.network-tool network tool
+genre.text-editor text editor
+genre.spreadsheet spreadsheet
+genre.reader reader
+genre.archiver archiver
+genre.file-manager file manager
+genre.system system
+genre.programming programming
+genre.intro intro
+genre.music-disk music disk
+genre.magazine magazine
+genres.arcade Arcade
+genres.adventure Adventures
+genres.strategy Strategy
+genres.puzzle Puzzles
+genres.racing Racing
+genres.role-playing Role-playing
+genres.sport Sports
+genres.platformer Platformers
+genres.shooter Shooters
+genres.logic Logic
+genres.simulator Simulators
+genres.board Board games
+genres.player Players
+genres.music-editor Music editors
+genres.video-player Video players
+genres.viewer Viewers
+genres.graphics-editor Graphics editors
+genres.browser Browsers
+genres.messenger Messengers
+genres.network-tool Network tools
+genres.text-editor Text editors
+genres.spreadsheet Spreadsheets
+genres.reader Readers
+genres.archiver Archivers
+genres.file-manager File managers
+genres.system System
+genres.programming Programming
+genres.intro Intros
+genres.music-disk Music disks
+genres.magazine Magazines

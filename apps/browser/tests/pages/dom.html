@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>DOM</title>
+<style>p { color: red } .big { font-size: 32px } @media (min-width: 900px) { .big { margin-top: 5px } }</style>
+<script>
+window.failed = 0; window.passed = 0;
+function same(what, got, want) {
+    got = typeof got === 'object' ? JSON.stringify(got) : String(got); want = typeof want === 'object' ? JSON.stringify(want) : String(want);
+    if (got === want) passed++; else { failed++; console.error(`${what}: ${got} instead of ${want}`); }
+}
+const order = [];
+document.addEventListener('DOMContentLoaded', () => order.push('content'));
+window.addEventListener('load', () => order.push('load'));
+document.addEventListener('readystatechange', () => order.push(document.readyState));
+</script>
+</head><body>
+<div id="box" class="a b"><p>One <b>two</b></p><p class="big" data-user-name="x">Three</p></div>
+<script>document.write('<i id="written">w</i>');</script><span id="after"></span>
+<form id="f"><input name="q" value="1"><input type="checkbox" name="c" checked><select name="s"><option value="a">A<option value="b" selected>B</select><textarea name="t">text</textarea><button name="go" value="yes">Go</button></form>
+<script>
+const box = document.getElementById('box');
+same('written', document.getElementById('written').nextElementSibling.id, 'after');
+same('text', box.textContent, 'One twoThree');
+same('query', box.querySelectorAll('p').length, 2);
+same('data', document.querySelector('.big').dataset.userName, 'x');
+same('class', [...box.classList], ['a', 'b']);
+box.classList.toggle('c'); same('toggle', box.className, 'a b c');
+same('computed', getComputedStyle(box.firstElementChild).color, 'rgb(255, 0, 0)');
+same('media', getComputedStyle(document.querySelector('.big')).marginTop, '5px');
+same('size', getComputedStyle(document.querySelector('.big')).fontSize, '32px');
+box.style.setProperty('--x', '7px'); box.style.width = 'calc(var(--x) * 2)';
+same('inline', box.getAttribute('style'), '--x: 7px; width: calc(var(--x) * 2);');
+same('proto', [box instanceof HTMLDivElement, box instanceof Element, box instanceof EventTarget, Object.prototype.toString.call(box)], [true, true, true, '[object HTMLDivElement]']);
+// События: погружение, цель, всплытие, остановка.
+const steps = [];
+window.addEventListener('ping', () => steps.push('window'));
+box.addEventListener('ping', () => steps.push('down'), true);
+box.addEventListener('ping', event => { steps.push('up'); event.stopPropagation(); });
+box.firstElementChild.addEventListener('ping', event => { steps.push(event.eventPhase); event.preventDefault(); });
+same('dispatch', box.firstElementChild.dispatchEvent(new Event('ping', { bubbles: true, cancelable: true })), false);
+same('steps', steps, ['down', 2, 'up']);
+same('form', [...new FormData(document.getElementById('f'))].map(one => one.join('=')).join('&'), 'q=1&c=on&s=b&t=text');
+same('url', new URL('../a?b=1#c', 'https://site.com/x/y/z').href, 'https://site.com/x/a?b=1#c');
+const params = new URLSearchParams('a=1&b=two+words'); params.append('c', 'я'); same('params', `${params}`, 'a=1&b=two+words&c=%D1%8F');
+box.innerHTML = '<ul><li>1<li>2</ul>'; same('inner', box.innerHTML, '<ul><li>1</li><li>2</li></ul>');
+const observed = [];
+new MutationObserver(list => observed.push(...list.map(one => one.type + one.addedNodes.length))).observe(box, { childList: true, subtree: true, attributes: true });
+box.append('tail', document.createElement('hr')); box.id = 'box2'; box.firstChild.firstChild.remove();
+class MyThing extends HTMLElement { static observedAttributes = ['size']; constructor() { super(); this.log = ['made']; } connectedCallback() { this.log.push('in'); } disconnectedCallback() { this.log.push('out'); } attributeChangedCallback(name, old, now) { this.log.push(name + now); } }
+document.body.insertAdjacentHTML('beforeend', '<my-thing size="1"></my-thing>');
+customElements.define('my-thing', MyThing);
+const thing = document.querySelector('my-thing'); thing.setAttribute('size', 2); thing.remove();
+same('custom', thing.log, ['made', 'size1', 'in', 'size2', 'out']);
+same('created', document.createElement('my-thing').log, ['made']);
+const shadow = document.createElement('div').attachShadow({ mode: 'open' }); shadow.innerHTML = '<b>x</b><slot></slot>'; same('shadow', shadow.host.shadowRoot.querySelector('b').textContent, 'x');
+const parsed = new DOMParser().parseFromString('<p>hi</p><script>failed++<\/script>', 'text/html'); same('parser', [parsed.body.firstChild.textContent, parsed === document], ['hi', false]);
+localStorage.setItem('k', 'v'); same('storage', [localStorage.k, localStorage.length, localStorage.getItem('none')], ['v', 1, null]);
+document.cookie = 'one=1'; same('cookie', document.cookie, 'one=1');
+history.pushState({ n: 1 }, '', '?page=2'); same('push', [location.search, history.state.n, history.length], ['?page=2', 1, 2]);
+let popped = null; addEventListener('popstate', event => popped = [event.state, location.search]);
+history.back();
+const log = [];
+setTimeout(() => log.push('timer'), 0); Promise.resolve().then(() => log.push('promise')); queueMicrotask(() => log.push('micro')); log.push('now');
+requestAnimationFrame(time => log.push(typeof time));
+fetch('data.json').then(answer => answer.json()).then(json => { log.push(json.name); return fetch('none.json'); }).then(answer => log.push(answer.status));
+const xhr = new XMLHttpRequest(); xhr.open('GET', 'data.json'); xhr.responseType = 'json'; xhr.onload = () => log.push('xhr' + xhr.response.list.length); xhr.send();
+const late = document.createElement('script'); late.src = 'late.js'; late.onload = () => log.push('late' + window.late); document.head.appendChild(late);
+btoa('Hello') === 'SGVsbG8=' && atob('SGVsbG8=') === 'Hello' ? passed++ : failed++;
+same('match', [matchMedia('(min-width: 1000px)').matches, matchMedia('(prefers-color-scheme: dark)').matches], [true, true]);
+same('clone', structuredClone({ a: [1, new Date(5)], b: new Map([[1, 2]]) }).b.get(1), 2);
+window.onerror = (text, url, line) => { log.push(text); return true; };
+setTimeout(() => { throw new TypeError('broken'); }, 5);
+setTimeout(() => {
+    same('observed', observed, ['childList2', 'attributes0', 'childList0']);
+    same('order', order, ['interactive', 'content', 'complete', 'load']);
+    same('popped', popped, [null, '']);
+    same('log start', log.slice(0, 3), ['now', 'promise', 'micro']);
+    same('log', log.slice(3).sort(), ['404', 'Uncaught TypeError: broken', 'data', 'late5', 'number', 'timer', 'xhr3'].sort().map(one => one === '404' ? 404 : one));
+    console.log(`passed ${passed}, failed ${failed}`);
+}, 300);
+</script></body></html>

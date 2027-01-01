@@ -1,0 +1,84 @@
+kind sound
+format pt3 Pro Tracker 3
+mime audio/x-pt3
+names pt3
+starts 50 72 6F 54 72 61 63 6B 65 72 20 33 2E
+or
+starts 56 6F 72 74 65 78 20 54 72 61 63 6B 65 72 20 49 49
+trust name
+format pt2 Pro Tracker 2
+mime audio/x-pt2
+names pt2
+format pt1 Pro Tracker 1
+mime audio/x-pt1
+names pt1
+format stc Sound Tracker
+mime audio/x-stc
+names stc
+format stp Sound Tracker Pro
+mime audio/x-stp
+names stp
+format st3 Sound Tracker 3
+mime audio/x-st3
+names st3
+format asc ASC Sound Master
+mime audio/x-asc
+names asc
+format as0 ASC Sound Master 0
+mime audio/x-as0
+names as0
+format psc Pro Sound Creator
+mime audio/x-psc
+names psc
+format psm Pro Sound Maker
+mime audio/x-psm
+names psm
+format sqt SQ-Tracker
+mime audio/x-sqt
+names sqt
+format gtr Global Tracker
+mime audio/x-gtr
+names gtr
+format ftc Fast Tracker (ZX)
+mime audio/x-ftc
+names ftc
+format ts TurboSound
+mime audio/x-ts-ay
+names ts
+format tfc TurboFM Compiler
+mime audio/x-tfc
+names tfc
+starts 54 46 4D 63 6F 6D
+format tfd TurboFM Dump
+mime audio/x-tfd
+names tfd
+starts 54 46 4D 44
+format mtc Multitrack Container
+mime audio/x-mtc
+names mtc
+starts 4D 54 43 31
+format ay AY
+mime audio/x-ay
+names ay
+starts 5A 58 41 59 45 4D 55 4C
+or
+starts 5A 58 41 59 41 4D 41 44
+format vtx VTX
+mime audio/x-vtx
+names vtx
+trust name
+format fxm FXM
+mime audio/x-fxm
+names fxm
+starts 46 58 53 4D
+format fls Flash Tracker
+mime audio/x-fls
+names fls
+format tfe TFM Music Maker
+mime audio/x-tfe
+names tfe
+starts 54 46 4D 66 6D 74 56 32
+format psg PSG
+mime audio/x-psg
+names psg
+starts 50 53 47 1A

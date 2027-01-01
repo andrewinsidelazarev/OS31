@@ -54,7 +54,23 @@ uint8_t find_ay(Orders& orders, Script& script, Cards& found) {
   if (result != EVO_OK || got != sizeof value) return result;
   found.ay_count = value == 0x0A ? 2 : value == 0x05 ? 1 : 0;
   if (found.ay_count) found.cards |= EVO_CARD_AY;
+  if (found.ay_count == 2) found.cards |= EVO_CARD_TURBO;
   return EVO_OK;
+}
+
+// ZX-MultiSound: TurboSound FM, General Sound, SAA1099 и синтезатор MIDI на одной плате. Двух последних не видно, зато видно саму
+// плату: у обычной TurboSound микросхему выбирают числа F8…FF, а эта понимает и F0…F7 — разряд 3 у них включает SAA. Пишем в
+// регистр 0 двух микросхем разное, выбираем первую — и просим вторую числом F6. Не поняли — ответит первая.
+uint8_t find_multi(Orders& orders, Script& script, bool& present) {
+  uint8_t value = 0;
+  size_t got = 0;
+  script.out(port_ay_reg, select_ay[1]).out(port_ay_reg, 0).out(port_ay_data, 0x0A);
+  script.out(port_ay_reg, select_ay[0]).out(port_ay_reg, 0).out(port_ay_data, 0x05);
+  script.out(port_ay_reg, select_saa).out(port_ay_reg, 0).in(port_ay_reg);
+  for (const uint8_t chip : {select_ay[1], select_ay[0]}) script.out(port_ay_reg, chip).out(port_ay_reg, 0).out(port_ay_data, 0);
+  const uint8_t result = script.run(orders, &value, sizeof value, &got);
+  present = result == EVO_OK && got == sizeof value && value == 0x0A;
+  return result;
 }
 
 // YM2203: запустить её таймер A на самый короткий срок — в состоянии должен подняться разряд 0. Ждать «не занята»
@@ -86,8 +102,9 @@ uint8_t find_fm(Orders& orders, Script& script, Cards& found) {
   return EVO_OK;
 }
 
-// OPL4: таймер 1 микросхемы, как ищут всякую OPL, и номер устройства в её волновой части.
-uint8_t find_opl4(Orders& orders, Script& script, Cards& found) {
+// OPL3 и OPL4: таймер 1, как ищут всякую OPL; у этих двух, в отличие от OPL2, разряды 1 и 2 состояния — нули. OPL4 узнаём по номеру
+// устройства в её волновой части; музыку OPL3 она играет сама.
+uint8_t find_opl(Orders& orders, Script& script, Cards& found) {
   uint8_t state[3] = {};
   size_t got = 0;
   const auto opl = [&script](int bank, uint8_t reg, uint8_t value) { script.out(port_opl_reg[bank], reg).pause(1).out(port_opl_data[bank], value).pause(1); };
@@ -104,7 +121,9 @@ uint8_t find_opl4(Orders& orders, Script& script, Cards& found) {
   opl(1, 0x05, 0x00);
   const uint8_t result = script.run(orders, state, sizeof state, &got);
   if (result != EVO_OK || got != sizeof state) return result;
-  if (!(state[0] & 0xE0) && (state[1] & 0xE0) == 0xC0 && (state[2] & 0xE0) == 0x20) found.cards |= EVO_CARD_OPL4;
+  if (state[0] & 0xE6 || (state[1] & 0xE0) != 0xC0) return EVO_OK;
+  found.cards |= EVO_CARD_OPL3;
+  if ((state[2] & 0xE0) == 0x20) found.cards |= EVO_CARD_OPL4;
   return EVO_OK;
 }
 
@@ -132,14 +151,27 @@ uint8_t find_cards(Orders& orders, Cards& found) {
   found = {};
   uint8_t result = find_ay(orders, script, found);
   if (result == EVO_OK) result = find_fm(orders, script, found);
-  if (result == EVO_OK) result = find_opl4(orders, script, found);
+  if (result == EVO_OK) result = find_opl(orders, script, found);
   if (result == EVO_OK) result = find_gs(orders, script, found);
+  bool multi = false;
+  if (result == EVO_OK && found.cards & EVO_CARD_FM) result = find_multi(orders, script, multi);
+  // Синтезатор слушает вывод микросхемы AY; говорить с ним умеет OS.SPG 0.7. Новый файл на карту Evo могли уже положить, но в памяти
+  // Evo до её сброса работает прежняя программа: об этом и говорим.
+  const uint16_t version = orders.state().version;
+  const bool can_midi = found.ay_count && version >= EVO_MIDI_SINCE;
+  if (multi && !can_midi) {
+    found.old = EVO_CARD_MIDI;
+    env::print(env::Warning, "MIDI SAM2695 needs OS.SPG %u.%u, the Evo runs %u.%u: put the new one on its card and reset the Evo", EVO_MIDI_SINCE >> 8, EVO_MIDI_SINCE & 255,
+               version >> 8, version & 255);
+  }
+  const uint8_t silent = static_cast<uint8_t>(EVO_CARD_SAA | (can_midi ? EVO_CARD_MIDI : 0));
+  (multi ? found.cards : found.blind) |= silent;
   if (result != EVO_OK) {
     env::print(env::Warning, "sound cards: %s", result_text(result));
     return result;
   }
-  env::print(env::Info, "sound cards:%s%s%s%s", found.ay_count == 2 ? " TurboSound" : found.ay_count ? " AY" : "", found.cards & EVO_CARD_FM ? " FM" : "",
-             found.cards & EVO_CARD_OPL4 ? " MoonSound" : "", found.cards & EVO_CARD_GS ? " GeneralSound" : "");
+  env::print(env::Info, "sound cards:%s%s%s%s%s", multi ? " MultiSound:" : "", found.ay_count == 2 ? " TurboSound" : found.ay_count ? " AY" : "", found.cards & EVO_CARD_FM ? " FM" : "",
+             found.cards & EVO_CARD_OPL4 ? " MoonSound" : found.cards & EVO_CARD_OPL3 ? " OPL3" : "", found.cards & EVO_CARD_GS ? " GeneralSound" : "");
   return EVO_OK;
 }
 

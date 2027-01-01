@@ -1,0 +1,321 @@
+title Тексты
+new Новый документ
+fonts.reading Читаю шрифты…
+fonts.none Нет ни одного шрифта
+fonts.where Положите файлы .ttf в папку SYSTEM31/FONTS любого диска
+opening Читаю файл…
+saved Сохранено
+page Стр.
+of из
+memory Не хватило памяти: закройте другие программы
+undo.none Отменять нечего
+redo.none Возвращать нечего
+size Размер букв
+head.text Текст
+head.para Абзац
+head.insert Вставка
+head.view Вид
+state.saved Сохранён
+state.changed Изменён
+style.normal Обычный
+later Ещё не сделано
+tip.pin Закрепить команды, чтобы не прятались
+tip.unpin Открепить команды
+tip.close Закрыть
+tip.first Команды здесь: подведите указатель к левому краю или
+tip.first.key нажмите F10
+tip.new Новый документ
+tip.open Открыть
+tip.save Сохранить
+tip.saveas Сохранить как
+tip.page Параметры страницы
+tip.undo Отменить
+tip.redo Вернуть
+tip.find Найти и заменить
+tip.keys Все клавиши
+tip.style Стиль абзаца
+tip.font Шрифт
+tip.size Размер букв
+tip.bold Жирный
+tip.italic Курсив
+tip.underline Подчёркнутый
+tip.strike Зачёркнутый
+tip.clear Снять оформление
+tip.super Верхний индекс
+tip.sub Нижний индекс
+tip.ink Цвет букв
+tip.marker Маркер
+tip.left Выровнять влево
+tip.center Выровнять по центру
+tip.right Выровнять вправо
+tip.justify Выровнять по ширине
+tip.para Отступы и интервалы абзаца
+tip.bullets Список с маркерами
+tip.numbers Нумерация
+tip.outdent Уменьшить отступ
+tip.indent Увеличить отступ
+tip.spacing Межстрочный интервал
+tip.picture Вставить картинку
+tip.table Вставить таблицу
+tip.break Разрыв страницы
+tip.link Вставить ссылку
+tip.sign Особый знак
+tip.smaller Мельче
+tip.zoom Выбрать масштаб
+tip.bigger Крупнее
+tip.gaps Поля между страницами
+tip.ruler Линейка
+tip.marks Непечатаемые знаки
+tip.theme Тема программы
+tip.window В окно
+keys.undo Отменить / вернуть
+keys.clip Вырезать / копировать / вставить
+keys.all Выделить всё
+keys.find Найти / заменить
+keys.bold Жирный / курсив / подчёркнутый
+keys.index Верхний / нижний индекс
+keys.ink Цвет букв / маркер
+keys.align Влево / центр / вправо / по ширине
+keys.indent Уменьшить / увеличить отступ
+keys.lists Маркеры / нумерация
+keys.zoom Мельче / крупнее
+zoom.between Между столбцами
+zoom.sheet По ширине листа
+zoom.text По ширине текста
+zoom.least Мельче уже нельзя
+zoom.most Крупнее уже нельзя
+pin.over Столбец лежит поверх текста: закрепить его можно при меньшем масштабе
+keys.wheel.key Ctrl / Shift + колесо
+keys.wheel Масштаб / лист вбок
+keys.window На весь экран / в окно
+keys.bar Показать команды
+keys.menu.key Правый Alt / ПКМ
+keys.menu Меню действий
+keys.esc Закрыть то, что открыто сверху
+saved.plain Сохранено. В TXT оформления не бывает: оно осталось только на экране
+chosen Выделено
+cancel Отмена
+name Имя файла
+name.hint Как назвать файл
+kind Вид файла
+kind.txt Простой текст .txt
+kind.docx Документ Word .docx
+kind.rtf Текст с оформлением .rtf
+kind.all Все файлы
+codec.guess Кодировка: авто
+unit.kb КБ
+unit.mb МБ
+disk.evo Карта Evo
+disk.tang Карта Tang
+disk.part раздел
+disk.documents Документы
+shelf.recent Недавние
+shelf.folders По папкам
+shelf.types По видам
+folder.reading Читаю папку…
+folder.empty Здесь нет подходящих файлов
+folder.name Напишите имя папки
+tip.up Папка выше
+tip.folder Новая папка
+tip.kind Какие файлы показывать
+tip.codec.open Кодировка букв. Если вместо текста видна каша, выберите другую
+tip.codec.save Кодировка букв. UTF-8 годится почти всегда, DOS 866 — для программ ZX Spectrum
+no.disks Нет ни одного диска: вставьте карту или флешку
+no.media Диск вынули
+no.folder Такой папки нет
+no.file Файла с таким именем здесь нет
+not.text Это не текст, а программа, картинка или архив
+name.empty Напишите имя файла
+name.bad В имени не должно быть знаков / \ : * ? " < > |
+file.empty Выберите файл
+exists Файл или папка с таким именем уже существует
+disk.locked На этот диск писать нельзя: выберите другой
+disk.full На диске нет места: выберите другой
+disk.failed Диск не отвечает: попробуйте ещё раз или выберите другой
+ask.changes.title Сохранить изменения?
+ask.changes В документе «%» есть изменения.
+ask.drop Не сохранять
+ask.replace.title Заменить файл?
+ask.replace Файл «%» уже существует. Его текст пропадёт, на его месте будет ваш.
+ask.replace.yes Заменить
+ask.loss.title Часть букв пропадёт
+ask.loss Знаков, которых нет в кодировке {codec}: {count}. Вместо каждого в файле будет «?». В UTF-8 есть все.
+ask.lose Всё равно записать
+ask.utf8 Записать в UTF-8
+ask.make Создать
+saved.lost Сохранено. Вместо части букв в файле знаки «?»
+fonts.net Можно скачать
+fonts.instead заменён на %
+fonts.stop Перестать качать
+fonts.hide Убрать сообщение
+fonts.again Повторить
+fonts.again.tip Скачать ещё раз
+fonts.ready готов
+fonts.free Скачать. Шрифт свободный, авторы: %
+fonts.theirs Скачать. Шрифт принадлежит %: сначала покажу условия
+fonts.bad Скачанный файл — не тот шрифт, который умеет программа
+fonts.ask.title Шрифт %
+fonts.ask Шрифт принадлежит %. Он бесплатный, но отдельно продавать его и переделывать нельзя.
+fonts.licence Лицензия на английском:
+fonts.agree Согласен, скачать
+size.limits Размер букв бывает от 4 до 200
+size.short Размер
+net.none нет сети
+net.none.more Плата не подключена к сети. Сеть включают в «Настройках»
+net.silent сервер молчит
+net.silent.more Сервер не ответил. Попробуйте позже
+net.gone нет на сервере
+net.gone.more Файла по этому адресу больше нет
+net.broken обрыв связи
+net.broken.more Связь прервалась посередине. На карте ничего лишнего не осталось
+net.wrong не тот файл
+net.wrong.more Пришёл не тот файл, что записан в каталоге. На карту он не попал
+net.card нет карты
+net.card.more Вставьте карту или флешку, на которую можно писать: шрифты лежат в папке SYSTEM31/FONTS
+net.full нет места
+net.full.more На дисках не хватает места для этого шрифта
+net.disk диск молчит
+net.disk.more Карта или флешка не приняла файл. Проверьте, вставлена ли она до конца
+net.memory мало памяти
+net.memory.more Закройте другие программы и повторите
+unit.point ,
+plural 3
+word.one слово
+word.few слова
+word.many слов
+menu.here У курсора
+menu.select Выделить…
+menu.cut Вырезать
+menu.copy Копировать
+menu.paste Вставить
+menu.delete Удалить
+menu.dress Оформление…
+menu.shape Абзац…
+menu.word Слово
+menu.para Абзац
+menu.all Весь текст
+menu.none Снять выделение
+saving Сохраняю…
+kind.docs Документы и тексты: .docx, .rtf, .txt, .ini и другие
+kind.other Такой файл программа не умеет. Она работает с DOCX, RTF и простым текстом
+kind.doc Это старый документ Word: сохраните его в Word как DOCX, и он откроется
+file.broken Файл испорчен: прочитать его нельзя
+file.locked Документ закрыт паролем: снимите пароль в Word и попробуйте снова
+tip.kind.save В каком виде сохранить. DOCX и RTF хранят оформление и картинки, TXT — только буквы
+ask.old.title Заменить прежний файл?
+ask.old В нём есть то, чего программа не показывает: %. В новом файле этого не будет.
+ask.old.yes Всё равно заменить
+ask.old.other Сохранить как…
+ask.dress.title Сохранить как простой текст?
+ask.dress В TXT пропадёт: %. Чтобы сохранить всё, выберите документ DOCX.
+dress.look оформление
+dress.pictures картинки
+dress.tables сетка таблиц
+dress.heads колонтитулы
+dress.remarks примечания
+ask.dress.yes Всё равно в TXT
+ask.dress.other Сохранить как документ…
+notice.lost В документе есть то, чего программа не показывает: %. Если сохранить его на то же место, это пропадёт.
+notice.ok Понятно
+notice.hide Убрать сообщение
+photo.blind Такую картинку показать нельзя, но в документе она останется
+lost.tail конец документа (файл обрывается)
+lost.letters буквы в незнакомой кодировке
+lost.tables границы самых больших таблиц
+lost.headers колонтитулы отдельных разделов
+lost.notes сноски внутри других сносок
+lost.shapes линии, стрелки и другие фигуры
+lost.objects листы Excel и формулы
+lost.hidden скрытый текст
+lost.comments примечания без слов, к которым они написаны
+lost.changes записанные исправления
+lost.columns колонки
+lost.fields обновление оглавлений и номеров
+lost.trifles рамки, фон и другие мелочи вида
+fonts.miss В документе есть
+fonts.miss.name шрифт %.
+fonts.miss.now Сейчас показан %.
+fonts.miss.same Ширина букв та же. Строки не съедут.
+fonts.miss.ask Скачать, %?
+fonts.miss.yes Скачать
+fonts.miss.no Не надо
+fonts.miss.later Больше не предлагать. Скачать можно и потом: шрифт останется в списке
+page.long Страница
+blank Чистый лист
+thousands _
+date {day} {month}
+date.long {day} {month} {year}
+tip.language Язык ввода. Щелчок — следующий
+tip.sound Громкость: %
+tip.mute Звук выключен
+tip.wifi.off Wi-Fi выключен
+tip.wifi.none Wi-Fi: сети нет
+months января февраля марта апреля мая июня июля августа сентября октября ноября декабря
+menu.insert Вставка…
+menu.cells Выделить ячейки…
+menu.rows Строки и столбцы…
+menu.back Вернуться в текст
+cells.cell Ячейку
+cells.row Строку
+cells.column Столбец
+cells.table Всю таблицу
+rows.above Вставить строку выше
+rows.below Вставить строку ниже
+rows.before Вставить столбец слева
+rows.after Вставить столбец справа
+rows.merge Объединить ячейки
+rows.split Разделить ячейку
+rows.head Повторять до этой строки на каждой странице
+rows.drop.row Удалить строку
+rows.drop.column Удалить столбец
+rows.drop.table Удалить таблицу
+insert.frame Надпись
+insert.note Сноска внизу страницы
+insert.endnote Сноска в конце документа
+insert.remark Примечание
+insert.top Верхний колонтитул
+insert.foot Нижний колонтитул
+insert.page Номер страницы
+insert.pages Число страниц
+head.drop Убрать колонтитул
+note.drop Убрать сноску
+frame.drop Удалить надпись
+remark.title Примечание
+remark.edit Изменить примечание
+remark.drop Убрать примечание
+remark.done Готово
+remark.none Примечание пишут к слову: поставьте на него курсор
+break.here С новой страницы начинается только сам текст
+table.title Таблица
+unit.cm см
+head.cell Точек на знак
+head.file Формат файла
+plain.wrap Перенос строк
+plain.lines Номера строк
+plain.tab Табуляция
+plain.ends Концы строк
+plain.theme Тема
+plain.window В окно
+plain.full Экран
+plain.none В простом тексте бывают только буквы: оформление и вставка есть у документов DOCX и RTF
+tip.cell Сколько точек занимает знак
+tip.wrap Переносить длинные строки
+tip.lines Показать номера строк
+tip.tabs Ширина табуляции, знаков
+tip.ends Концы строк в файле: CRLF — Windows и DOS, LF — Unix
+wrap.on Длинные строки переносятся
+wrap.off Длинные строки уходят вправо: Shift + колесо
+spot.long Строка {line}, столбец {column}
+spot Строка {line}, поз. {column}
+codec.title Другая кодировка
+codec.ask Вместо букв каша — прочитайте файл заново как %. Буквы верные, а файл нужен в этой кодировке — запишите в ней.
+codec.read Прочитать заново
+codec.write Записать в ней
+ends.later Концы строк сменятся, когда вы сохраните файл
+ends.same Концы строк остаются такими, как в файле
+paste.none В буфере обмена нет текста
+saved.sheet Сохранено. Теперь это документ: его можно оформлять
+keys.wheel.plain Размер знаков / текст вбок
+keys.cell Обычный размер знаков
+keys.codec Кодировка файла
+keys.ends Концы строк

@@ -98,11 +98,25 @@ i2s_channel_disable
 i2s_channel_write
 i2s_channel_read
 
+# Декодер JPEG микросхемы S31
+jpeg_new_decoder_engine
+jpeg_del_decoder_engine
+jpeg_decoder_get_info
+jpeg_decoder_process
+jpeg_alloc_decoder_mem
+
 # Светодиод: блок RMT отмеряет импульсы
 rmt_new_tx_channel
 rmt_new_bytes_encoder
 rmt_enable
 rmt_transmit
+
+# Датчик температуры в самой микросхеме. Им же пользуется Wi-Fi: очередь к датчику — внутри этих функций
+temperature_sensor_install
+temperature_sensor_enable
+temp_sensor_get_raw_value
+# Память микросхемы, записанная на заводе: в ней ошибка этого датчика. Драйвер её только читает
+EFUSE
 
 # Разделы flash
 esp_partition_find_first
@@ -171,6 +185,8 @@ esp_bt_controller_enable
 esp_bt_controller_disable
 esp_bt_controller_get_status
 esp_vhci_host_register_callback
+esp_coex_status_bit_set
+esp_coex_status_bit_clear
 r_btdm_hci_trans_buf_alloc
 r_btdm_hci_trans_rx
 bredr_hci_trans_acl_rx_buf_alloc

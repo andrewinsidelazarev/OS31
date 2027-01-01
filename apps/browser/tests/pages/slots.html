@@ -1,0 +1,11 @@
+<!DOCTYPE html><meta charset=utf-8><x-a id=a><p>one</p></x-a><script>
+customElements.define('x-a', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<div><slot></slot><slot name=n></slot></div>'; } });
+const log = []; for (const slot of a.shadowRoot.querySelectorAll('slot')) slot.addEventListener('slotchange', () => log.push(slot.name || 'main'));
+const step = (name, run) => new Promise(done => setTimeout(() => { log.push(name + ':'); run(); setTimeout(done) }));
+(async () => {
+  await step('nothing', () => {}); const p = document.createElement('p'), b = document.createElement('b'); b.slot = 'n';
+  await step('add p, b', () => { a.append(p); a.append(b); }); await step('add b, p', () => { p.remove(); b.remove(); a.append(b); a.append(p); });
+  await step('move', () => { b.slot = ''; }); await step('same', () => { b.slot = ''; }); await step('text', () => { a.append('text'); }); await step('comment', () => { a.append(document.createComment('x')); });
+  await step('rename', () => { a.shadowRoot.querySelectorAll('slot')[1].name = 'q'; }); await step('clear', () => { a.textContent = ''; }); console.log(log.join(' ')); window.end = log.join(' ');
+})();
+</script>

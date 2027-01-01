@@ -7,6 +7,7 @@
 //!
 //! Звук едет пакетами по несколько кадров SBC. Наушники держат запас на 100–200 мс и играют по своим часам, а мы шлём пакеты по своим.
 use crate::{
+    air,
     fault::{Bytes, Done, Fault},
     host::Os,
     known::Device,
@@ -65,6 +66,43 @@ const USUAL_DELAY: u32 = 150;
 const OUR_DELAY: u16 = 150;
 /// Больше разрядов на кадр не просим: 328 кбит/с, и эфира ещё хватает на Wi-Fi и мышь.
 const POOL: u8 = 53;
+/// Меньше этого в тесном эфире не тратим: дальше потери уже слышнее провалов.
+const THIN: u8 = 22;
+
+/// Щедрость: сколько разрядов тратить на кадр звука.
+///
+/// В эфире бывает тесно: рядом скачивают по Wi-Fi, или наушники ушли в другую комнату, и пакеты приходится повторять. Тогда они копятся в
+/// очереди, и если ничего не менять, звук прервётся. Поэтому, когда очередь растёт, сжимаем сильнее: пакетов становится меньше, и они успевают.
+/// Отпустило — понемногу возвращаем прежнее. Наушникам говорить об этом не нужно: число разрядов написано в каждом кадре.
+struct Thrift {
+    most: u8,
+    least: u8,
+    now: u8,
+    /// Когда в последний раз было тесно или меняли щедрость; мкс.
+    since: u64,
+    /// До чего доходило.
+    lowest: u8,
+}
+impl Thrift {
+    fn new(most: u8, least: u8) -> Thrift {
+        Thrift { most, least: least.max(THIN).min(most), now: most, since: 0, lowest: most }
+    }
+    /// `queue` — сколько пакетов ждёт эфира. Ответ — переменилась ли щедрость.
+    fn look(&mut self, queue: usize, now: u64) -> bool {
+        let before = self.now;
+        if queue >= 5 && now >= self.since + 300_000 {
+            self.now = (self.now / 4 * 3).max(self.least);
+            self.since = now;
+        } else if queue >= 3 {
+            self.since = self.since.max(now.saturating_sub(300_000)); // ещё тесно: время покоя считается заново
+        } else if self.now < self.most && now >= self.since + 10_000_000 {
+            self.now = (self.now + 6).min(self.most);
+            self.since = now;
+        }
+        self.lowest = self.lowest.min(self.now);
+        before != self.now
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -82,10 +120,16 @@ struct End {
     /// Номер конца на той стороне.
     theirs: Cell<u8>,
     format: Cell<Format>,
+    /// Меньше разрядов на кадр договор не разрешает.
+    least: Cell<u8>,
     /// Канал со звуком.
     media: RefCell<Option<Rc<Channel>>>,
 }
 impl End {
+    fn settle(&self, (format, least): (Format, u8)) {
+        self.format.set(format);
+        self.least.set(least);
+    }
     fn reset(&self) {
         self.stage.set(Stage::Idle);
         self.media.replace(None);
@@ -120,7 +164,7 @@ struct Talk<'a> {
 
 /// Вести звук, пока есть связь. Связь уже шифруется.
 pub async fn serve(os: Os, device: &Device, link: &Rc<Link>) -> Done {
-    let end = || End { stage: Cell::new(Stage::Idle), theirs: Cell::new(0), format: Cell::new(BEST), media: RefCell::default() };
+    let end = || End { stage: Cell::new(Stage::Idle), theirs: Cell::new(0), format: Cell::new(BEST), least: Cell::new(2), media: RefCell::default() };
     let talk = Talk {
         os,
         device,
@@ -138,7 +182,14 @@ pub async fn serve(os: Os, device: &Device, link: &Rc<Link>) -> Done {
         curious: Cell::new(false),
         patience: Cell::new(after(Duration::from_secs(20))),
     };
-    let done = race(vec![Box::pin(until(|| talk.turn())), Box::pin(talk.begin()), Box::pin(talk.manage()), Box::pin(talk.play())]).await;
+    let done = race(vec![
+        Box::pin(until(|| talk.turn())),
+        Box::pin(talk.begin()),
+        Box::pin(talk.manage()),
+        Box::pin(talk.play()),
+        Box::pin(air::suit(os, link, || talk.sounds())),
+    ])
+    .await;
     done
 }
 impl Drop for Talk<'_> {
@@ -176,8 +227,8 @@ fn choose(able: [u8; 4], end: usize) -> Option<[u8; 4]> {
     let most = able[3].min(if mode >= 4 { 31 } else { POOL });
     (least <= most).then_some([first(able[0], rates)? | mode, first(able[1], &[0x10, 0x20, 0x40, 0x80])? | bands | first(able[1], &[1, 2])?, least, most])
 }
-/// Вид звука, о котором договорились: каждого разряда ровно по одному.
-fn agreed([kind, shape, least, most]: [u8; 4], end: usize) -> Option<Format> {
+/// Вид звука, о котором договорились: каждого разряда ровно по одному. И меньше скольких разрядов на кадр тратить нельзя.
+fn agreed([kind, shape, least, most]: [u8; 4], end: usize) -> Option<(Format, u8)> {
     let one = |half: u8| (half.count_ones() == 1).then(|| half.leading_zeros() as u8 - 4);
     let format = Format {
         rate: one(kind >> 4)?,
@@ -195,7 +246,7 @@ fn agreed([kind, shape, least, most]: [u8; 4], end: usize) -> Option<Format> {
         },
         bitpool: most.min(if kind & 12 != 0 { 31 } else { POOL }).max(least),
     };
-    (least <= most && format.good() && (end == IN || format.bands == 8 && format.rate >= 2)).then_some(format)
+    (least <= most && format.good() && (end == IN || format.bands == 8 && format.rate >= 2)).then_some((format, least))
 }
 
 impl Talk<'_> {
@@ -373,8 +424,7 @@ impl Talk<'_> {
         if let Some(strange) = wish.iter().find(|part| !matches!(part.0, TRANSPORT | CODEC | REPORTS_DELAY)) {
             return Err(vec![strange.0, UNSUITABLE]);
         }
-        let format = sbc_part(&wish).and_then(|kind| agreed(kind, index)).ok_or(vec![CODEC, UNSUITABLE])?;
-        end.format.set(format);
+        end.settle(sbc_part(&wish).and_then(|kind| agreed(kind, index)).ok_or(vec![CODEC, UNSUITABLE])?);
         Ok(())
     }
 
@@ -467,7 +517,7 @@ impl Talk<'_> {
                 _ => return Ok(()),
             }
         } else {
-            end.format.set(agreed(choice, index).ok_or(Fault::Odd)?);
+            end.settle(agreed(choice, index).ok_or(Fault::Odd)?);
         }
         end.theirs.set(theirs);
         end.stage.set(Stage::Agreed);
@@ -599,14 +649,21 @@ impl Talk<'_> {
             }
         }
     }
+    /// Идёт ли музыка — туда или сюда.
+    fn sounds(&self) -> bool {
+        self.ends.iter().any(|end| end.stage.get() == Stage::Playing)
+    }
     /// Слать звук, пока он нужен. `ask` — спросить, нужен ли.
     async fn pour(&self, end: &End, output: &Output, mut ask: bool) {
         let (format, Some(media)) = (end.format.get(), end.media.borrow().clone()) else { return };
         let Ok(media) = self.link.opened(media).await else { return };
         let mut encoder = Box::new(Encoder::new(format));
-        let frames = (media.mtu().saturating_sub(13) / format.size()).clamp(1, 7); // до 20 мс в пакете
-        let (count, rate) = (frames * format.samples(), u64::from(format.hertz()));
-        let mut sound = vec![[0; 2]; count];
+        let mut thrift = Thrift::new(format.bitpool, end.least.get());
+        let frames_of = |format: &Format| (media.mtu().saturating_sub(13) / format.size()).clamp(1, 7); // до 20 мс в пакете
+        let (mut frames, rate) = (frames_of(&format), u64::from(format.hertz()));
+        let mut sound = vec![[0; 2]; frames * format.samples()];
+        // Для журнала: сколько было провалов, когда о них сказали, ждали ли мы эфира, когда начали.
+        let (mut gaps, mut told, mut waited, begun) = (0, 0, false, now());
         let (mut start, mut done, mut order, mut time) = (now(), 0, 0u16, 0u32);
         while (output.wanted() || ask) && end.stage.get() == Stage::Playing && !media.closed() {
             let due = start + done * 1_000_000 / rate;
@@ -615,16 +672,30 @@ impl Talk<'_> {
                 continue;
             }
             let backlog = self.link.backlog();
+            if thrift.look(backlog, now()) {
+                encoder.format.bitpool = thrift.now;
+                frames = frames_of(&encoder.format);
+                sound.resize(frames * format.samples(), [0; 2]);
+            }
             if backlog >= 8 {
+                waited = true;
                 pause(Duration::from_millis(4)).await; // эфир занят: копить пакеты без меры незачем
                 continue;
             }
             if now() > due + 200_000 {
+                gaps += 1;
+                if told == 0 || now() > told + 10_000_000 {
+                    let why = if waited { "the air is busy" } else { "the processor is busy" };
+                    os::warn!("{}: the sound broke off for {} ms, {why}", self.device.name, (now() - due) / 1000);
+                    told = now();
+                }
                 (start, done) = (now(), 0); // догонять поздно: запас у наушников кончился, продолжим с этого места
             }
+            waited = false;
+            let count = sound.len();
             let late = self.late.get() + (backlog * count) as u32 * 1000 / rate as u32;
             if self.os.speaker.pull(output, late, bytes(&mut sound)).is_err() {
-                return;
+                break;
             }
             ask = false;
             // Заголовок RTP: версия, вид, номер пакета, время в отсчётах, номер источника. И сколько в пакете кадров.
@@ -635,6 +706,10 @@ impl Talk<'_> {
             sound.chunks_exact(format.samples()).for_each(|sound| encoder.encode(sound, &mut packet));
             media.send(self.os, self.link, &packet);
             (order, time, done) = (order.wrapping_add(1), time.wrapping_add(count as u32), done + count as u64);
+        }
+        if gaps != 0 || thrift.lowest != thrift.most {
+            let seconds = (now() - begun) / 1_000_000;
+            os::info!("{}: played for {seconds} s, breaks: {gaps}, bits per frame: {} of {}", self.device.name, thrift.lowest, thrift.most);
         }
     }
 

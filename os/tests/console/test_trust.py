@@ -60,7 +60,7 @@ class TrustTest(TlsTest):
         self.assertIn("Secure", self.type("tls shop.org"))
         self.assertIn("  1  Test Root", self.type("trust all"))
         self.serial.type("trust add\r")
-        self.serial.wait("Ctrl-C to cancel.\n")
+        self.serial.wait("Esc to cancel.\n")
         self.serial.type(certificates.pem("own").replace(b"\n", b"\r\n"))
         self.assertIn("  Issued to:   Мой роутер\n", self.serial.wait("Server name or address: "))
         self.type("router.home", "(yes/no): ")
@@ -70,8 +70,8 @@ class TrustTest(TlsTest):
         self.files.files["/evo/note.txt"] = b"hello"
         self.assertIn("This is not a certificate", self.type("trust add /evo/note.txt"))
         self.serial.type("trust add\r")
-        self.serial.wait("Ctrl-C to cancel.\n")
-        self.serial.type("\x03")
+        self.serial.wait("Esc to cancel.\n")
+        self.serial.type("\x1b")
         self.assertIn("Nothing changed", self.serial.wait(PROMPT))
 
     def test_builtin(self) -> None:

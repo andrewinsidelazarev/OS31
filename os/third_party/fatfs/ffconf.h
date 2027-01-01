@@ -10,8 +10,10 @@
 #define FF_FS_MINIMIZE 0
 #define FF_USE_FIND 0
 #ifndef FF_USE_MKFS
-#define FF_USE_MKFS 0       /* форматирование: в службе его нет, есть только в проверке на ПК */
+#define FF_USE_MKFS 1       /* быстрое форматирование существующего раздела */
 #endif
+#define FF_GET_SLICE_START 0x80  /* VDAC4 OS: disk_ioctl возвращает физический LBA начала раздела для BPB */
+#define FF_FORMAT_LEFT 0x81      /* VDAC4 OS: сколько секторов осталось записать при форматировании */
 #define FF_USE_FASTSEEK 1   /* карта файла: переход в любое место без чтения FAT; она же говорит, где файл лежит на диске */
 #define FF_USE_EXPAND 0
 #define FF_USE_CHMOD 1
@@ -50,7 +52,7 @@
 #define FF_NORTC_MDAY 1
 #define FF_NORTC_YEAR 2026
 #define FF_FS_CRTIME 0
-#define FF_FS_NOFSINFO 0
+#define FF_FS_NOFSINFO 1    /* files считает по FAT даже на чистом томе. Подсказку, где искать свободный кластер, оставляем */
 #define FF_FS_LOCK 0        /* кто какой файл открыл, следит fat.cpp: таблица FatFs одна на все диски, а потоки у дисков разные */
 #define FF_FS_REENTRANT 0   /* с томом работает только поток его диска */
 #define FF_FS_TIMEOUT 1000

@@ -3,10 +3,10 @@ about Консоль и журнал ОС по домашней сети
 kind service
 version 0.1.0
 provides serial.net 1.0
-needs net 1.1
+needs net 1.6
 needs update 1.0
 wants journal 1.0
-right net
+right net.home
 right net.listen
 right system.update
 memory 1M

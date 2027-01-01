@@ -259,7 +259,7 @@ impl Known {
             let file = self.files.file(NEW, FILES_FOR_WRITE | FILES_CREATE | FILES_EMPTY)?;
             file.write_at(0, &bytes)?;
             file.close()?;
-            self.files.rename(NEW, FILE)
+            self.files.replace(NEW, FILE)
         };
         if let Err(why) = write() {
             os::warn!("{FILE} was not saved: {why}");

@@ -1,0 +1,8 @@
+name flac
+about FLAC: звук, сжатый без потерь
+kind program
+version 0.1.0
+needs codec.sound 1.0
+memory 4M
+stack 32K
+priority 9

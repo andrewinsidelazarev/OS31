@@ -1,4 +1,4 @@
-"""Служба pictures: каждый вид картинки сверяется с Pillow — той же картинкой, уменьшенной так же."""
+"""Картинки: служба formats и модули форматов. Каждый вид картинки сверяется с Pillow — той же картинкой, уменьшенной так же."""
 import io
 import random
 import struct
@@ -9,6 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "host")]
 
+import formatbench                                                                      # noqa: E402
 import host                                                                             # noqa: E402
 import numpy as np                                                                      # noqa: E402
 from fakes import Files                                                                 # noqa: E402
@@ -53,8 +54,9 @@ def saved(image: Image.Image, kind: str, **how) -> bytes:
 class PicturesTest(unittest.TestCase):
     def setUp(self) -> None:
         host.forget()
-        self.files = Files()
-        self.pictures = Module("pictures")
+        self.files = Files(**formatbench.on_disk(*formatbench.PICTURES))                # модули форматов лежат на диске ОС
+        self.pictures = Module("formats")
+        self.runner = formatbench.Runner(*formatbench.PICTURES)                         # и запускаются, когда понадобятся
         self.app = Client("program", host.PROGRAM, "files")
         self.link = self.app.open("picture")
 
@@ -62,12 +64,16 @@ class PicturesTest(unittest.TestCase):
         self.app.stop()
         self.assertEqual(self.pictures.faults(), 0, host.journal())
         self.pictures.stop()
+        self.assertEqual(self.runner.stop(), 0, host.journal())
         self.files.stop()
 
-    def open(self, data: bytes, size=(0, 0), how: int = INSIDE, under: int = 0) -> np.ndarray:
+    def open(self, data: bytes, size=(0, 0), how: int = INSIDE, under: int = 0, torn: bool | None = False) -> np.ndarray:
+        """torn — файл оборван, и служба об этом говорит; None — неважно."""
         self.files.files["/evo/x"] = data
         ret, _ = self.app.call(self.link, ABI["PICTURE_OPEN"], size[0] | size[1] << 16, how, under, data=b"/evo/x")
         width, height = ret[1] & 0xFFFF, ret[1] >> 16
+        if torn is not None:
+            self.assertEqual(ret[3] >> 1, torn)
         self.source = ret[2] & 0xFFFF, ret[2] >> 16
         stride, rows = (width + 1) // 2 * 4, b""
         while len(rows) < stride * height:
@@ -77,6 +83,14 @@ class PicturesTest(unittest.TestCase):
         self.app.call(self.link, ABI["PICTURE_CLOSE"], ret[0])
         points = np.frombuffer(rows, "<u2").reshape(height, stride // 2)[:, :width].astype(int)
         return np.stack([(points >> 11) * 255 / 31, (points >> 5 & 63) * 255 / 63, (points & 31) * 255 / 31], -1)
+
+    def straight(self, data: bytes, size: tuple, how: int = INSIDE, under: int = 0) -> tuple:
+        """Как программы ОС: место под картинку дано вместе с вызовом, точки приходят прямо в него."""
+        self.files.files["/evo/x"] = data
+        room = (size[0] + 1) // 2 * 4 * size[1]
+        ret, points = self.app.call(self.link, ABI["PICTURE_OPEN"], size[0] | size[1] << 16, how, under, data=b"/evo/x", room=room)
+        self.assertEqual(ret[0], 0)                                                     # хранить и закрывать нечего
+        return ret[1:], points
 
     def refuse(self, name: str, data: bytes, **how) -> None:
         with self.assertRaises(OsError) as caught:
@@ -151,7 +165,7 @@ class PicturesTest(unittest.TestCase):
     def test_cut_off_jpeg(self) -> None:
         for progressive in (False, True):
             data = saved(photo(640, 480), "JPEG", quality=90, progressive=progressive)
-            got = self.open(data[:len(data) // 2], under=0x0000FF)
+            got = self.open(data[:len(data) // 2], under=0x0000FF, torn=True)
             self.assertEqual(got.shape, (480, 640, 3))
             if not progressive:
                 self.assertTrue((got[-20:] == (0, 0, 255)).all())                       # чего не было в файле, закрашено
@@ -183,7 +197,6 @@ class PicturesTest(unittest.TestCase):
 
     def test_png_woven(self) -> None:
         """Чересстрочный: Pillow такие не пишет, собираем сами."""
-        import zlib
         for width, height in ((67, 45), (3, 2), (1, 1), (8, 9)):
             pixels = np.asarray(photo(max(width, 16), max(height, 16)))[:height, :width]
             raw = b""
@@ -191,12 +204,29 @@ class PicturesTest(unittest.TestCase):
                 part = pixels[y0::dy, x0::dx]
                 if part.size:
                     raw += b"".join(b"\0" + row.tobytes() for row in part)
-            chunk = lambda name, data: struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))      # noqa: E731
-            packed = zlib.compress(raw)
-            parts = [packed[i:i + 50] for i in range(0, len(packed), 50)]               # и в нескольких кусках
-            data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 1)) + b"".join(chunk(b"IDAT", p) for p in parts) + chunk(b"IEND", b"")
+            data = self.woven(raw, width, height)
             self.assertEqual(Image.open(io.BytesIO(data)).convert("RGB").tobytes(), pixels.tobytes())
             self.assertLess(np.abs(self.open(data) - pixels).max(), 9)
+
+    def woven(self, raw: bytes, width: int, height: int, step: int = 50) -> bytes:
+        import zlib
+        chunk = lambda name, data: struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))      # noqa: E731
+        packed = zlib.compress(raw, 1)
+        parts = [packed[i:i + step] for i in range(0, len(packed), step)]               # и в нескольких кусках
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 1)) + b"".join(chunk(b"IDAT", p) for p in parts) + chunk(b"IEND", b"")
+
+    def test_png_woven_and_big(self) -> None:
+        """Чересстрочную картинку держат в памяти целиком. Эта не помещается ни вся, ни половинная — показана по первым проходам."""
+        shot = photo(256, 192)
+        whole = np.asarray(shot.resize((8192, 6144), Image.BILINEAR))
+        raw = b""
+        for x0, y0, dx, dy in ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)):
+            part = whole[y0::dy, x0::dx]
+            lines = np.zeros((part.shape[0], part.shape[1] * 3 + 1), np.uint8)
+            lines[:, 1:] = part.reshape(part.shape[0], -1)
+            raw += lines.tobytes()
+        self.like(self.open(self.woven(raw, 8192, 6144, 1 << 20), (512, 384)), shot.resize((512, 384), Image.BILINEAR), 4, 90)
+        self.assertEqual(self.source, (8192, 6144))
 
     def test_png_levels(self) -> None:
         for level in (0, 1, 9):
@@ -217,10 +247,70 @@ class PicturesTest(unittest.TestCase):
         for size in ((1280, 720), (320, 180), (33, 77)):
             self.like(self.open(data, size, COVER), self.shrunk(Image.open(io.BytesIO(data)).convert("RGB"), size), 4, 90)
 
+    def test_webp_alpha_room(self) -> None:
+        """Маска больше кольца истории помещается в 2 МиБ вместе с декодером. Проверяем и саму прозрачность."""
+        def chunk(name: bytes, data: bytes) -> bytes:
+            return name + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)
+
+        # ALPH с горизонтальным фильтром. Без преобразований, кэша и карты групп (три нуля).
+        # Пять однознаковых кодов по 4 бита: зелёный 1, остальные 0. После фильтра получается (x+y+1) mod 256.
+        alpha = b"\x05" + (0x11119 << 3).to_bytes(3, "little")
+        size = (1536, 1536)
+        header = b"\x10\0\0\0" + (size[0] - 1).to_bytes(3, "little") * 2
+        rgb = saved(Image.new("RGB", size, (189, 111, 8)), "WEBP")
+        body = chunk(b"VP8X", header) + chunk(b"ALPH", alpha) + rgb[12:]
+        data = b"RIFF" + struct.pack("<I", len(body) + 4) + b"WEBP" + body
+        self.straight(saved(photo(24, 24), "WEBP"), (24, 24))                          # запустить модуль
+        codec = next(program for program in host.programs() if program.name == "webp")
+        codec.room(2 << 20)
+        want = Image.alpha_composite(Image.new("RGBA", size, (20, 40, 200)), Image.open(io.BytesIO(data)))
+        self.like(self.open(data, (512, 512), under=0x1428C8), self.shrunk(want, (512, 512)), 3)
+
+    def test_webp_alpha_palette_room(self) -> None:
+        """ALPH с палитрой на 1, 2, 4 и 8 бит. У неполного байта в конце строки нет продолжения в следующей."""
+        def chunk(name: bytes, data: bytes) -> bytes:
+            return name + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)
+
+        size = (1533, 801)
+        header = b"\x10\0\0\0" + b"".join((length - 1).to_bytes(3, "little") for length in size)
+        rgb = saved(Image.new("RGB", size, (189, 111, 8)), "WEBP")
+        self.straight(saved(photo(24, 24), "WEBP"), (24, 24))
+        codec = next(program for program in host.programs() if program.name == "webp")
+        codec.room(2 << 20)
+        for used in (2, 4, 16, 256):
+            with self.subTest(colors=used):
+                # Единственная команда палитры прибавляет 73 к зелёному. В строке повторяется байт индексов E4.
+                stream = shift = 0
+                for value, count in [(7, 3), (used - 1, 8), (0, 1), (5 | 73 << 3, 11), (0x1111, 16),
+                                     (0, 3), (5 | 0xE4 << 3, 11), (0x1111, 16)]:
+                    stream |= value << shift
+                    shift += count
+                alpha = b"\x01" + stream.to_bytes((shift + 7) // 8, "little")
+                body = chunk(b"VP8X", header) + chunk(b"ALPH", alpha) + rgb[12:]
+                data = b"RIFF" + struct.pack("<I", len(body) + 4) + b"WEBP" + body
+                want = Image.alpha_composite(Image.new("RGBA", size, (20, 40, 200)), Image.open(io.BytesIO(data)))
+                self.like(self.open(data, (511, 267), under=0x1428C8), self.shrunk(want, (511, 267)), 3)
+
     def test_moving_webp(self) -> None:
         frames = [photo(160, 120), Image.new("RGB", (160, 120), (0, 255, 0))]
         data = saved(frames[0], "WEBP", save_all=True, append_images=frames[1:], duration=100, quality=90)
         self.like(self.open(data), Image.open(io.BytesIO(data)).convert("RGB"), 3)
+
+    def test_webp_small_frame(self) -> None:
+        """Первый кадр меньше самой картинки и стоит не в углу: вокруг него — то, что под картинкой."""
+        shot = photo(40, 30)
+        three = lambda number: struct.pack("<I", number)[:3]                            # noqa: E731
+        chunk = lambda name, data: name + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)      # noqa: E731
+        for how in (dict(quality=95), dict(lossless=True)):
+            with self.subTest(**how):
+                frame = saved(shot, "WEBP", **how)[12:]
+                body = chunk(b"VP8X", b"\x12\0\0\0" + three(99) + three(79)) + chunk(b"ANIM", bytes(6)) \
+                    + chunk(b"ANMF", three(5) + three(10) + three(39) + three(29) + three(100) + b"\0" + frame)
+                data = b"RIFF" + struct.pack("<I", len(body) + 4) + b"WEBP" + body
+                whole = Image.open(io.BytesIO(data)).convert("RGBA")
+                self.assertEqual(whole.size, (100, 80))
+                want = Image.alpha_composite(Image.new("RGBA", whole.size, (20, 40, 200)), whole)
+                self.like(self.open(data, under=0x1428C8), want, 3)
 
     # ---- GIF ----
 
@@ -311,7 +401,7 @@ class PicturesTest(unittest.TestCase):
 
     def test_bmp_cut_off(self) -> None:
         data = saved(photo(100, 80), "BMP")
-        got = self.open(data[:len(data) // 2], under=0x0000FF)
+        got = self.open(data[:len(data) // 2], under=0x0000FF, torn=True)
         self.like(got[-36:], photo(100, 80).crop((0, 44, 100, 80)), 2, 9)               # строки в файле — снизу вверх
         self.assertTrue((got[:36] == (0, 0, 255)).all())
 
@@ -319,8 +409,8 @@ class PicturesTest(unittest.TestCase):
 
     FINE = 8                                    # эталон рисуется крупнее и уменьшается; фигуры у Pillow на точку толще — это восьмая часть настоящей
 
-    def svg(self, body: str, head: str = 'viewBox="0 0 100 100"', size=(200, 200), how: int = INSIDE, under: int = 0xFFFFFF) -> np.ndarray:
-        return self.open(f'<?xml version="1.0"?>\n<!-- рисунок -->\n<svg xmlns="http://www.w3.org/2000/svg" {head}>{body}</svg>'.encode(), size, how, under)
+    def svg(self, body: str, head: str = 'viewBox="0 0 100 100"', size=(200, 200), how: int = INSIDE, under: int = 0xFFFFFF, torn: bool = False) -> np.ndarray:
+        return self.open(f'<?xml version="1.0"?>\n<!-- рисунок -->\n<svg xmlns="http://www.w3.org/2000/svg" {head}>{body}</svg>'.encode(), size, how, under, torn=torn)
 
     def drawn(self, paint, size=(200, 200), color="white") -> Image.Image:
         big = Image.new("RGB", (size[0] * self.FINE, size[1] * self.FINE), color)
@@ -474,7 +564,7 @@ class PicturesTest(unittest.TestCase):
         self.svg("<mask id='a'><rect width='9' height='9' mask='url(#a)'/></mask><rect width='9' height='9' mask='url(#a)'/>")
         self.svg("<clipPath id='a' clip-path='url(#a)'><use href='#b'/><use id='b' href='#b'/></clipPath><rect width='9' height='9' clip-path='url(#a)'/>")
         self.refuse("TOO_BIG", ("<svg xmlns='http://www.w3.org/2000/svg'>" + "<g opacity='.9'>" * 100).encode())
-        self.svg("<g>" * 50000)                                                          # глубже любого стека
+        self.svg("<g>" * 50000, torn=True)                                                          # глубже любого стека
 
     # ---- Размеры и отказы ----
 
@@ -522,12 +612,140 @@ class PicturesTest(unittest.TestCase):
             if chance.random() < 0.2:
                 del data[chance.randrange(len(data)):]
             try:
-                self.open(bytes(data), chance.choice(((0, 0), (64, 48))), chance.choice((INSIDE, COVER)))
+                self.open(bytes(data), chance.choice(((0, 0), (64, 48))), chance.choice((INSIDE, COVER)), torn=None)
                 shown += 1
             except OsError as error:
                 self.assertIn(host.ERRORS[error.status], ("OS_E_BAD_VALUE", "OS_E_TOO_BIG"))
         self.assertGreater(shown, 200)
         self.like(self.open(samples[0]), Image.open(io.BytesIO(samples[0])), 3)
+
+    def test_torn(self) -> None:
+        """Файл оборван. Что успело прочитаться, видно, но программа знает, что это не вся картинка: иначе серую половину примут за рисунок."""
+        small, clear = photo(120, 90), photo(120, 90, "RGBA")
+        samples = {"jpeg": saved(small, "JPEG"), "progressive": saved(small, "JPEG", progressive=True), "png": saved(small, "PNG"), "palette": saved(small.quantize(64), "PNG"),
+                   "gif": saved(small.quantize(64), "GIF"), "bmp": saved(small, "BMP"), "webp": saved(small, "WEBP"), "lossless": saved(small, "WEBP", lossless=True), "clear": saved(clear, "WEBP"),
+                   "svg": SVG.encode()}
+        for name, data in samples.items():
+            for size in ((0, 0), (64, 48)):
+                for part in (100, 95, 60):
+                    with self.subTest(name=name, size=size, part=part):
+                        try:
+                            self.open(data[:len(data) * part // 100], size, torn=part < 100)
+                        except OsError as error:                                        # или честный отказ: показать нечего
+                            self.assertNotEqual((part, host.ERRORS[error.status]), (100, "OS_E_BAD_VALUE"))
+                            self.assertEqual(host.ERRORS[error.status], "OS_E_BAD_VALUE")
+
+    def test_nothing_to_show(self) -> None:
+        """Заголовок цел, а точек нет ни одной: это не картинка, и пустой прямоугольник за неё не выдаём."""
+        small = photo(120, 90)
+        bmp, gif, png = saved(small, "BMP"), saved(small.quantize(64), "GIF", interlace=0), saved(small, "PNG")
+        self.refuse("BAD_VALUE", bmp[:struct.unpack_from("<I", bmp, 10)[0]])
+        self.refuse("BAD_VALUE", gif[:gif.index(b"\x2C", 13 + 3 * 64) + 12])
+        self.refuse("BAD_VALUE", png[:png.index(b"IDAT") + 8])
+
+    def test_huge_drawing(self) -> None:
+        """Рисунок SVG назвал себя больше, чем ОС может сказать о картинке: обе стороны уменьшены поровну, и нарисован он весь."""
+        for box in ('viewBox="0 0 100000 50000"', ""):
+            with self.subTest(box=box):
+                data = f'<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="50000" {box}><rect x="50000" width="50000" height="50000" fill="#f00"/></svg>'.encode()
+                points = self.open(data, (200, 100), under=0x0000FF)
+                self.assertEqual((points.shape[:2], self.source), ((100, 200), (65535, 32768)))
+                self.assertEqual([list(points[50, x].round()) for x in (50, 150)], [[0, 0, 255], [255, 0, 0]])
+
+    def alpha(self, data: bytes, width: int, height: int, bits: int) -> tuple:
+        size = width | height << 16
+        n = width * height
+        total = 2 * n + (n * bits + 7) // 8
+        ret, raw = self.app.call(self.link, ABI["PICTURE_DATA_ALPHA"], size, COVER, 0, bits, data=data, room=total)
+        self.assertEqual(ret[:2], [0, size])
+        self.assertEqual(len(raw), total)
+        rgb = np.frombuffer(raw, "<u2", n).astype(int)
+        colors = np.stack([(rgb >> 11) * 255 / 31, (rgb >> 5 & 63) * 255 / 63, (rgb & 31) * 255 / 31], -1)
+        mask = np.frombuffer(raw[2 * n:], np.uint8)
+        if bits == 4:
+            if n % 2:
+                self.assertEqual(mask[-1] >> 4, 0)
+            mask = np.stack([mask & 15, mask >> 4], -1).flatten()[:n] * 17
+        return ret[3], colors.reshape(height, width, 3), mask.reshape(height, width)
+
+    def test_alpha_planes(self) -> None:
+        """Нечётная строка A4, много полос, две разновидности WebP, отдельная непрозрачность."""
+        image = photo(185, 157, "RGBA")
+        for kind, options in (("PNG", {}), ("WEBP", {"lossless": True}), ("WEBP", {"quality": 92})):
+            data = saved(image, kind, **options)
+            reference = np.asarray(Image.open(io.BytesIO(data)).convert("RGBA")).astype(int)
+            for bits in (4, 8):
+                with self.subTest(kind=kind, options=options, bits=bits):
+                    flags, rgb, a = self.alpha(data, *image.size, bits)
+                    self.assertEqual(flags, 1)
+                    alpha = reference[:, :, 3]
+                    np.testing.assert_array_equal(a, alpha if bits == 8 else (alpha + 8) // 17 * 17)
+                    # Низкая альфа допускает округление цвета, сравниваем видимый результат на чёрном.
+                    error = np.abs(rgb * a[:, :, None] - reference[:, :, :3] * alpha[:, :, None]) / 255
+                    self.assertLess(float(error.mean()), 4)
+
+    def test_alpha_scale(self) -> None:
+        """У полупрозрачного края насыщенный красный не должен потемнеть от усреднения."""
+        image = Image.new("RGBA", (30, 30), (0, 0, 255, 0))
+        ImageDraw.Draw(image).rectangle((0, 0, 14, 29), fill=(255, 0, 0, 255))
+        for data in (saved(image, "PNG"), saved(image, "WEBP", lossless=True)):
+            flags, rgb, mask = self.alpha(data, 9, 9, 8)
+            self.assertEqual(flags, 1)
+            self.assertLessEqual(abs(int(mask[4, 4]) - 128), 1)
+            np.testing.assert_array_equal(rgb[4, 4], [255, 0, 0])
+        flags, _, mask = self.alpha(saved(photo(41, 17), "PNG"), 101, 55, 4)
+        self.assertEqual(flags, 0)
+        self.assertTrue(np.all(mask == 255))
+
+    def test_alpha_compatibility(self) -> None:
+        """При старом протоколе нет второго прохода с ложным успехом. Обычная выдача по-прежнему работает."""
+        data = saved(photo(91, 77), "JPEG")
+        size = 17 | 15 << 16
+        for bits, room, why in ((4, 637, "TOO_BIG"), (1, 765, "BAD_VALUE"), (8, 765, "NO_OPERATION")):
+            with self.assertRaises(OsError) as caught:
+                self.app.call(self.link, ABI["PICTURE_DATA_ALPHA"], size, COVER, 0, bits, data=data, room=room)
+            self.assertEqual(host.ERRORS[caught.exception.status], f"OS_E_{why}")
+        ret, _ = self.app.call(self.link, ABI["PICTURE_DATA"], size, COVER, data=data, room=36 * 15)
+        self.assertEqual(ret[:2], [0, size])
+
+    def test_alpha_memory(self) -> None:
+        """Прямые 1 521 000 байтов в память клиента, когда службе хватает лишь на очередную полосу."""
+        data = saved(Image.new("RGBA", (52, 52), (40, 70, 180, 119)), "WEBP", lossless=True)
+        self.alpha(data, 52, 52, 4)
+        self.pictures.room(self.pictures.memory()[0] + 200_000)
+        flags, _, mask = self.alpha(data, 780, 780, 4)
+        self.assertEqual(flags, 1)
+        self.assertTrue(np.all(mask == 119))
+
+    def test_straight_to_the_program(self) -> None:
+        """Точки прямо в память программы: те же, что по частям, — у обычной картинки, уменьшенной, повёрнутой и прозрачной."""
+        turned = photo(301, 200).getexif()
+        turned[0x0112] = 6
+        shots = {"jpeg": saved(photo(640, 480), "JPEG"), "turned": saved(photo(301, 200), "JPEG", exif=turned), "png": saved(photo(333, 77), "PNG"), "clear": saved(photo(120, 90, "RGBA"), "PNG")}
+        for name, data in shots.items():
+            for size in ((1280, 720), (97, 64)):
+                with self.subTest(name=name, size=size):
+                    ret, points = self.straight(data, size, under=0x204060)
+                    self.files.files["/evo/x"] = data
+                    old, _ = self.app.call(self.link, ABI["PICTURE_OPEN"], size[0] | size[1] << 16, INSIDE, 0x204060, data=b"/evo/x")
+                    self.assertEqual(ret, old[1:])
+                    line, rows = ((ret[0] & 0xFFFF) + 1) // 2 * 4, b""
+                    while len(rows) < line * (ret[0] >> 16):
+                        rows += self.app.call(self.link, ABI["PICTURE_READ"], old[0], len(rows) // line, room=65536)[1]
+                    self.app.call(self.link, ABI["PICTURE_CLOSE"], old[0])
+                    self.assertEqual(points[:len(rows)], rows)
+                    self.assertEqual(ret[2], int(name == "clear"))
+
+    def test_nobody_holds_the_picture(self) -> None:
+        """Пока картинка во весь экран идёт к программе, служба её у себя не держит."""
+        data = saved(photo(1280, 720), "PNG")
+        self.straight(data, (1280, 720))
+        self.pictures.room(self.pictures.memory()[0] + 200_000)                         # картинка — 1,8 МБ, ей тут не поместиться
+        self.straight(data, (1280, 720))
+        with self.assertRaises(OsError):
+            self.app.call(self.link, ABI["PICTURE_OPEN"], data=b"/evo/x")               # прежний способ: готовое хранит служба
+        for _ in range(ABI["PICTURE_LIMIT"] + 2):                                       # и полки под готовое не занимает
+            self.straight(data, (320, 180))
 
     def test_memory_returns(self) -> None:
         data = saved(photo(640, 480), "JPEG")

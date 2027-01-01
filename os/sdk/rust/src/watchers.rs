@@ -1,6 +1,7 @@
 //! Подписчики службы: клиент отдал свой порт и получает в него события, пока не уйдёт.
 use crate::{Error, Request, Result, Sender, abi::OS_KIND_PROGRAM};
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 /// Чьё это место в таблице службы: номер процесса и программа ли это.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,6 +34,8 @@ struct Row {
     client: u32,
     owner: Owner,
     port: Sender,
+    /// Порт закрыт: подписчик завёл себе другой.
+    closed: Cell<bool>,
 }
 #[derive(Default)]
 pub struct Watchers(Vec<Row>);
@@ -43,17 +46,24 @@ impl Watchers {
     /// Подписать порт, который пришёл с вызовом.
     pub fn add(&mut self, request: &mut Request) -> Result {
         let port = request.take_sender().ok_or(Error::BAD_VALUE)?;
+        self.0.retain(|row| !row.closed.get());
         let owner = Owner::of(request);
         if !owner.may_take(self.0.iter().map(|row| row.owner), MOST) {
             return Err(Error::FULL);
         }
-        self.0.push(Row { client: request.client(), owner, port });
+        self.0.push(Row { client: request.client(), owner, port, closed: Cell::new(false) });
         Ok(())
     }
     pub fn tell(&self, code: u32, arg: [u32; 4]) {
         for row in &self.0 {
-            let _ = row.port.post(code, arg); // не читает — его дело
+            if row.port.post(code, arg) == Err(Error::STOPPED) {
+                row.closed.set(true); // а если просто не читает — его дело
+            }
         }
+    }
+    /// Никто не подписан.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
     pub fn gone(&mut self, client: u32) {
         self.0.retain(|row| row.client != client);

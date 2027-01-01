@@ -99,15 +99,17 @@ IdeRead:
 IdeReadData:                            ; A — команда, после которой диск отдаёт 512 байтов
         call IdeCommand
         ret nz
-        ld hl,(IdeDest)
         IFDEF IDE_SUM
+        call IdeNear
+        ld hl,(IdeDest)                 ; ни эта, ни следующая команда признаков не меняют
+        ld de,IDE_SUM_START
+        jr z,.near
         ; Слово данных и сумма: DE — сумма. Порт старшего байта — в запасном BC: менять BC каждый раз
         ; дольше. Обработчик прерывания запасные регистры не трогает.
         exx
         ld bc,(IdePortDataH)
         exx
         ld bc,(IdePortDataL)
-        ld de,IDE_SUM_START
         ld ixl,0                        ; 256 слов
 .word:
         in a,(c)
@@ -124,6 +126,30 @@ IdeReadData:                            ; A — команда, после ко�
         ld d,a
         dec ixl
         jr nz,.word
+        jr .sum
+        ; Порты данных соседние (IdeNear): порт не грузится заново для каждого байта, а сдвигается на единицу, и переход на начало
+        ; цикла — один на четыре слова. INC, DEC и IN перенос суммы не портят.
+.near:
+        ld bc,(IdePortDataL)
+        ld ixl,256/4
+.four:
+        DUP 4
+        in a,(c)                        ; младший байт
+        ld (hl),a
+        inc hl
+        add a,e
+        ld e,a
+        inc c
+        in a,(c)                        ; старший
+        dec c
+        ld (hl),a
+        inc hl
+        adc a,d
+        ld d,a
+        EDUP
+        dec ixl
+        jp nz,.four
+.sum:
         ld hl,(SD_CRC_PTR)              ; сумма — туда же, куда drv_sd.asm кладёт CRC карты
         ld (hl),e
         inc hl
@@ -131,6 +157,7 @@ IdeReadData:                            ; A — команда, после ко�
         inc hl
         ld (SD_CRC_PTR),hl
         ELSE
+        ld hl,(IdeDest)
         ld e,0                          ; 256 слов
 .word:
         ld bc,(IdePortDataL)
@@ -156,7 +183,7 @@ IdeIdentify:
         call IdeWaitReady
         ret nz
         ld a,IDE_IDENTIFY
-        jr IdeReadData
+        jp IdeReadData
         ENDIF
 
 ; Записать сектор: DE:HL — номер, BC — откуда. Выход: A = 0 — диск принял.
@@ -167,7 +194,9 @@ IdeWrite:
         ld a,IDE_WRITE
         call IdeCommand
         ret nz
+        call IdeNear
         ld hl,(IdeDest)
+        jr z,.near
         ld e,0                          ; 256 слов
 .word:
         ld d,(hl)                       ; младший байт — в D, пойдёт вторым
@@ -180,7 +209,82 @@ IdeWrite:
         out (c),d
         dec e
         jr nz,.word
-        jr IdeFinish
+        jp IdeFinish
+        ; Порты данных соседние (IdeNear): вдвое быстрее — порт сдвигается на единицу, а не грузится заново для каждого байта.
+.near:
+        ld bc,(IdePortDataL)
+        ld d,256/4
+.four:
+        DUP 4
+        ld e,(hl)                       ; младший байт пойдёт вторым
+        inc hl
+        ld a,(hl)
+        inc hl
+        inc c                           ; порт старшего байта
+        out (c),a
+        dec c
+        out (c),e                       ; с младшим слово уходит в диск
+        EDUP
+        dec d
+        jp nz,.four
+        jp IdeFinish
+        ENDIF
+
+; Прочитать сектор без суммы: DE:HL — номер, BC — куда. Выход: A = 0 — прочитан. Так агент ОС читает только что записанное: его сверяют
+; целиком, и сумма там лишняя (blk_serve.asm, ServeStore).
+        IFUSED IdeReadPlain
+IdeReadPlain:
+        call IdeSetup
+        ret nz
+        ld a,IDE_READ
+        call IdeCommand
+        ret nz
+        call IdeNear
+        ld hl,(IdeDest)
+        jr z,.near
+        ld e,0                          ; 256 слов
+.word:
+        ld bc,(IdePortDataL)
+        in a,(c)
+        ld (hl),a
+        inc hl
+        ld bc,(IdePortDataH)
+        in a,(c)
+        ld (hl),a
+        inc hl
+        dec e
+        jr nz,.word
+        xor a
+        ret
+.near:
+        ld c,#10                        ; единственная соседняя пара — Nemo #10/#11
+        ld e,256/8
+.eight:
+        DUP 8
+        ; У Nemo, как в DIDENEMO WC, старший байт адреса порта не
+        ; декодируется. INI сдвигает HL, уменьшение B не мешает.
+        ini
+        inc c
+        ini
+        dec c
+        EDUP
+        dec e
+        jp nz,.eight
+        xor a
+        ret
+        ENDIF
+
+; Соседние ли порты данных: старший байт — в порте, который на единицу больше порта младшего. У Nemo так (#10 и #11), у SMUC — нет
+; (#F8BE и #D8BE). Тогда порт можно не грузить из таблицы заново для каждого байта, а сдвигать командами INC C и DEC C: старший байт
+; адреса порта при этом остаётся каким был. Выход: Z — соседние. Портит HL, DE.
+        IFUSED IdeNear
+IdeNear:
+        ld hl,(IdePortDataL)
+        inc hl
+        ld de,(IdePortDataH)
+        or a
+        sbc hl,de
+        ret
         ENDIF
 
 ; Дописать кэш диска: после этого записанное не пропадёт при выключении.

@@ -16,6 +16,8 @@ pub struct App {
     pub image: Vec<u8>,
     pub mark: Mark,
     pub about: About,
+    /// Паспорт: `PROGRAMS_PASSPORT`.
+    pub papers: String,
     /// Размер и время `program.elf`: по ним видно, что прочитанное ещё годится.
     seen: (u64, u32),
 }
@@ -42,8 +44,8 @@ const THEMES: [&str; 7] = ["games", "media", "pictures", "internet", "documents"
 
 impl About {
     /// Право, которого не дают никогда.
-    pub fn never(&self) -> Option<&str> {
-        self.rights.iter().map(String::as_str).find(|right| !POSSIBLE.contains(right))
+    pub fn never(&self, own: bool) -> Option<&str> {
+        self.rights.iter().map(String::as_str).find(|right| !POSSIBLE.contains(right) && !(own && self.name == "checkdisk" && *right == "disk.format"))
     }
     pub fn rights(&self) -> String {
         self.rights.join(" ")
@@ -107,9 +109,9 @@ fn kilobytes(text: &str) -> Option<u32> {
     }
 }
 
-/// Описание из файла ELF: раздел `.osmodule`. Двух таких быть не должно: ядро взяло бы первый. `read` отдаёт кусок файла — из памяти или
+/// Раздел файла ELF: `.osmodule` — описание для ядра, `.osabout` — паспорт. Двух таких быть не должно: ядро взяло бы первый. `read` отдаёт кусок файла — из памяти или
 /// прямо с диска: всю программу ради описания читать незачем. Куски небольшие, сколько бы ни обещал испорченный файл.
-fn description(size: u64, read: &dyn Fn(usize, usize) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+fn section(size: u64, read: &dyn Fn(usize, usize) -> Result<Vec<u8>>, wanted: &[u8], most: usize) -> Result<Option<Vec<u8>>> {
     const HEAD: usize = 52;
     const ENTRY: usize = 40;
     let half = |bytes: &[u8], at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
@@ -124,12 +126,33 @@ fn description(size: u64, read: &dyn Fn(usize, usize) -> Result<Vec<u8>>) -> Res
     let table = piece(table, count * ENTRY, 64 * 1024)?;
     let (entries, _) = table.as_chunks::<ENTRY>();
     let names = piece(word(&entries[names], 16), word(&entries[names], 20), 64 * 1024)?;
-    let named = |entry: &&[u8; ENTRY]| names.get(word(*entry, 0)..).is_some_and(|name| name.split(|&byte| byte == 0).next() == Some(b".osmodule"));
+    let named = |entry: &&[u8; ENTRY]| names.get(word(*entry, 0)..).is_some_and(|name| name.split(|&byte| byte == 0).next() == Some(wanted));
     let mut found = entries.iter().filter(named);
     match (found.next(), found.next()) {
-        (Some(entry), None) => piece(word(entry, 16), word(entry, 20), 4096),
+        (Some(entry), None) => piece(word(entry, 16), word(entry, 20), most).map(Some),
+        (None, _) => Ok(None),
         _ => Err(Error::BAD_MODULE),
     }
+}
+fn description(size: u64, read: &dyn Fn(usize, usize) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+    section(size, read, b".osmodule", 4096)?.ok_or(Error::BAD_MODULE)
+}
+/// Паспорт — рассказ программы о себе (`PROGRAMS_PASSPORT`). Он в своём разделе: ядро незнакомых слов в описании не прощает, и программа с паспортом
+/// в прежних выпусках ОС не запустилась бы. Испорчен или его нет — остаётся то, что есть в описании: на запуск он не влияет.
+fn passport(about: &About, text: Option<Vec<u8>>) -> String {
+    let [_, major, minor, patch] = about.version.to_be_bytes();
+    let mut out = format!("name {}\nversion {major}.{minor}.{patch}\ntheme {}\nabout {}\n", about.name, about.theme, about.text);
+    let text = text.and_then(|text| String::from_utf8(text).ok()).unwrap_or_default();
+    for line in text.lines() {
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        let good =
+            !key.is_empty() && key.len() < 32 && key.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-'));
+        // О том, что уже сказано в описании, паспорт говорить не вправе: показали бы одно, а запустили другое.
+        if good && !matches!(key, "name" | "version" | "theme" | "about") {
+            out += &format!("{key} {}\n", readable(value.trim()));
+        }
+    }
+    out
 }
 
 /// Найти приложение по пути, который назвал клиент.
@@ -142,16 +165,20 @@ pub fn find(files: &Files, path: &str) -> Result<String> {
 }
 
 /// Папка записей приложения — рядом с ним: у /evo/GAMES/Hello.app это /evo/GAMES/data/Hello. Она принадлежит приложению по его месту на
-/// диске, а не по имени, которым оно себя назвало: иначе чужое приложение, назвавшись так же, прочло бы эти записи.
+/// диске, а не по имени, которым оно себя назвало: иначе чужое приложение, назвавшись так же, прочло бы эти записи. У приложений самой ОС
+/// записи не рядом, а в /sys/data: в папке с приложениями обновление ОС оставляет только то, что привезло.
 pub fn data_folder(bundle: &str) -> String {
     let (folder, name) = bundle.rsplit_once('/').unwrap_or(("", bundle));
+    let folder = if format!("{folder}/") == OWN_APPS { "/sys" } else { folder };
     format!("{folder}/data/{}", &name[..name.len() - 4])
 }
+/// Здесь лежат приложения самой ОС.
+pub const OWN_APPS: &str = "/sys/SYSTEM31/APPS/";
 
 fn program(folder: &str) -> String {
     format!("{folder}/program.elf")
 }
-fn read(files: &Files, folder: &str) -> Result<Vec<u8>> {
+pub fn read(files: &Files, folder: &str) -> Result<Vec<u8>> {
     let file = files.file(&program(folder), FILES_FOR_READ)?;
     if file.size() > u64::from(PROGRAMS_FILE_LIMIT) {
         return Err(Error::TOO_BIG);
@@ -173,15 +200,28 @@ pub fn settled(modified: u32) -> bool {
 fn no_program(why: Error) -> Error {
     if matches!(why, Error::NOT_FOUND | Error::BAD_VALUE) { Error::BAD_MODULE } else { why }
 }
+/// Описание и паспорт, без самой программы.
+pub fn papers(files: &Files, bundle: &str) -> Result<String> {
+    with_file(files, bundle, |size, read| Ok(passport(&About::parse(&description(size, read)?)?, section(size, read, b".osabout", 8192).unwrap_or(None))))
+}
+/// То же из программы, которая уже в памяти.
+pub fn papers_of(image: &[u8]) -> Result<String> {
+    let read = |at: usize, length: usize| image.get(at..at + length).map(Vec::from).ok_or(Error::BAD_MODULE);
+    let size = image.len() as u64;
+    Ok(passport(&About::parse(&description(size, &read)?)?, section(size, &read, b".osabout", 8192).unwrap_or(None)))
+}
 /// Одно описание, без самой программы.
 pub fn glance(files: &Files, bundle: &str) -> Result<(About, u32)> {
+    with_file(files, bundle, |size, read| Ok((About::parse(&description(size, read)?)?, size.try_into().unwrap_or(u32::MAX))))
+}
+fn with_file<T>(files: &Files, bundle: &str, work: impl FnOnce(u64, &dyn Fn(usize, usize) -> Result<Vec<u8>>) -> Result<T>) -> Result<T> {
     let file = files.file(&program(bundle), FILES_FOR_READ).map_err(no_program)?;
     let read = |at: usize, length: usize| {
         let mut piece = vec![0; length];
         let got = file.read_at(at as u64, &mut piece)?;
         if got == length { Ok(piece) } else { Err(Error::IO) }
     };
-    Ok((About::parse(&description(file.size(), &read)?)?, file.size().try_into().unwrap_or(u32::MAX)))
+    work(file.size(), &read)
 }
 
 impl App {
@@ -208,7 +248,8 @@ impl App {
         };
         let read = |at: usize, length: usize| image.get(at..at + length).map(Vec::from).ok_or(Error::BAD_MODULE);
         let about = About::parse(&description(image.len() as u64, &read)?)?;
-        Ok(App { bundle, copy, image, mark, about, seen: (info.size, modified) })
+        let papers = papers_of(&image)?;
+        Ok(App { bundle, copy, image, mark, about, papers, seen: (info.size, modified) })
     }
     /// На диске всё ещё то, что прочитано? Время неизвестно или слишком свежее — ответа нет, значит, «нет».
     pub fn is_fresh(&self, files: &Files, bundle: &str) -> bool {

@@ -2,6 +2,7 @@
 
 Окно на экране ОС проверяет tests/screen."""
 import re
+import struct
 import sys
 import threading
 import time
@@ -17,14 +18,15 @@ from host import ABI, Module, Service                                           
 
 PROMPT = "os31>"
 KEYS = {"F1": 58, "\t": 43, "\r": 40, "\b": 42, "up": 82, "down": 81, "left": 80, "right": 79, "pgup": 75, "pgdn": 78, " ": 44, "esc": 41, "win": 227, "menu": 101,
-        "home": 74, "delete": 76, "end": 77, "insert": 73} | {f"f{n}": 57 + n for n in range(1, 13)}
+        "home": 74, "delete": 76, "end": 77, "insert": 73, "shift": 225} | {f"f{n}": 57 + n for n in range(1, 13)}
 WHITE, CYAN, GREEN, RED, YELLOW, BRIGHT = 7, 5, 4, 2, 6, 8
 
 
 class Evo(Service):
     """Служба evo и экран Evo за ней: исполняет шаги приказа TEXT так же, как OS.SPG (evo/z80/os_text.asm)."""
 
-    def __init__(self, session: int = 1, version: int = 2, tang=None, boot: int = 0) -> None:
+    def __init__(self, session: int = 1, version: int = 2, tang=None, boot: int = 0, refuses: int = 0) -> None:
+        self.refuses = refuses                                                          # столько раз не отдаст монитор
         self.tang, self.silent = tang, False                                            # tang — у кого монитор; silent — не отвечает
         self.session, self.version, self.boot, self.watchers = session, version, boot, []    # boot — с чего загрузилась: EVO_SD…
         self.open, self.top, self.orders, self.fail = False, 0, [], 0
@@ -55,6 +57,9 @@ class Evo(Service):
         if request.arg[0] == ABI["EVO_ORDER_SCREEN"]:
             if request.arg[1] != self.session:
                 return ABI["OS_E_IO"], (ABI["EVO_E_SESSION"],), b""
+            if self.refuses and data[0]:
+                self.refuses -= 1
+                return ABI["OS_E_IO"], (ABI["EVO_E_TIMEOUT"],), b""
             if self.tang.monitor and not data[0]:
                 self.tang.reload(1)
             self.tang.monitor, self.handed = bool(data[0]), time.monotonic()
@@ -124,6 +129,7 @@ class Keyboard(Service):
 
     def __init__(self) -> None:
         self.ports, self.watchers, self.buttons, self.language, self.asked = [], [], 0, 0, []
+        self.locks = ABI["INPUT_LIGHT_NUM"]                                              # что включено у клавиатуры: Num Lock
         super().__init__("input", "input", self.answer)
 
     def answer(self, request, data):
@@ -141,6 +147,8 @@ class Keyboard(Service):
             names = [(2, b"en\0English"), (1, b"ru\0Russian")]
             i = request.arg[0]
             return (0, (i, names[i][0]), names[i][1]) if i < 2 else (ABI["OS_E_NOT_FOUND"], (), b"")
+        if request.code == ABI["INPUT_LOCKS"]:                                          # клавиатура номер 1 и что у неё включено
+            return 0, (1, self.locks), b""
         if request.code == ABI["INPUT_WATCH"]:                                          # только о языке и устройствах; права не нужны
             self.watchers.append(request.passed)
             return 0, (), b""
@@ -150,13 +158,18 @@ class Keyboard(Service):
         self.ports.append(request.passed)
         return 0, (), b""
 
+    def lock(self, locks: int) -> None:
+        """Переключили Caps Lock или Num Lock."""
+        self.locks = locks
+        self.tell(ABI["INPUT_EV_LOCKS"], 1, locks)
+
     def speak(self, language: int) -> None:
         """Сменить язык ввода."""
         self.language = language
         self.tell(ABI["INPUT_EV_LANGUAGE"], 0, language)
 
     def tell(self, code: int, *arg) -> None:
-        news = (ABI["INPUT_EV_LANGUAGE"], ABI["INPUT_EV_ATTACHED"], ABI["INPUT_EV_DETACHED"])
+        news = (ABI["INPUT_EV_LANGUAGE"], ABI["INPUT_EV_ATTACHED"], ABI["INPUT_EV_DETACHED"], ABI["INPUT_EV_LOCKS"])
         for port in [*self.ports, *(self.watchers if code in news else ())]:
             while self.post(port, code, *arg) == ABI["OS_E_FULL"]:
                 time.sleep(0.002)                                                       # очередь порта полна: настоящая служба тоже ждёт
@@ -164,6 +177,12 @@ class Keyboard(Service):
     def move(self, dx: int = 0, dy: int = 0, buttons: int | None = None, wheel: int = 0) -> None:
         self.buttons = self.buttons if buttons is None else buttons
         self.tell(ABI["INPUT_EV_MOUSE"], 2, dx & 0xFFFF | (dy & 0xFFFF) << 16, wheel & 0xFFFF | self.buttons << 16, 0)
+
+    def place(self, x: int, y: int, buttons: int = 0, size: tuple = (1280, 720)) -> None:
+        """Мышь, которая называет место сама: сенсорный экран или компьютер из сети."""
+        self.buttons = buttons
+        x, y = (-(-value * 65536 // whole) for value, whole in zip((x, y), size))
+        self.tell(ABI["INPUT_EV_PLACE"], 3, x | y << 16, buttons << 16, 0)
 
     def press(self, key: str, flags: int = 0) -> None:
         code = KEYS.get(key) or (4 + ord(key.lower()) - 97 if key.isascii() and key.isalpha() else 30)
@@ -181,7 +200,8 @@ class TerminalTest(unittest.TestCase):
 
     def start(self, **evo) -> None:
         self.evo, self.keyboard = Evo(**evo), Keyboard()
-        self.parts = [self.evo, self.keyboard, Settings(), Files(), Serial(), Module("terminal"), Module("console")]
+        self.files = Files()
+        self.parts = [self.evo, self.keyboard, Settings(), self.files, Serial(), Module("clipboard"), Module("terminal"), Module("console")]
 
     def tearDown(self) -> None:
         if self.line:
@@ -220,8 +240,73 @@ class TerminalTest(unittest.TestCase):
         for _ in range(2):
             self.keyboard.press("\b")
         self.evo.wait(PROMPT + " journal")
+        other = host.Client("program", host.PROGRAM)
+        link = other.open("clipboard")
+        copied = lambda: other.call(link, ABI["CLIPBOARD_GET"], ABI["CLIPBOARD_TEXT"], room=8192)[1].decode()      # noqa: E731
+        other.call(link, ABI["CLIPBOARD_PUT"], ABI["CLIPBOARD_TEXT"], data=b"before")
         self.keyboard.press("c", ABI["INPUT_CTRL"])
-        self.evo.wait(PROMPT + " journal^C")
+        end = time.monotonic() + 5
+        while PROMPT + " journal" not in copied():
+            self.assertLess(time.monotonic(), end, copied())
+            time.sleep(.02)
+        self.keyboard.type("X")
+        self.evo.wait(PROMPT + " journalX")
+        self.keyboard.press("esc")
+        self.evo.wait(lambda rows: [r for r in rows if r][-1] == PROMPT)
+        # Буфер обмена — общий для программ.
+        other.call(link, ABI["CLIPBOARD_PUT"], ABI["CLIPBOARD_TEXT"], data="memory\n".encode())
+        self.keyboard.press("v", ABI["INPUT_CTRL"])
+        self.evo.wait(PROMPT + " memory")                                               # перевод строки не вставился: команда ждёт Enter
+        for _ in "memory":
+            self.keyboard.press("\b")
+        self.evo.wait(lambda rows: [r for r in rows if r][-1] == PROMPT)
+        self.keyboard.tell(ABI["INPUT_EV_KEY"], 1, ABI["INPUT_KEY_INSERT"] | ABI["INPUT_CTRL"] | ABI["INPUT_PRESSED"], 0, 0)   # Ctrl+Insert — экран в буфер
+        end = time.monotonic() + 5
+        while "journalX" not in copied():
+            self.assertLess(time.monotonic(), end, copied())
+            time.sleep(0.05)
+        other.stop()
+        self.keyboard.type("jurnal")                                                   # пропустили букву: стрелками назад и вставить
+        self.evo.wait(PROMPT + " jurnal")
+        for _ in range(5):
+            self.keyboard.press("left")
+        self.keyboard.type("o")
+        self.evo.wait(PROMPT + " journal")
+        self.keyboard.press("right")
+        self.keyboard.type("X")
+        self.evo.wait(PROMPT + " jouXrnal")
+
+    def test_copy_during_pending_restart(self) -> None:
+        self.start()
+        self.to_console()
+        calls = []
+
+        def guard(request, data):
+            if request.code != ABI["FILES_GUARD"]:
+                return self.files.answer(request, data)
+            calls.append(request.arg[0])
+            return 0, (), struct.pack("<6I24s32s", 14, ABI["FILES_BUSY_SURFACE"], 530, 37, 1, 1, b"checkdisk", b"evo-nemo1")
+
+        self.files.handle = guard
+        self.keyboard.type("reboot\r")
+        self.evo.wait(">")
+        self.keyboard.type("wait\r")
+        waiting = "Waiting. Esc cancels the pending command."
+        self.evo.wait(waiting)
+        other = host.Client("program", host.PROGRAM)
+        self.addCleanup(other.stop)
+        link = other.open("clipboard")
+        other.call(link, ABI["CLIPBOARD_PUT"], ABI["CLIPBOARD_TEXT"], data=b"before")
+        self.keyboard.press("c", ABI["INPUT_CTRL"])
+        end = time.monotonic() + 4
+        while waiting not in other.call(link, ABI["CLIPBOARD_GET"], ABI["CLIPBOARD_TEXT"], room=8192)[1].decode():
+            self.assertLess(time.monotonic(), end)
+            time.sleep(.02)
+        time.sleep(.4)
+        self.assertNotIn("Cancelled.", self.evo.rows())
+        self.keyboard.press("esc")
+        self.evo.wait("Cancelled.")
+        self.assertEqual(set(calls), {ABI["FILES_GUARD_LOOK"]})
 
     def test_cursor(self) -> None:
         self.start()

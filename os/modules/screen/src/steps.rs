@@ -38,6 +38,25 @@ fn advance(font: &Font, number: u16) -> i32 {
 pub fn width(font: &Font, text: &str) -> i32 {
     (text.chars().map(|letter| advance(font, number(letter))).sum::<i32>() + DOT - 1) / DOT
 }
+/// Какое место на самом деле займут буквы, если левый верхний угол строки — `x`, `top`. Цифры, например, ниже верха строки на несколько точек и до её низа не
+/// достают. Считаем по буквам, а не по всей строке: программа рисует под новой надписью фон там, где видела прежнюю, и если место больше самих
+/// букв хоть на точку, то этой точки фон не закроет, и прежняя надпись останется в записи окна навсегда (`record.rs`). Время песни меняется
+/// каждую секунду — за двадцать минут таких надписей набиралась тысяча, каждый шаг перебирал их все, и служба экрана занимала почти целое
+/// ядро (31.12.2026).
+fn place(font: &Font, x: i32, top: i32, text: &str) -> Rect {
+    let (mut pen, base, mut all) = (x * DOT, top + font.ascent, Rect::default());
+    for letter in text.chars() {
+        // Слова таблицы: место в атласе; размер знака — высота и ширина; на сколько его верх выше базовой линии и насколько он правее пера.
+        let [_, size, shift, step] = font.table[usize::from(number(letter))];
+        let half = |word: u32| i32::from(word as i16);
+        let sign = Rect::sized(pen / DOT + half(shift), base - half(shift >> 16), half(size), half(size >> 16));
+        if !sign.empty() {
+            all = if all.empty() { sign } else { all.with(&sign) };
+        }
+        pen += step as i32;
+    }
+    all
+}
 /// Написать строку: `x`, `top` — её левый верхний угол. `font` — номер, `at` — где в памяти Tang лежат буквы.
 pub fn text(to: &mut Commands, font: usize, x: i32, top: i32, text: &str, color: u32) {
     let signs: Vec<u16> = text.chars().map(number).collect();
@@ -113,11 +132,39 @@ pub fn icon_with(to: &mut Commands, icon: Icon, x: i32, y: i32, size: i32, color
 // ---- Шаги ----
 
 pub enum Step<'a> {
-    Fill { place: Rect, color: u32 },
-    Round { place: Rect, color: u32, radius: i32, line: i32, blur: i32 },
-    Text { x: i32, y: i32, font: usize, letters: &'a [u8], color: u32 },
-    Path { x: i32, y: i32, numbers: &'a [u8], holes: bool, color: u32 },
-    Pixels { place: Rect, points: &'a [u8] },
+    Fill {
+        place: Rect,
+        color: u32,
+    },
+    Round {
+        place: Rect,
+        color: u32,
+        radius: i32,
+        line: i32,
+        blur: i32,
+    },
+    Text {
+        x: i32,
+        y: i32,
+        font: usize,
+        letters: &'a [u8],
+        color: u32,
+    },
+    Path {
+        x: i32,
+        y: i32,
+        numbers: &'a [u8],
+        holes: bool,
+        color: u32,
+    },
+    Pixels {
+        place: Rect,
+        points: &'a [u8],
+    },
+    /// Дальше рисовать только здесь; пусто — везде.
+    Clip {
+        place: Rect,
+    },
 }
 
 /// Разобрать весь список. Неверен хоть один шаг — ошибка: рисовать половину незачем. `picture` — размер картинки, если рисуют прямо
@@ -170,6 +217,7 @@ fn one(step: &[u8], picture: Option<(i32, i32)>) -> Option<Step<'_>> {
             }
             Step::Pixels { place, points }
         }
+        SCREEN_CLIP if step.len() == size_of::<screen_clip>() => picture.map(|_| Step::Clip { place })?,
         _ => return None,
     })
 }
@@ -193,11 +241,11 @@ impl Step<'_> {
                 to.round(&place, [radius; 4], line, blur);
                 place.wider(edge, edge, edge, edge)
             }
-            Step::Text { letters: [], .. } => Rect::default(),
+            Step::Text { letters: [], .. } | Step::Clip { .. } => Rect::default(),
             Step::Text { x, y, font, letters, color } => {
                 let (x, y, letters) = (x + dx, y + dy, String::from_utf8_lossy(letters));
                 text(to, font, x, y, &letters, color);
-                Rect::new(x - 2, y, x + width(&FONTS[font], &letters) + 3, y + FONTS[font].line)
+                place(&FONTS[font], x, y, &letters)
             }
             Step::Path { x, y, numbers, holes, color } => {
                 let point = |a: i32, b: i32| ((x + dx) * DOT + a * (DOT / 16), (y + dy) * DOT + b * (DOT / 16));

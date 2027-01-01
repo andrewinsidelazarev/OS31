@@ -1,0 +1,19 @@
+kind sound
+format mp3 MP3
+mime audio/mpeg audio/mp3 audio/mpeg3 audio/x-mpeg audio/x-mp3
+plays live
+names mp3
+trust name
+starts 49 44 33
+or
+starts FF FB
+or
+starts FF FA
+or
+starts FF F3
+or
+starts FF F2
+or
+starts FF E3
+or
+starts FF E2

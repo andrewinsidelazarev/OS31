@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 
-from bench import A, AudioTest, Headphones, Player, SHIFT, advance, begin, fit, side, tone
+from bench import A, AudioTest, Headphones, OsError, Player, SHIFT, advance, begin, fit, side, tone
 
 
 def player_writes(player: Player, data: bytes) -> None:
@@ -71,6 +71,40 @@ class SoundTest(AudioTest):
                 player.stop()
                 for _ in range(8):
                     self.out.pull(480)
+
+    def drink(self, out: Headphones, player: Player) -> int:
+        """Выход забирает кусочек, если он сейчас включён. Ответ — сколько кадров потока прозвучало."""
+        try:
+            out.pull(480)
+        except OsError:
+            pass
+        return player.state()["heard"]
+
+    def test_end_without_waiting(self) -> None:
+        """Программа прислала всё и просто смотрит, сколько прозвучало: счёт доходит до последнего кадра на любой частоте."""
+        for rate in (44100, 48000, 96000, 11025):
+            with self.subTest(rate=rate):
+                player, given = Player(rate=rate, kind="F32", ms=1500), 0
+                for seconds in (0.3, 0.2):                                              # второй кусок — после перерыва
+                    sound = tone(rate, seconds, 500, 0.3, "F32")
+                    player.play(sound)
+                    given += len(sound) // 8
+                    self.wait(lambda: self.drink(self.out, player) == given, "прозвучало всё")
+                    self.assertEqual(self.drink(self.out, player), given)
+                player.stop()
+
+    def test_output_changed_on_the_way(self) -> None:
+        """Посреди песни звук перешёл на выход с другой частотой и обратно: счёт всё равно доходит до конца."""
+        other = Headphones("bt-2", "Вторые", rate=44100)
+        self.person.ask("CHOOSE", self.out.number)
+        player, sound = Player(rate=48000, kind="F32", ms=1500), tone(48000, 1, 500, 0.3, "F32")
+        player.play(sound)
+        self.wait(lambda: self.drink(self.out, player) > 5000, "играет")
+        for out in (other, self.out):
+            before = player.state()["heard"]
+            self.person.ask("CHOOSE", out.number)
+            self.wait(lambda: self.drink(out, player) > before + 5000, "играет на другом")
+        self.wait(lambda: self.drink(self.out, player) == 48000, "прозвучало всё")
 
     def test_no_ghosts(self) -> None:
         """Частота понижается: звуки, которые в новую не помещаются, исчезают, а не возвращаются свистом."""
@@ -253,7 +287,7 @@ class ProgramTest(AudioTest):
         data = tone(44100, 0.6, 1000)
         start = time.perf_counter()
         player.play(data)
-        self.assertEqual(self.person.streams()[0] | dict(process=0, state=0, number=0), dict(number=0, process=0, rate=44100, missed=0, kind=A["S16"], state=0, level=100, program=100, name="player", title="Песня"))
+        self.assertEqual(self.person.streams()[0] | dict(process=0, state=0, number=0), dict(number=0, process=0, rate=44100, missed=0, kind=A["S16"], state=0, level=100, program=100, even=0, name="player", title="Песня"))
         self.assertTrue(self.person.outputs()[0]["current"])
         self.assertEqual(self.person.outputs()[0]["rate"], 44100)
         player.drain()
@@ -321,7 +355,7 @@ class ProgramTest(AudioTest):
         self.refused("BAD_VALUE", good.ask, "LEVEL", good.number, 101)
         good.drain()                                                                    # играть нечего — ответ сразу
         self.assertEqual(good.state(), dict(heard=0, ahead=0, missed=0))
-        for name in ("OUTPUTS", "STREAMS", "CHOOSE", "VOLUME", "PROGRAM", "WATCH", "ATTACH", "DETACH", "PULL", "TURNED"):
+        for name in ("STREAMS", "CHOOSE", "VOLUME", "PROGRAM", "ATTACH", "DETACH", "PULL", "TURNED"):
             self.refused("DENIED", good.ask, name, 1, room=100)
         self.refused("DENIED", self.person.ask, "ATTACH", 1, 4, data=b"x\0x", give=self.person.news)
 
@@ -332,7 +366,7 @@ class ProgramTest(AudioTest):
         self.refused("FULL", greedy.start, 48000)
         [greedy.ask("CLOSE", number) for number in numbers]
         for _ in range(2):
-            self.assertEqual(greedy.start(192000, "F32", 60000)[1] * 8, 262144)
+            self.assertEqual(greedy.start(192000, "F32", 60000)[1] * 8, 524288)
         self.refused("FULL", greedy.start, 8000)
         self.assertEqual(Player("other").size, 9600)
 

@@ -1,0 +1,9 @@
+# Щуп: программа для ПК, которая зовёт ядро «Текстов» и пишет, что получилось. Ею пользуются проверки на Python
+# (папка tests): они сравнивают ответы ядра с FreeType и LibreOffice. На плату щуп не попадает.
+[package]
+name = "probe"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+engine = { path = "../../engine", features = ["told"] }

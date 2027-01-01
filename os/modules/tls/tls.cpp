@@ -97,6 +97,7 @@ bool split(uint8_t* text, uint32_t size, char (&host)[256], uint32_t& body) {
 Answer certificates(const os_request& r) {
   constexpr uint32_t limit = 32 * 1024;   // PEM в полтора раза длиннее DER, а перед ним бывает ещё и описание
   tls_certificate out;
+  if (const int status = trust_ready(); status != OS_OK) return failed(status);
   if (r.code == TLS_LIST) {
     const int status = trust_list(r.arg[0], out);
     return status == OS_OK ? give(r, &out, sizeof out) : failed(status);
@@ -130,7 +131,8 @@ void call(const os_request& r, const uint8_t* input, uint32_t input_size) {
   Answer answer = failed(OS_E_NO_OPERATION);
   bool keep_port = false;
   if (r.code == NET_OPEN) {
-    answer = os_right(r.token, "net") != 1 ? failed(OS_E_DENIED) : r.arg[0] != NET_TCP ? failed(OS_E_BAD_VALUE) : connection_open(r.client, holder_of(r));
+    const int known = trust_ready();
+    answer = os_right(r.token, "net") != 1 ? failed(OS_E_DENIED) : r.arg[0] != NET_TCP ? failed(OS_E_BAD_VALUE) : known != OS_OK ? failed(known) : connection_open(r.client, holder_of(r), r.from);
   } else if (r.code == NET_READY) {
     ms = r.arg[0];
     answer = start_ready(w, r);

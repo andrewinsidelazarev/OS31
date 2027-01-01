@@ -1,7 +1,7 @@
 """Порты линии SPI со стороны Evo и «прошивка» за ними. Общие для всех моделей Evo; взято из проверок VDAC4."""
 from __future__ import annotations
 
-from spi_link_model import STATE_ADDR, EspSide, LinkCore, SlaveHd, SpiPorts
+from spi_link_model import RAW_PART, SD_WINDOW, STATE_ADDR, EspSide, LinkCore, SlaveHd, SpiPorts
 
 def frame(command: int, payload: bytes = b"") -> bytes:
     """Кадр ESP -> Z80: [5A][CMD][LEN_L][LEN_H][DATA][XOR]."""
@@ -18,7 +18,7 @@ def take_frames(stream: bytearray) -> list[tuple[int, bytes]]:
         if stream[0] == 0xA6:
             command = stream[1]
             length = int.from_bytes(stream[2:4], 'little')
-            assert 0 < length <= 8192 + 8
+            assert 0 < length <= (SD_WINDOW if command == 0x4B else RAW_PART) + 8
             if len(stream) < 4+length: break
             frames.append((command,bytes(stream[4:4+length])))
             del stream[:4+length]

@@ -9,6 +9,7 @@ use os::{
     alloc::{string::String, vec, vec::Vec},
     bytes_of_mut,
     input::{Devices, Layout},
+    weather::{Forecast, Weather},
 };
 
 /// Дольше ждать нельзя: оболочка в это время не рисует.
@@ -18,9 +19,16 @@ const PATIENCE: Duration = Duration::from_millis(500);
 pub struct Side {
     /// Метка языка ввода большими буквами: «RU». Пусто — выбирать не из чего: язык один.
     pub language: String,
+    /// Язык ввода большими буквами — всегда, даже когда он один, — и что включено у клавиатуры (`INPUT_LIGHT_…`). Это
+    /// показывают анкеты с паролем: набранное там скрыто точками.
+    pub typing: String,
+    pub locks: u32,
     pub sound: Option<Sound>,
     /// Сколько устройств Bluetooth на связи; `None` — он выключен.
     pub air: Option<u32>,
+    /// Погода: что знает служба `weather`; `None` — службы нет. И названия служб погоды по номерам: от какой прогноз.
+    pub weather: Option<Forecast>,
+    pub sources: Vec<String>,
 }
 #[derive(Clone, PartialEq)]
 pub struct Sound {
@@ -52,6 +60,9 @@ pub struct Sides {
     input: Option<Link<Devices>>,
     audio: Option<Link<Service>>,
     air: Option<Link<Service>>,
+    weather: Option<Link<Weather>>,
+    /// Названия служб погоды: спрашиваем один раз, когда открываем связь.
+    sources: Vec<String>,
 }
 impl Sides {
     /// Сообщение из порта `from` — от одной из этих служб? Тогда на неё пора взглянуть. Перезапустилась — связь откроется заново.
@@ -64,7 +75,7 @@ impl Sides {
             mine
         }
         let gone = matches!(message, Message::Gone(_));
-        heard(&mut self.input, from, gone) || heard(&mut self.audio, from, gone) || heard(&mut self.air, from, gone)
+        heard(&mut self.input, from, gone) || heard(&mut self.audio, from, gone) || heard(&mut self.air, from, gone) || heard(&mut self.weather, from, gone)
     }
     fn devices(&self) -> Option<&Devices> {
         self.input.as_ref().map(|link| &link.service)
@@ -79,6 +90,14 @@ impl Sides {
         if self.air.is_none() {
             self.air = Link::<Service>::open("bluetooth", BLUETOOTH_WATCH);
         }
+        if self.weather.is_none() {
+            self.weather = Link::new(Weather::open(), Weather::watch);
+            self.sources = self.weather.as_ref().map_or(Vec::new(), |link| link.service.sources().iter().map(|one| os::weather::text(&one.title)).collect());
+        }
+        let weather = self.weather.as_ref().map(|link| link.service.now());
+        if matches!(weather, Some(Err(_))) {
+            self.weather = None;
+        }
         let language = self.devices().map(Devices::mark);
         if matches!(language, Some(Err(_))) {
             self.input = None;
@@ -91,16 +110,26 @@ impl Sides {
         if matches!(air, Some(Err(_))) {
             self.air = None;
         }
-        let current = |all: &[audio_output]| all.iter().find(|one| u32::from(one.flags) & AUDIO_CURRENT != 0).or(all.first()).map(heard);
+        // Громкость — у того выхода, который человек слушает: музыка в наушниках, хотя весь остальной звук ОС идёт в ЦАП.
+        let current = |all: &[audio_output]| all.iter().find(|one| u32::from(one.flags) & AUDIO_HEARD != 0).or(all.first()).map(heard);
+        let typing = language.and_then(Result::ok).unwrap_or_default().to_uppercase();
         Side {
-            language: language.and_then(Result::ok).filter(|_| self.languages().len() > 1).unwrap_or_default().to_uppercase(),
+            language: if self.languages().len() > 1 { typing.clone() } else { String::new() },
+            locks: self.devices().and_then(|input| input.locks().ok()).map_or(0, |(_, on)| on),
+            typing,
             sound: sound.and_then(Result::ok).and_then(|all| current(&all)),
             air: air.and_then(Result::ok).filter(|state| state.ret[0] == BLUETOOTH_READY).map(|state| state.ret[2]),
+            weather: weather.and_then(Result::ok),
+            sources: self.sources.clone(),
         }
     }
     /// С кем-то связи нет: стоит попробовать ещё раз.
     pub fn alone(&self) -> bool {
-        self.input.is_none() || self.audio.is_none() || self.air.is_none()
+        self.input.is_none() || self.audio.is_none() || self.air.is_none() || self.weather.is_none()
+    }
+    /// Спросить прогноз сейчас, не дожидаясь часа.
+    pub fn refresh_weather(&self) {
+        let _ = self.weather.as_ref().map(|link| link.service.refresh());
     }
     /// Языки, которые выбрал человек, в его порядке.
     pub fn languages(&self) -> Vec<Layout> {
@@ -115,13 +144,12 @@ impl Sides {
     pub fn next_language(&self) {
         let _ = self.devices().map(Devices::next_language);
     }
-    /// Громкость того, что сейчас играет, и «без звука»; `None` — оставить как есть.
-    pub fn volume(&self, volume: Option<i32>, mute: Option<bool>) {
-        let Some(audio) = &self.audio else { return };
+    /// Громкость того, что сейчас играет, и «без звука»; `None` — оставить как есть. Ответ — сменилась ли.
+    pub fn volume(&self, volume: Option<i32>, mute: Option<bool>) -> bool {
+        let Some(audio) = &self.audio else { return false };
         let arg = [0, volume.map_or(AUDIO_SAME, |volume| volume.clamp(0, 100) as u32), mute.map_or(AUDIO_SAME, u32::from), 0];
-        if let Err(error) = audio.service.call(Call::new(AUDIO_VOLUME).args(arg).timeout(PATIENCE)) {
-            os::warn!("cannot change the volume: {error}");
-        }
+        let done = audio.service.call(Call::new(AUDIO_VOLUME).args(arg).timeout(PATIENCE));
+        done.inspect_err(|error| os::warn!("cannot change the volume: {error}")).is_ok()
     }
 }
 fn outputs(audio: &Service) -> Result<Vec<audio_output>> {

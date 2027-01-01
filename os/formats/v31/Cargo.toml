@@ -1,0 +1,16 @@
+[package]
+name = "v31"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+os = { path = "../../sdk/rust" }
+
+# Обработка пикселей и звука в реальном времени на S31.
+[profile.release.package.v31]
+opt-level = 3
+overflow-checks = false
+[profile.release.package.os]
+opt-level = 3

@@ -1,10 +1,11 @@
 //! Служба zifi: если ОС сменила настройку, которая есть и в `zifi.ini` на карте Evo, она записывает её и туда. Этот файл читают
-//! прошивка ESP32-S3 и программы Evo. Сама ОС его не читает и не создаёт: нет файла — нет и дела.
+//! прошивка ESP32-S3 и программы Evo. Сама ОС его не читает. Загрузочное устройство есть, а файла на нём нет — служба создаёт
+//! его и записывает туда всё, что ОС об этих настройках знает (решение пользователя 28.12.2026).
 //!
-//! Таких настроек три: сеть Wi-Fi, в которую вошли; пояс выбранного города вместе с летним временем; прокси HTTP. Чем их сменили —
+//! Таких настроек четыре: сеть Wi-Fi, в которую вошли; пояс выбранного города вместе с летним временем; прокси HTTP; место для погоды. Чем их сменили —
 //! «Настройками», виджетом или консолью, — службе всё равно: она слушает сами службы.
 //!
-//! Записывается только перемена. Поэтому служба помнит, каким было каждое из трёх, когда о нём позаботились в последний раз, —
+//! В готовый файл записывается только перемена. Поэтому служба помнит, каким было каждое из них, когда о нём позаботились в последний раз, —
 //! тайная настройка `zifi.done`. Впервые увиденное переменой не считается. Карты нет или запись на неё выключена — перемена ждёт.
 #![no_std]
 
@@ -13,7 +14,7 @@ mod ini;
 mod sha256;
 
 use core::time::Duration;
-use ini::{Ini, Refusal};
+use ini::{Ini, Refusal, Secret};
 use os::{
     Call, Error, FOREVER, Message, Port, Result, Service,
     abi::*,
@@ -27,8 +28,16 @@ use os::{
 
 os::program!(main);
 
+/// Загрузочное устройство Evo: карта SD или диск IDE — какой выбран в NVRAM.
 const VOLUME: &str = "evo";
 const PATH: &str = "/evo/zifi/zifi.ini";
+const FOLDER: &str = "/evo/zifi";
+/// Новый файл сначала пишется под этим именем и только целым получает своё: пропадёт питание — половины файла не останется.
+const FRESH: &str = "/evo/zifi/zifi.new";
+/// С чего начинается новый файл. Концы строк — как в Windows и на Evo: по этой строке такими станут и остальные.
+const TITLE: &str = "; ZiFi settings, created by OS31\r\n";
+/// Файла на карте нет: этот след не похож ни на какой настоящий, поэтому в новый файл попадёт всё, что ОС знает.
+const NOWHERE: &str = "?";
 const DONE: &str = "zifi.done";
 /// Прокси, порт которого не назван (так же решает служба net).
 const PROXY_PORT: &str = "3128";
@@ -68,6 +77,8 @@ struct Zifi {
     done: Vec<(String, String)>,
     /// О каждой беде — одна строка в журнале.
     said: String,
+    /// Загрузочное устройство уже видели и знаем, есть ли на нём файл.
+    looked: bool,
 }
 
 impl Zifi {
@@ -115,6 +126,19 @@ impl Zifi {
         let lines: Vec<Line> = vec![(&["proxy_ip", "proxy_host"], value(host), false), (&["proxy_port"], value(port), true)];
         State { name: "proxy", mark: if on { format!("{host}:{port}") } else { "off".into() }, lines: Ok(lines) }
     }
+    /// Место для погоды: название и страна. Координат в этом файле нет — прошивка S3 находит их по названию сама, у того же
+    /// справочника, что и ОС. Места в ОС не выбирали — строки не наши: человек мог вписать их для заставки Wild Commander сам.
+    fn place(&self) -> State {
+        let (city, country) = (self.text("weather.place"), self.text("weather.country"));
+        let mark = format!("{city}/{country}");
+        if city.is_empty() {
+            return State { name: "place", mark: String::new(), lines: Ok(Vec::new()) };
+        }
+        // Страна сужает поиск. Она неизвестна — её строку нужно выключить: с прежней страной новый город не нашёлся бы.
+        let country = Some(country).filter(|country| !country.is_empty());
+        let lines: Vec<Line> = vec![(&["city"], Some(city), false), (&["country"], country, false)];
+        State { name: "place", mark, lines: Ok(lines) }
+    }
     fn say(&mut self, line: String) {
         if !line.is_empty() && line != self.said {
             warn!("zifi.ini: {line}");
@@ -134,33 +158,36 @@ impl Zifi {
             return Err(Later);
         }
         let old = match self.files.info(PATH).and_then(|info| if info.size > ini::LIMIT as u64 { Err(Error::TOO_BIG) } else { self.files.read(PATH) }) {
-            Ok(text) => text,
-            Err(Error::NOT_FOUND) => return Ok(()),
+            Ok(text) => Some(Secret(text)),
+            Err(Error::NOT_FOUND) => None,
             Err(error) => {
                 self.say(format!("not read: {error}"));
                 return Err(Later);
             }
         };
-        let (mut text, mut names) = (old.clone(), Vec::new());
+        let made = old.is_none();
+        let blank = old.unwrap_or_else(|| Secret(TITLE.as_bytes().to_vec()));
+        let (mut text, mut names) = (Secret(blank.to_vec()), Vec::new());
         for State { name, lines, .. } in changes {
-            let mut ini = Ini::new(text.clone());
+            let mut ini = Ini::new(&text);
             let put = |lines: &Vec<Line>| lines.iter().try_for_each(|(keys, value, number)| ini.set(keys, value.as_deref(), *number));
             match lines.as_ref().map_err(|why| *why).and_then(put) {
-                Ok(()) if ini.text() == text => {}
+                Ok(()) if ini.text() == text.as_slice() => {}
                 Ok(()) => {
                     names.push(*name);
-                    text = ini.text().to_vec();
+                    text = Secret(ini.text().to_vec());
                 }
                 Err(Refusal::Size) => warn!("zifi.ini: {name} is not changed: it would be longer than the ESP32-S3 reads"),
                 Err(Refusal::Letters) => warn!("zifi.ini: {name} is not changed: this file has no way to write such a value"),
             }
         }
-        if text != old {
-            if let Err(error) = self.store(&text) {
+        // Файла нет и сказать в нём пока нечего — пустой ни к чему.
+        if *text != *blank {
+            if let Err(error) = if made { self.create(&text) } else { self.store(&text) } {
                 self.say(format!("not written: {error}"));
                 return Err(Later);
             }
-            info!("zifi.ini on the Evo card: {} updated", names.join(", "));
+            info!("zifi.ini on the Evo card: {}{} updated", if made { "created, " } else { "" }, names.join(", "));
         }
         self.said.clear();
         Ok(())
@@ -174,13 +201,46 @@ impl Zifi {
             file.resize(text.len() as u64)?;
         }
         file.close()?;
-        if self.files.read(PATH)? == text { Ok(()) } else { Err(Error::IO) }
+        if Secret(self.files.read(PATH)?).as_slice() == text { Ok(()) } else { Err(Error::IO) }
+    }
+    /// Новый файл, и папка для него, если её нет.
+    fn create(&self, text: &[u8]) -> Result {
+        match self.files.create_folder(FOLDER) {
+            Ok(()) | Err(Error::EXISTS) => {}
+            Err(error) => return Err(error),
+        }
+        let whole = || {
+            let file = self.files.file(FRESH, FILES_FOR_READ | FILES_FOR_WRITE | FILES_CREATE | FILES_EMPTY)?;
+            file.write_at(0, text)?;
+            file.close()?;
+            if Secret(self.files.read(FRESH)?).as_slice() != text {
+                return Err(Error::IO);
+            }
+            self.files.replace(FRESH, PATH)
+        };
+        let done = whole();
+        if done.is_err() {
+            let _ = self.files.remove(FRESH);
+        }
+        done
+    }
+    /// Загрузочное устройство на месте, а файла на нём нет? Тогда ни одна настройка в него ещё не записана, что бы ни говорили
+    /// прежние следы: они о другой карте или о файле, который удалили.
+    fn look(&mut self) {
+        if !self.ready() {
+            return;
+        }
+        self.looked = true;
+        if let Err(Error::NOT_FOUND) = self.files.info(PATH) {
+            self.done = ["wifi", "time", "proxy", "place"].map(|name| (name.into(), NOWHERE.into())).into();
+        }
     }
     /// Сравнить с тем, что было, и записать новое. Ответ — осталось ли что-то ждать.
     fn agree(&mut self) -> bool {
         let before = self.done.clone();
+        self.look();
         let mut changes = Vec::new();
-        for state in [self.network(), self.time(), Some(self.proxy())].into_iter().flatten() {
+        for state in [self.network(), self.time(), Some(self.proxy()), Some(self.place())].into_iter().flatten() {
             match self.done.iter().find(|(name, _)| name == state.name) {
                 None => self.done.push((state.name.into(), state.mark.clone())), // видим впервые
                 Some((_, mark)) if *mark != state.mark => changes.push(state),
@@ -199,18 +259,18 @@ impl Zifi {
             let lines: Vec<String> = self.done.iter().map(|(name, mark)| format!("{name} {mark}")).collect();
             let _ = self.settings.set_secret(DONE, &lines.join("\n"));
         }
-        waits
+        waits || !self.looked
     }
 }
 
 fn main() -> Result {
     let (settings, files) = (Settings::open()?, Files::open()?);
     let (networks, ticks) = (Port::new()?, Port::new()?);
-    let news = News::new(&settings, &["net.proxy.", "clock.zone", "evodisk.write"])?;
+    let news = News::new(&settings, &["net.proxy.", "clock.zone", "weather.", "evodisk.write"])?;
     let (wifi, clock) = (Service::open("wifi").ok(), Clock::open().ok());
     let known = settings.get(DONE).unwrap_or_default();
     let done = known.lines().filter_map(|line| line.split_once(' ')).map(|(name, mark)| (name.into(), mark.into())).collect();
-    let mut it = Zifi { settings, files, wifi, clock, done, said: String::new() };
+    let mut it = Zifi { settings, files, wifi, clock, done, said: String::new(), looked: false };
     let watch_wifi = |it: &Zifi| it.wifi.as_ref().map_or(Ok(()), |wifi| wifi.watch(WIFI_WATCH, &[], &networks));
     let watch_clock = |it: &Zifi| it.clock.as_ref().map_or(Ok(()), |clock| clock.watch(&ticks));
     let _ = (watch_wifi(&it), watch_clock(&it));

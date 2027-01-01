@@ -1,0 +1,18 @@
+interrupt.restart Riavvio di OS31
+interrupt.install Installazione di OS31
+interrupt.back Ripristino della versione precedente di OS31
+interrupt.core Aggiornamento del core Tang
+interrupt.evo Avvio su Evo
+interrupt.wc Avvio di Wild Commander
+interrupt.busy L’operazione in corso verrebbe interrotta
+interrupt.wait Rimanda
+interrupt.stop Interrompi
+interrupt.cancel Annulla
+interrupt.resume Continua
+interrupt.free La risorsa è disponibile
+interrupt.later Azione rimandata
+interrupt.stopping Arresto dell’operazione in corso…
+interrupt.auto L’azione riprenderà appena la risorsa sarà libera.
+interrupt.ask Attendi la fine dell’operazione oppure interrompila.
+interrupt.safe Non è possibile interrompere l’operazione in sicurezza.
+interrupt.count Operazioni attive

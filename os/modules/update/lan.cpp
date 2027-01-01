@@ -12,13 +12,14 @@
 //   компьютер:  install размер sha256 подпись
 //   плата:      send        — подпись верна, можно слать; иначе — error слова
 //   компьютер:  байты файла
-//   плата:      done        — записано и сверено, перезапускаюсь; иначе — error слова
+//   плата:      done        — записано и сверено, перезапускаюсь; иначе — error слова. Ядро для Tang — тем же порядком, только без перезапуска
 //
 // ПОДПИСЬ — HMAC-SHA256 от «VDAC4 OS install\n nonce \n размер \n sha256 \n» с кодом платы вместо ключа. Сам код по сети не
 // ходит. Подслушанная подпись бесполезна: в следующий раз nonce другой, а к этому подойдёт только тот же самый файл.
 #include "lan.hpp"
 #include <cstdio>
 #include <cstdlib>
+#include "files.h"
 #include "install.hpp"
 #include "net.h"
 #include "settings.h"
@@ -85,6 +86,15 @@ bool check_order(char* line, const char* nonce, uint32_t& size, uint8_t sha256[3
   return true;
 }
 
+// Компьютер ещё шлёт файл. Закрыть соединение, не дочитав, — значит оборвать его, и наш ответ с причиной пропал бы по дороге. Поэтому
+// недолго слушаем дальше и выбрасываем: увидит ответ — замолчит и закроет сам.
+void listen_out(uint32_t socket) {
+  static uint8_t waste[4096];
+  const uint32_t start = now_ms();
+  uint32_t ret[4] = {1};
+  while (now_ms() - start < 5000 && ret[0]) if (ask(net, NET_RECEIVE, {socket, 1000}, nullptr, 0, waste, sizeof waste, ret) != OS_OK) return;
+}
+
 void talk(uint32_t socket) {
   uint8_t random[32], sha256[32];
   char nonce[65], line[256];
@@ -100,6 +110,12 @@ void talk(uint32_t socket) {
     return;
   }
   if (!claim(UPDATE_LOADING)) { say(socket, "error another update is in progress\n"); return; }
+  // Что пришлют (ОС или ядро Tang), узнаем из файла. До разрешения передачи не трогаем ни один слот.
+  const int status = protect(FILES_BUSY_UPDATE);
+  if (status != OS_OK) {
+    say(socket, status == OS_E_BUSY ? "error the system is busy, wait for the other operation to finish\n" : "error cannot reserve the system for an update\n");
+    return;
+  }
   say(socket, "send\n");
   struct Stream { uint32_t socket; Source source; } stream = {socket, {}};
   stream.source = {[](void* self, uint8_t* to, uint32_t size) -> int {
@@ -108,14 +124,25 @@ void talk(uint32_t socket) {
     s.source.failure = ask_network(net, NET_RECEIVE, {s.socket, answer_ms}, nullptr, 0, to, size, ret);
     return s.source.failure.good() ? static_cast<int>(ret[0]) : -1;
   }, &stream, {}};
+  net_address from = {};
+  ask(net, NET_ADDRESS, {socket, 1}, nullptr, 0, &from, sizeof from);
+  carry(&from);
   const Result result = install(stream.source, size, sha256);
-  if (result.good()) { say(socket, "done\n"); ask(net, NET_CLOSE, {socket}); restart(); return; }
+  carried(result);
+  if (result.good()) {
+    say(socket, "done\n");
+    if (result.core) { finish(result); return; }
+    ask(net, NET_CLOSE, {socket});
+    restart();
+    return;
+  }
   char why[120], answer[140];
   describe(result, why, sizeof why);
   os_print(OS_LOG_ERROR, "update from the network failed: %s", why);
   snprintf(answer, sizeof answer, "error %s\n", why);
   say(socket, answer);
   finish(result);
+  listen_out(socket);
 }
 
 void tell_about(uint32_t socket) {                // кто-то в сети ищет плату
@@ -178,8 +205,14 @@ void lan_begin() {
 
 int lan_switch(uint32_t what, char code[code_size + 1]) {
   os_lock(&code_lock);
-  bool on = read_code(code), changed = false;
-  int status = OS_OK;
+  // Не прочлась — не значит «выключено»: так и скажем, иначе человек поверил бы, что закрыл дверь, а она открыта.
+  const int known = read_setting(code_key, code, code_size + 1);
+  bool on = known == OS_OK && strlen(code) == code_size, changed = false;
+  int status = known == OS_OK || known == OS_E_NOT_FOUND ? static_cast<int>(OS_OK) : known;
+  if (status < 0 && what != UPDATE_LAN_NEW) {
+    os_unlock(&code_lock);
+    return status;
+  }
   if (what == UPDATE_LAN_NEW || (what == UPDATE_LAN_ON && !on)) {
     static constexpr char letters[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";  // 32 знака без похожих: нет I, O, 0 и 1
     uint8_t random[code_size];

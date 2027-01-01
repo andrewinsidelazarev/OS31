@@ -6,7 +6,7 @@
 """
 import re, sys
 
-FILES = ("os_abi.h", "block.h", "files.h", "settings.h", "evo.h", "evo_spi.h", "input.h", "clock.h", "evo_sound.h", "wc.h", "evorun.h", "link.h", "radio.h", "wifi.h", "hci.h", "bluetooth.h", "net.h", "tls.h", "crypto.h", "release.h", "slots.h", "update.h", "led.h", "light.h", "serial.h", "journal.h", "share.h", "programs.h", "pcm.h", "audio.h", "tang.h", "screen.h", "app.h", "shell.h", "picture.h", "lastlog.h", "nettime.h")  # os_driver.h — только для драйверов, они на C++
+FILES = ("os_abi.h", "block.h", "files.h", "settings.h", "evo.h", "xmem.h", "evo_spi.h", "input.h", "clock.h", "evo_sound.h", "wc.h", "evorun.h", "link.h", "radio.h", "wifi.h", "hci.h", "bluetooth.h", "net.h", "tls.h", "crypto.h", "release.h", "slots.h", "update.h", "led.h", "light.h", "serial.h", "journal.h", "share.h", "programs.h", "pcm.h", "audio.h", "tang.h", "screen.h", "app.h", "shell.h", "picture.h", "lastlog.h", "nettime.h", "clipboard.h", "weather.h", "formats.h", "codec.h", "archive.h", "text.h", "music.h", "library.h", "shelf.h", "inside.h", "thermometer.h", "video.h")  # os_driver.h — только для драйверов, они на C++
 TYPES = {"uint8_t": "u8", "uint16_t": "u16", "int16_t": "i16", "uint32_t": "u32", "int8_t": "i8", "int32_t": "i32", "char": "u8", "const void*": "*const c_void", "void*": "*mut c_void"}
 WIDTHS = {"u8": 1, "i8": 1, "u16": 2, "i16": 2, "u32": 4, "i32": 4}
 KEYWORDS = {"in", "type", "move", "ref", "match", "loop", "box"}

@@ -176,6 +176,26 @@ class DevicesTest(InputTest):
         self.assertEqual(keys(self.l.events()), [(A, True), (B, True)])
         only.stop()
 
+    def test_program_from_a_disk(self) -> None:
+        """Программа с диска с правом input слышит одни джойстики: чужие клавиши, а там бывают и пароли, ей ни к чему. И язык за человека не сменит."""
+        k, m, j, g = (self.attach(kind) for kind in (KEYBOARD, MOUSE, JOYSTICK, GAMEPAD))
+        game = Client("game", host.PROGRAM, "input").placed("/evo/APPS/Game.app")
+        link, port = game.open("input"), game.port()
+        game.call(link, I["LISTEN"], 0, give=port)
+        self.f.press(k, A), self.f.release(k, A)
+        self.f.feed((m, MOUSE, 1, 5, 5, 0), (j, JOYSTICK, 16, 0, 0, 0), (g, GAMEPAD, 1, 1, 0, 0))
+        heard = []
+        while got := game.receive(port, 300):
+            heard.append(event(got[0].code, *got[0].arg))
+        self.assertEqual([one["device"] for one in heard if one["kind"] not in ("attached", "language", "locks")], [j, g])
+        self.f.call(self.f.link, I["DETACH"], m), self.f.call(self.f.link, I["DETACH"], j)
+        self.assertEqual([one["device"] for one in map(lambda got: event(got[0].code, *got[0].arg), iter(lambda: game.receive(port, 300), None)) if one["kind"] == "detached"], [j])
+        with self.assertRaises(OsError) as denied:
+            game.call(link, I["LANGUAGE"], 1, RU)
+        self.assertEqual(denied.exception.status, ABI["OS_E_DENIED"])
+        self.assertIn((A, True), keys(self.l.events()))
+        game.stop()
+
     def test_news_without_keys(self) -> None:
         """Подписка на новости права не требует: в них нет ничего, что человек печатает."""
         news = Listener(name="widget", kind=host.PROGRAM, rights="", watch=True)
@@ -184,8 +204,14 @@ class DevicesTest(InputTest):
         self.f.press(k, L_SHIFT, L_CTRL), self.f.release(k, L_CTRL, L_SHIFT)
         self.f.feed((m, MOUSE, 1, 5, 5, 0))
         self.f.call(self.f.link, I["DETACH"], m)
+        # Первая клавиша: на этой клавиатуре начали печатать — о её Caps Lock и Num Lock узнают те, кто следит (без самих клавиш).
         self.assertEqual([(e["kind"], e["device"], e["value"]) for e in news.events()],
-                         [("attached", k, KEYBOARD), ("attached", m, MOUSE), ("language", k, RU), ("detached", m, MOUSE)])
+                         [("attached", k, KEYBOARD), ("attached", m, MOUSE), ("locks", k, 0), ("language", k, RU), ("detached", m, MOUSE)])
+        self.assertEqual(tuple(news.call(news.link, I["LOCKS"])[0][:2]), (k, 0))
+        self.f.press(k, CAPS), self.f.release(k, CAPS), self.f.press(k, NUM), self.f.release(k, NUM)
+        self.assertEqual([(e["kind"], e["device"], e["value"]) for e in news.events()],
+                         [("locks", k, I["LIGHT_CAPS"]), ("locks", k, I["LIGHT_CAPS"] | I["LIGHT_NUM"])])
+        self.assertEqual(tuple(news.call(news.link, I["LOCKS"])[0][:2]), (k, I["LIGHT_CAPS"] | I["LIGHT_NUM"]))   # спросить может любой
         for code, args in ((I["LISTEN"], ()), (I["LANGUAGE"], (1, RU))):
             with self.assertRaises(OsError) as denied:
                 news.call(news.link, code, *args, give=news.port())
@@ -340,12 +366,19 @@ class RepeatTest(InputTest):
             advance(1000)
             self.assertTrue(self.l.events())
         advance(1600)
-        self.l.events()
+        self.assertEqual(keys(self.l.events())[-1], (A, False))                         # потерявшееся отпускание
         advance(1000)
         self.assertEqual(self.l.events(), [])
+        self.f.press(k, A)                                                              # и следующее нажатие — новое, а не повтор
+        self.assertEqual(keys(self.l.events()), [(A, True)])
 
 
 class SignsTest(InputTest):
+    def every(self) -> None:
+        """Выбрать все языки: поставить можно только выбранный."""
+        self.choose(languages=" ".join(path.stem for path in (host.MODULES / "input/layouts").glob("*.txt")))
+        self.l.call(self.l.link, I["LANGUAGE"], 1, EN), self.l.events()
+
     def test_num_lock(self) -> None:
         one, two = self.attach(KEYBOARD), self.attach(KEYBOARD)
         self.f.press(one, PAD1)
@@ -392,6 +425,7 @@ class SignsTest(InputTest):
 
     def test_space(self) -> None:
         """Пробела в файлах раскладок нет, но печатает он на любом языке — и с Shift, и с Caps Lock."""
+        self.every()
         k = self.attach(KEYBOARD)
         for language in range(9):
             self.l.call(self.l.link, I["LANGUAGE"], 1, language)
@@ -405,6 +439,7 @@ class SignsTest(InputTest):
         self.assertEqual(self.typed(k, 52, SPACE), "´")                                 # ждущий знак — сразу, а не со следующей буквой
 
     def test_caps_lock(self) -> None:
+        self.every()
         k = self.attach(KEYBOARD)
         self.f.press(k, CAPS), self.f.release(k, CAPS)
         self.assertEqual(self.typed(k, A, (L_SHIFT, A), ONE, 47, 56), "Aa1[/")
@@ -417,6 +452,7 @@ class SignsTest(InputTest):
 
     def test_third_sign(self) -> None:
         """Правый Alt даёт третий знак, и программа видит букву, а не команду с Alt."""
+        self.every()
         k = self.attach(KEYBOARD)
         self.l.call(self.l.link, I["LANGUAGE"], 1, IT)
         self.f.press(k, R_ALT, 51)
@@ -430,6 +466,7 @@ class SignsTest(InputTest):
         self.assertEqual(self.last(), ("ò", ALT))
 
     def test_accents(self) -> None:
+        self.every()
         k = self.attach(KEYBOARD)
         self.l.call(self.l.link, I["LANGUAGE"], 1, ES)
         self.assertEqual(self.typed(k, 52, A, 52, (L_SHIFT, E), (L_SHIFT, 52), U, 52, SPACE, 47, A), "áÉü´à")
@@ -443,6 +480,7 @@ class SignsTest(InputTest):
 
     def test_command_uses_the_latin_layout(self) -> None:
         """Ctrl + Z у немцев — там, где у них Z; у русских — где Z английская."""
+        self.every()
         k = self.attach(KEYBOARD)
         self.l.call(self.l.link, I["LANGUAGE"], 1, DE)
         self.assertEqual(self.typed(k, (L_CTRL, Y)), "z")
@@ -480,6 +518,7 @@ class LanguageTest(InputTest):
             seen.append(self.language())
         self.assertEqual(seen, [IT, RU, BE, IT])                                        # незнакомый и повтор пропущены
         self.assertEqual(self.l.call(self.l.link, I["LANGUAGE"], 2, room=8)[1], b"ru")  # следующий — по просьбе программы
+        self.assertEqual(self.l.call(self.l.link, I["LANGUAGE"], 1, EN, room=8)[1], b"it")  # язык не выбран человеком: первый из выбранных
         self.l.events()
         self.choose(languages="en")                                                     # языка, на котором печатали, больше нет
         self.assertEqual([(e["kind"], e["device"], e["value"]) for e in self.l.events()], [("language", 0, EN)])
@@ -546,6 +585,11 @@ class LanguageTest(InputTest):
         text = (host.MODULES / "input/layouts/en.txt").read_text(encoding="utf-8").replace("mark en", "mark dv").replace("English (US)", "Моя").replace("a s d f", "ы s d f")
         text = "\n".join(line for line in text.splitlines() if not line.startswith("#"))
         self.assertLess(len(text.encode()), ABI["SETTINGS_VALUE_SIZE"])
+        self.l.call(self.l.link, I["CHECK"], data=text.encode())
+        for bad in (b"mark x\nname y\nplain\n1 2 3", b"\xff\n", b""):
+            with self.assertRaises(OsError) as refused:
+                self.l.call(self.l.link, I["CHECK"], data=bad)
+            self.assertEqual(refused.exception.status, ABI["OS_E_BAD_VALUE"])
         self.choose(own=text, languages="own en")
         self.assertEqual(self.l.call(self.l.link, I["LAYOUTS"], 9, room=64), ([9, 1, 0, 0], "own\0Моя".encode()))
         k = self.attach(KEYBOARD)

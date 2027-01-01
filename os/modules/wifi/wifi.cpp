@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "os.h"
+#include "stranger.hpp"
 #include "radio.h"
 #include "settings.h"
 #include "waiters.hpp"
@@ -469,6 +470,9 @@ int forget(const os_request& r, const char* input) {
 
 // Возвращает true, если на вызов ответим позже.
 bool serve(const os_request& r, const char* input, int& status, uint32_t ret[4]) {
+  // По именам сетей вокруг узнают, где стоит плата. Программе с диска об этом не говорим; есть ли связь — пожалуйста.
+  const bool outsider = stranger(r) && os_right(r.token, "wifi") != 1;
+  if (outsider && (r.code == WIFI_SCAN || r.code == WIFI_KNOWN)) { status = OS_E_DENIED; return false; }
   switch (r.code) {
     case WIFI_STATE: {
       radio_network here = {};
@@ -477,7 +481,7 @@ bool serve(const os_request& r, const char* input, int& status, uint32_t ret[4])
       ret[0] = state();
       ret[1] = why;
       if (ret[0] == WIFI_JOINED) { ret[2] = info[3]; ret[3] = here.channel; }
-      const char* const name = trial.running ? trial.network.name : current >= 0 ? known[current].name : step == Joined ? here.name : "";
+      const char* const name = outsider ? "" : trial.running ? trial.network.name : current >= 0 ? known[current].name : step == Joined ? here.name : "";
       status = os_store(r.token, 0, name, strlen(name) + 1);
       return false;
     }

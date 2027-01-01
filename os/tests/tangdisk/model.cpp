@@ -1,5 +1,5 @@
 // Карта microSD и мост к ней в ядре Tang — на ПК. По ту сторону линии LINK стоит всё, что есть на плате: регистры и буферы моста
-// (tang/shared/rtl/fb_sdspi.sv) и карта в режиме SPI, байт за байтом. Модель строгая: занятая карта ничего не слышит, суммы сверяет,
+// (tang/shared/rtl/fb_sdspi.sv, а при rings = 1 — новый, tang/rtl/os_sdcard.sv) и карта в режиме SPI, байт за байтом. Модель строгая: занятая карта ничего не слышит, суммы сверяет,
 // посреди серии понимает только «стоп», чужих команд не прощает.
 //
 // Карта — та же, на которой проверен драйвер прошивки ESP32-S3; мост — с адресами ядра ОС.
@@ -50,6 +50,7 @@ struct Card {
   uint32_t wblk = 0, sblk = 0;
   uint8_t wbuf[514] = {}, r2 = 0;
   bool idle = true, app = false, cs = false, streaming = false, ending = false, crc_on = false, native = true;
+  bool quick = false, turning = false;           // двойная скорость: включена; включится, когда карта отдаст ответ на CMD6
   uint64_t busy_until = 0;
   std::vector<uint32_t> written;                 // куда карта записала — по порядку
   std::vector<std::pair<uint32_t, std::vector<uint8_t>>> undo;  // принятое, но не дописанное: без питания оно пропадает
@@ -62,7 +63,7 @@ struct Card {
     q.clear();
     cn = wstate = 0;
     r2 = 0;
-    streaming = ending = app = crc_on = false;
+    streaming = ending = app = crc_on = quick = turning = false;
     busy_until = 0;
     of("dead_at") = -1;
     idle = native = true;
@@ -90,13 +91,13 @@ struct Card {
     if (b >= sectors) { push(0x08); ending = true; return; }
     push_data(at(b), b);
   }
-  void push_register(const uint8_t* d) {
+  void push_register(const uint8_t* d, int size = 16) {
     push(0x00);
     for (int k = 0; k < 4; ++k) push(0xFF);
     push(0xFE);
-    const uint16_t crc = crc16(d, 16);
+    const uint16_t crc = crc16(d, size);
     const bool spoil = of("bad_registers") > 0 && of("divider") < of("slow_enough");
-    for (int k = 0; k < 16; ++k) push(d[k] ^ (spoil && k == 3));
+    for (int k = 0; k < size; ++k) push(d[k] ^ (spoil && k == 3));
     push(crc >> 8);
     push(crc & 0xFF);
   }
@@ -124,6 +125,7 @@ struct Card {
     const uint8_t b = q.front();
     q.pop_front();
     if (ending && q.empty()) { ending = streaming = false; ++of("past_end"); }
+    if (turning && q.empty()) { turning = false; quick = true; }
     return b;
   }
   void command() {
@@ -152,10 +154,22 @@ struct Card {
     const uint32_t block = sdhc ? arg : arg / 512;
     const bool good = block < sectors && (sdhc || arg % 512 == 0);
     switch (index) {
-      case 0: idle = true; native = crc_on = false; acmd41 = 0; push(1); break;
+      case 0: idle = true; native = crc_on = quick = turning = false; acmd41 = 0; push(1); break;
+      case 6: {                                  // двойная скорость: quick_card 0 — карта её не умеет, 2 — умеет, но сейчас занята
+        if (!of("quick_card")) { push(4 | r1); break; }
+        uint8_t state[64] = {0, 100};
+        state[13] = 3;
+        state[17] = 1;
+        state[29] = of("quick_card") == 2 ? 2 : 0;
+        state[16] = (arg & 15) == 1 && of("quick_card") == 1;
+        turning = arg >> 31 && state[16];
+        push_register(state, 64);
+        break;
+      }
       case 59: if (of("no_crc")) { push(4 | r1); break; } crc_on = arg & 1; push(r1); break;
       case 13: push(0); push(r2); r2 = 0; break;
       case 10: {
+        if (of("no_name")) { push(4 | r1); break; }
         uint8_t cid[16] = {0x27, 'P', 'H', 'S', 'D', '1', '6', 'G', 0x30};
         for (int k = 0; k < 4; ++k) cid[9 + k] = uint8_t(of("serial") >> (24 - 8 * k));
         push_register(cid);
@@ -169,7 +183,7 @@ struct Card {
         uint8_t csd[16] = {};
         if (sdhc) {
           const uint32_t c = sectors / 1024 - 1;
-          csd[0] = 0x40; csd[5] = 0x59; csd[7] = c >> 16 & 0x3F; csd[8] = c >> 8 & 0xFF; csd[9] = c & 0xFF;
+          csd[0] = 0x40; csd[4] = of("quick_card") ? 0x5B : 0x1B; csd[5] = 0x59; csd[7] = c >> 16 & 0x3F; csd[8] = c >> 8 & 0xFF; csd[9] = c & 0xFF;
         } else {
           const uint32_t c = sectors / 512 - 1;  // блок 512, множитель 7
           csd[5] = 9; csd[6] = c >> 10 & 3; csd[7] = c >> 2 & 0xFF; csd[8] = (c & 3) << 6; csd[9] = 3; csd[10] = 0x80;
@@ -228,11 +242,23 @@ struct Card {
 struct Bridge {
   uint32_t div = 92, ptr = 0, length = 514, tx[512] = {}, rx[512] = {}, pending = 0;
   bool cs = false, late = false, going = false, seen = false;
-  uint8_t last = 0xFF;
+  uint8_t last = 0xFF, held = 0xFF;
+  uint32_t probe = 0;
   std::chrono::steady_clock::time_point ready;
 
   uint64_t byte_ns() const { return 8ULL * 2 * (div + 1) * 100'000 / 6075; }
-  uint8_t swap(uint8_t b) { card.cs = cs; now_ns += byte_ns(); return card.exchange(b); }
+  uint8_t swap(uint8_t b) {
+    card.cs = cs;
+    now_ns += byte_ns();
+    if (!div && !card.quick && !card.native) ++of("overclocked");  // только что вставленная карта ещё ничего не слушает
+    const uint8_t was = held;
+    held = card.exchange(b);
+    // На двойной скорости ответ карты верно читается не в любой миг; eye — в какие, разрядами. Мимо — всё съезжает на бит.
+    // бит. А карта, которая выдаёт бит от фронта такта, к мигам из next успевает сменить его на следующий.
+    if (div || of("eye") >> probe & 1) return held;
+    if (of("next") >> probe & 1) return uint8_t(held << 1 | (card.q.empty() ? 1 : card.q.front() >> 7));
+    return uint8_t(was << 7 | held >> 1);
+  }
   void store(uint32_t i, uint8_t b) {
     uint32_t& w = rx[(ptr + i / 4) & 511];
     if (i % 4 == 0) w = 0xFFFFFFFF;
@@ -266,6 +292,89 @@ struct Bridge {
   }
 } bridge;
 
+// Кольцо моста: серию из n блоков он ведёт сам. d — сколько закончил с картой, p — сколько забрал или отдал ESP. За один взгляд на счётчики
+// мост делает один блок, при hurry = 0 — всё, что может.
+struct Ring {
+  static constexpr uint32_t place = 129;
+  uint32_t n = 0, d = 0, p = 0, reason = 0, word = 0, tx[3 * place] = {};
+  bool put = false, active = false, stop = false, fault = false, accepted = false, waiting = false;
+  uint8_t last = 0xFF;
+  std::chrono::steady_clock::time_point ready;
+
+  uint32_t shown() const { return uint32_t{accepted} << 31 | fault << 30 | stop << 29 | active << 28 | put << 27 | reason << 24 | n << 16 | p << 8 | d; }
+  void end(uint32_t why) { reason = why; active = false; }
+  void start(uint32_t w) {
+    const uint32_t count = w & 0xFF;
+    if (active || bridge.going || !bridge.cs || !count || (w >> 8 & 0xFF) != (count ^ 0xFF) || w >> 17 != 0x2960) return;
+    *this = {};
+    n = count;
+    put = w >> 16 & 1;
+    active = true;
+  }
+  void take(uint32_t w) {
+    const uint32_t count = w & 0xFF;
+    if (!put && w >> 16 == 0xAC4B && (w >> 8 & 0xFF) == (count ^ 0xFF) && count >= p && count <= d) p = count;
+  }
+  void load(uint32_t at, uint32_t w) {           // слова — строго по порядку, в последнем номер блока
+    if (!put) { ++of("strange"); return; }
+    if (!active || fault || stop) return;        // после пропуска остаток посылки мост не берёт
+    const bool last_word = word % place == place - 1;
+    if (at != word || p - d == 3 || p == n || (last_word && (w & 0xFFFF) != ((p ^ 0xFF) << 8 | p))) { fault = true; return; }
+    tx[word] = w;
+    word = (word + 1) % (3 * place);
+    p += last_word;
+  }
+  bool step() {                                  // один блок; false — ждёт нас или кончил
+    if (!active) return false;
+    if (waiting) {
+      if (std::chrono::steady_clock::now() < ready) return false;
+      waiting = false;
+      now_ns = std::min(card.busy_until, now_ns + 5'000'000'000);
+      if (now_ns < card.busy_until) { end(6); return false; }
+      return programmed();
+    }
+    if (d == n) { end(0); return false; }
+    if (stop || fault) { end(7); return false; }
+    return put ? send() : receive();
+  }
+  bool receive() {
+    if (d - p == 3) return false;
+    uint32_t left = 0xFFFFF;
+    while ((last = bridge.swap(0xFF)) == 0xFF) if (!--left) { end(3); return false; }
+    if (last != 0xFE) { end(1); return false; }
+    uint8_t got[516];
+    for (uint32_t i = 0; i < 514; ++i) got[i] = bridge.swap(0xFF);
+    got[514] = got[515] = 0xFF;
+    for (uint32_t i = 0; i < place; ++i) bridge.rx[d % 3 * place + i] = uint32_t{got[i * 4]} << 24 | got[i * 4 + 1] << 16 | got[i * 4 + 2] << 8 | got[i * 4 + 3];
+    if (crc16(got, 514)) { end(2); return false; }
+    if (++d == n) end(0);
+    return true;
+  }
+  bool send() {
+    if (p == d) return false;
+    accepted = false;
+    bridge.swap(0xFF);
+    bridge.swap(0xFC);
+    const uint32_t* const from = tx + d % 3 * place;
+    for (uint32_t i = 0; i < 514; ++i) bridge.swap(uint8_t(from[i / 4] >> (24 - 8 * (i % 4))));
+    uint32_t left = 8;
+    while ((last = bridge.swap(0xFF)) == 0xFF) if (!--left) { reason = 5; break; }
+    if (left) { accepted = (last & 0x1F) == 5; if (!accepted) reason = 4; }
+    bridge.swap(0xFF);                           // один FF карта вправе выдать и между ответом и «занята»
+    if (now_ns < card.busy_until && of("present")) {
+      const uint64_t ns = std::min<uint64_t>(card.busy_until - now_ns, 5'000'000'000);
+      if (ns > 1'000'000) { waiting = true; ready = std::chrono::steady_clock::now() + std::chrono::nanoseconds(ns); return false; }
+      now_ns = card.busy_until;
+    }
+    return programmed();
+  }
+  bool programmed() {
+    if (!accepted) { end(reason); return false; }
+    if (++d == n) end(0);
+    return true;
+  }
+} ring;
+
 std::mutex lock;
 
 }  // namespace
@@ -276,13 +385,15 @@ API void model_new(uint32_t sectors, int sdhc) {
   std::lock_guard hold(lock);
   card = {};
   bridge = {};
+  ring = {};
   card.sectors = sectors;
   card.sdhc = sdhc;
   card.image.assign(size_t{sectors} * 512, 0);
   now_ns = 0;
   set.clear();
   for (const char* name : {"long_at", "dead_at", "corrupt_block", "corrupt_after", "garble_block", "garble_command", "refuse_block", "lose_order", "lose_data", "hurry", "noise_after", "refuse_link"}) of(name) = -1;
-  of("present") = of("core") = 1;
+  of("present") = of("core") = of("quick_card") = 1;
+  of("eye") = 0b0110;
   of("acmd41") = 2;
   of("serial") = 0x12345678;
 }
@@ -291,7 +402,7 @@ API void model_set(const char* name, int64_t value) { std::lock_guard hold(lock)
 API int64_t model_get(const char* name) { std::lock_guard hold(lock); return of(name); }
 API void model_reboot() { std::lock_guard hold(lock); card.reboot(); }
 // Ядро в Tang загрузили заново: регистры и буферы моста пусты, а карта осталась, где была.
-API void model_reload() { std::lock_guard hold(lock); bridge = {}; }
+API void model_reload() { std::lock_guard hold(lock); bridge = {}; ring = {}; }
 API uint32_t model_written(uint32_t* to, uint32_t room) {
   std::lock_guard hold(lock);
   for (uint32_t i = 0; i < room && i < card.written.size(); ++i) to[i] = card.written[i];
@@ -312,12 +423,17 @@ API int model_read(uint32_t address, uint32_t* out, uint32_t count) {
     if (at == 0) out[i] = 0x56444334;
     else if (at == 1) out[i] = of("core") ? 0x1001000A : 0x01010146;
     else if (!of("core")) out[i] = 0x01000000;   // другое ядро: по этим адресам у него своё
-    else if (at == 0x18) out[i] = 6075u << 16 | bridge.cs << 8 | bridge.div;
+    else if (at == 0x18) out[i] = 6075u << 16 | bridge.probe << 10 | !bridge.div << 9 | bridge.cs << 8 | bridge.div;
     else if (at == 0x19) out[i] = bridge.length << 16 | bridge.ptr;
     else if (at == 0x1A) {
       if (bridge.going && (std::chrono::steady_clock::now() < bridge.ready || (!bridge.seen && !due("hurry")))) { bridge.seen = true; out[i] = 0x5D01u << 16 | bridge.last << 8 | bridge.late << 1 | 1; continue; }
       if (bridge.going) { bridge.going = false; bridge.run(); }
       out[i] = 0x5D01u << 16 | bridge.last << 8 | bridge.late << 1;
+    }
+    else if (at == 0x1D) out[i] = of("rings") ? 0x53440103 : 0;
+    else if (at == 0x1E && of("rings")) {
+      if (due("hurry")) while (ring.step()) {} else ring.step();
+      out[i] = ring.shown();
     }
     else if (at >= 0x800 && at < 0xA00) out[i] = bridge.rx[at - 0x800];
   }
@@ -331,11 +447,24 @@ API int model_write(uint32_t address, const uint32_t* in, uint32_t count) {
   if (due("refuse_link")) return 0;
   if (!of("core")) { ++of("foreign"); return 1; }  // запись в чужое ядро
   const uint32_t first = address / 4;
-  if (first >= 0x800 && first < 0xA00 && due("lose_data")) return 1;
+  if (first >= 0x800 && first < 0xE00 && due("lose_data")) return 1;
   for (uint32_t i = 0; i < count; ++i) {
     const uint32_t at = first + i, w = in[i];
-    if (at >= 0x800 && at < 0xA00) bridge.tx[at - 0x800] = w;
-    else if (at == 0x18) { of("ctrl_busy") += bridge.going; bridge.div = w & 0xFF; bridge.cs = w >> 8 & 1; of("divider") = bridge.div; }
+    if (at >= 0x800 && at < 0xA00) { of("strange") += ring.active; bridge.tx[at - 0x800] = w; }
+    else if (at == 0x18) {
+      of("ctrl_busy") += bridge.going || ring.active;
+      if (due("lose_order")) continue;
+      bridge.div = w & 0xFF;
+      if (!bridge.div && !(of("rings") && w >> 9 & 1)) bridge.div = 1;  // самую большую скорость просят отдельным разрядом
+      bridge.probe = of("rings") ? w >> 10 & 3 : 0;
+      bridge.cs = w >> 8 & 1;
+      of("divider") = bridge.div;
+      of("probe") = bridge.probe;
+    }
+    else if (of("rings") && at >= 0xC00 && at < 0xD83) ring.load(at - 0xC00, w);
+    else if (of("rings") && at == 0x1E) { if (!due("lose_order")) { if (w == 0x53544F50) ring.stop = ring.stop || ring.active; else ring.start(w); } }
+    else if (of("rings") && at == 0x1F) { if (!due("lose_order")) ring.take(w); }
+    else if (ring.active) ++of("strange");       // пока мост ведёт серию, прочих приказов он не слышит
     else if (at == 0x19) { if (!bridge.going && !due("lose_order")) { bridge.ptr = w & 511; bridge.length = w >> 16 & 0x7FF; } }
     else if (at == 0x1A) {
       if (bridge.going || due("lose_order")) continue;

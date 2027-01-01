@@ -22,7 +22,7 @@ pub fn run(all: &'static Shared, dac: Option<&'static Service>) {
     loop {
         let mark = all.bell.load(SeqCst);
         let job = all.desk.lock().job();
-        let wanted = if let Job::Dac(rate) = job { Some(rate) } else { None };
+        let wanted = if let Job::Dac(_, rate) = job { Some(rate) } else { None };
         if playing != wanted
             && let Some(dac) = dac
         {
@@ -42,21 +42,21 @@ pub fn run(all: &'static Shared, dac: Option<&'static Service>) {
             continue;
         }
         match job {
-            Job::Rest | Job::Pulled => {
+            Job::Rest => {
                 due = 0;
                 let _ = os::wait(&all.bell, mark, os::FOREVER);
             }
-            Job::Dac(rate) => {
-                all.desk.lock().mix(&mut sound, None);
+            Job::Dac(place, rate) => {
+                all.desk.lock().mix(place, &mut sound, None);
                 match dac.map(|dac| dac.call(Call::new(PCM_WRITE).send(bytes(&sound)))) {
-                    Some(Ok(done)) => all.desk.lock().heard = os::clock_us() + u64::from(done.ret[0]) * 1_000_000 / u64::from(rate),
+                    Some(Ok(done)) => all.desk.lock().told(place, os::clock_us() + u64::from(done.ret[0]) * 1_000_000 / u64::from(rate)),
                     Some(Err(why)) => broken(all, why),
                     None => broken(all, Error::ABSENT),
                 }
             }
             Job::Nowhere(rate) => {
                 sound.resize(240, [0; 2]);
-                all.desk.lock().mix(&mut sound, None);
+                all.desk.lock().mix(0, &mut sound, None);
                 let now = os::clock_us();
                 due = if due + 100_000 < now { now } else { due } + 240 * 1_000_000 / u64::from(rate);
                 if due > now {

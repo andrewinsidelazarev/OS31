@@ -1,0 +1,5 @@
+kind video
+format mjpeg AVI · Motion JPEG
+mime video/x-msvideo video/avi
+names avi
+starts 52 49 46 46 ?? ?? ?? ?? 41 56 49 20

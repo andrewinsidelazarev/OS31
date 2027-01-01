@@ -10,9 +10,10 @@
 // ЗАПИСЬ НЕ УДАЛАСЬ. FatFs продолжала бы держать у себя недописанный сектор и отвергала бы всё остальное. Поэтому том
 // закрывается, как при смене носителя, только файлы отвечают OS_E_IO, и открывается заново.
 //
-// СВОБОДНОЕ МЕСТО. Готовое число бывает только у FAT32, и то если том закрыли как следует. Иначе надо пройти всю таблицу FAT, а у exFAT —
+// СВОБОДНОЕ МЕСТО. Даже на чистом FAT32 счётчик FSInfo может отставать. Один раз проходим таблицу FAT, а у exFAT —
 // карту занятости: на большой карте это мегабайты. Счёт идёт порциями по 32 КБ, между ними диск работает для других. Что они за это
 // время заняли или освободили в уже пройденной части, поправляет сама FatFs (count_next и count_free в FATFS — наша добавка).
+// До конца счёта первая запись оставляет в FSInfo «неизвестно». Уточняем число в простое или по FILES_FLUSH.
 //
 // ПАПКИ И ТАБЛИЦЫ FatFs читает по одному сектору. Чтобы это не доходило до диска, между ними стоит кэш — cache.hpp.
 #pragma once
@@ -25,13 +26,14 @@ namespace files {
 
 class FatDisk : public Store {
  public:
-  FatDisk(const char* name, uint32_t id, uint32_t owner, Holder holder, int port, bool later) : Store(name, id, owner, holder), disk_(port), cache_(disk_, holder), later_(later) {}
+  FatDisk(const char* name, uint32_t id, uint32_t owner, Holder holder, int port, bool later) : Store(name, id, owner, holder, true), disk_(port), cache_(disk_, holder), later_(later) {}
 
  private:
   struct Volume {
     FATFS fs;
     int number;            // номер тома в FatFs
     uint32_t start;        // первый блок на диске
+    uint32_t count;        // граница раздела, даже если BPB сообщает другую длину
   };
   struct FatFile : File {
     FIL fil;
@@ -54,6 +56,23 @@ class FatDisk : public Store {
   int where(const Job& job, File& file, uint32_t ret[4]) override;
   int with_path(const Job& job, uint32_t ret[4], bool& more) override;
   void settle() override;
+  friend class Audit;
+  int audit(const Job& job, uint32_t* ret) override;
+  void run_audit() override;
+  files_audit report_ = {};
+  uint32_t audit_part_ = 0, audit_owner_ = 0, audit_token_ = 0;
+  bool cancel_audit_ = false;
+  struct FormatPlan {
+    uint32_t ticket, owner, part, since, writes, system;
+    uint32_t start, count, type_offset;
+    char label[12];
+    uint8_t mbr[72], boot[120];  // подпись диска и таблица разделов, заголовок тома
+  } plan_ = {};
+  int prepare_format(const Job& job, uint32_t* ret);
+  int format_layout(const Volume& v, FormatPlan& plan);
+  int run_format(Volume& v);
+  int update_type();
+  static void formatting(void* context, uint32_t sector);
   uint32_t idle() override;
 
   // Носитель и тома
@@ -77,6 +96,7 @@ class FatDisk : public Store {
   bool into_itself(Volume& v, const char* folder, const char* to);
   int save_all();
   int count_free(Volume& v, bool& more);
+  int finish_count(Volume& v, bool& more);
 
   void place_of(const FIL& fil, uint32_t place[2]) const;
   FatFile* same(const Volume& v, const uint32_t place[2]) const;

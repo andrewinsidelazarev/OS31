@@ -1,0 +1,8 @@
+name gif
+about Формат GIF: первый кадр
+kind program
+version 0.1.0
+needs codec.picture 1.2
+memory 24M
+stack 32K
+priority 3

@@ -7,6 +7,7 @@
 volatile LONG64 pages_bytes = 0, pages_limit = 0, pages_calls = 0;
 __declspec(dllexport) void* heap_take(size_t bytes) { return heap_malloc(bytes); }
 __declspec(dllexport) void heap_give(void* memory) { heap_free(memory); }
+__declspec(dllexport) void* heap_resize(void* memory, size_t bytes) { return heap_realloc(memory, bytes); }
 __declspec(dllexport) size_t heap_empty(void) { return empty_bytes; }
 
 struct work { uint32_t seed, steps; int errors; };

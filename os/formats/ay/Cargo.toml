@@ -1,0 +1,21 @@
+[package]
+name = "ay"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+os = { path = "../../sdk/rust" }
+
+# Скачки уровня AY и операторы FM считаются сотни тысяч раз в секунду: здесь важнее скорость, чем размер. Переполнения ловят
+# проверки на ПК, где они включены.
+[profile.release.package.ay]
+opt-level = 3
+overflow-checks = false
+
+# Чтение байтов файла и круг игры лежат в библиотеке os (os::codec), а работают они над каждым байтом:
+# им нужна та же быстрая сборка. Без этой строки они собрались бы «на размер» и с проверками переполнения.
+[profile.release.package.os]
+opt-level = 3
+overflow-checks = false

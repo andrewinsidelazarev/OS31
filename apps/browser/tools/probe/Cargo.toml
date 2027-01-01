@@ -1,0 +1,25 @@
+# Открыть страницу на ПК: скрипты, дерево, картинка.
+[package]
+name = "probe"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+js = { path = "../../js" }
+web = { path = "../../web" }
+
+[features]
+tally = ["js/tally"]
+
+[profile.release]
+debug = 1
+codegen-units = 64
+
+
+# Быстрая сборка для проверок правильности, а не скорости.
+[profile.quick]
+inherits = "release"
+opt-level = 1
+debug = 0
+codegen-units = 256
+incremental = true

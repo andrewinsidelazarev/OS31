@@ -138,7 +138,7 @@ module os_scan #(
     input  wire [7:0]  pl_opac,        // прозрачность слоя (255 — непрозрачный)
     input  wire [20:0] pl_start,       // слово с первой видимой точкой первой видимой строки
     input  wire        pl_sub,         // RGB565: эта точка — в старшей половине слова
-    input  wire [11:0] pl_stride,      // шаг строки, слов (кратен 8)
+    input  wire [31:0] pl_stride,      // шаг строки в словах и размер источника видео (PLANE)
     input  wire [10:0] pl_dx,          // место в рабочей области: первая точка
     input  wire [9:0]  pl_dy,          //   первая строка
     input  wire [10:0] pl_w,           // точек в строке
@@ -365,7 +365,10 @@ module os_scan #(
     wire [11:0] pw_u   = pl_fmt ? {9'd0, pl_start[2:0]} + {1'b0, pl_w}
                                 : {8'd0, pl_start[2:0], pl_sub} + {1'b0, pl_w};
     wire [11:0] pw_u7  = pw_u + (pl_fmt ? 12'd7 : 12'd15);
-    wire [6:0]  pw_npk = pl_fmt ? pw_u7[9:3] : pw_u7[10:4];
+    // У видео в буфер подкачивается строка исходной ширины. Шаг у неё точно равен
+    // числу пакетов по 16 точек с дополнением. Отдельная память кадра не нужна.
+    wire        pw_zoom = pl_k == 3'd1 && pl_stride[0] && !pl_fmt;
+    wire [6:0]  pw_npk = pw_zoom ? pl_stride[9:3] : pl_fmt ? pw_u7[9:3] : pw_u7[10:4];
     wire        pw_on  = pl_on && pl_w != '0 && pl_h != '0;
     wire [8:0]  pw_op  = {1'b0, pl_opac} + {8'd0, pl_opac[7]};           // o′
     // для домена точек (общие на все слои — пишутся в регистры слоя pl_k)
@@ -378,8 +381,33 @@ module os_scan #(
     always_ff @(posedge clk or negedge rst_n)
         if (!rst_n)                          f_on        <= '0;
         else if (pl_we && pl_k < 3'(NL))    f_on[pl_k]  <= pw_on;
-    always_ff @(posedge clk) if (sst == S_LY && ly_vis)
-        frow[fk] <= ly_pk + {9'd0, q_sd};
+    // PLANE меняет параметры в гашении. До начала следующего кадра они успевают
+    // установиться в домене точек, как c_xs и c_xe. Две независимые дроби, без DSP.
+    reg         zoom;
+    reg [9:0]   video_w, video_h;
+    reg [11:0]  video_dx;           // ширина источника минус ширина на экране
+    reg [10:0]  video_dy;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            zoom <= 1'b0; video_w <= '0; video_h <= '0; video_dx <= '0; video_dy <= '0;
+        end else if (pl_we && pl_k == 3'd1) begin
+            zoom <= pw_zoom && pl_on;
+            video_w <= pl_stride[21:12];
+            video_h <= pl_stride[31:22];
+            video_dx <= {2'b0, pl_stride[21:12]} - {1'b0, pl_w};
+            video_dy <= {1'b0, pl_stride[31:22]} - {1'b0, pl_h};
+        end
+    end
+    // Строка y берётся из floor(y * video_h / pl_h). В обоих случаях пишем
+    // в половину буфера, соответствующую чётности выходной строки.
+    reg [10:0] y_error;
+    wire [10:0] ey = lw == q_dy ? video_dy : y_error;
+    wire repeat_line = fk == 3'd1 && zoom && ey[10];
+    always_ff @(posedge clk) if (sst == S_LY && ly_vis) begin
+        frow[fk] <= ly_pk + (repeat_line ? 18'd0 : {9'd0, q_sd});
+        if (fk == 3'd1)
+            y_error <= ey + (ey[10] ? {1'b0, video_h} : video_dy);
+    end
 
     // размер куска запроса: не больше 64 слов, не через границу строки SDRAM (256 слов)
     wire [8:0]  to_row = 9'd256 - {1'b0, m_addr[7:0]};
@@ -576,7 +604,26 @@ module os_scan #(
         end else begin : g_pxn
             assign pxj = pxs[11*(2*j-1) +: 11];
         end
-        wire [10:0] pp = pxj - c_x0;              // полуточка (RGB565) или точка (ARGB8888) буфера
+        wire [10:0] natural_x = pxj - c_x0;
+        wire [10:0] pp;                          // полуточка (RGB565) или точка (ARGB8888) буфера
+        if (j == 1) begin : g_video
+            // pxs[10:0] опережает pxj на один такт. Начинаем с нулевой точки
+            // в каждой строке, включая слой, стоящий у левой границы экрана.
+            reg [9:0] sx;
+            reg [11:0] x_error;
+            always_ff @(posedge pixel_clk) begin
+                if (pxs[10:0] == c_xs) begin
+                    sx <= '0;
+                    x_error <= video_dx;
+                end else begin
+                    if (!x_error[11]) sx <= sx + 10'd1;
+                    x_error <= x_error + (x_error[11] ? {2'd0, video_w} : video_dx);
+                end
+            end
+            assign pp = zoom ? {1'b0, sx} : natural_x;
+        end else begin : g_no_video
+            assign pp = natural_x;
+        end
 
         reg  [AW-1:0] ra;
         reg           in1, o1, in2, o2;

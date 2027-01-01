@@ -12,6 +12,13 @@ uint32_t last_number = static_cast<uint32_t>(os_clock_us());
 uint64_t place(const os_request& r) { return static_cast<uint64_t>(r.arg[2]) << 32 | r.arg[1]; }
 template <class A, class B> uint32_t least(A a, B b) { return static_cast<uint32_t>(static_cast<uint64_t>(a) < b ? a : b); }
 
+FileUser user_of(const os_request& r) {
+  FileUser user = {};
+  user.process = r.process;
+  strncpy(user.name, r.from, sizeof user.name - 1);
+  return user;
+}
+
 }  // namespace
 
 bool Listing::add(const char* name, uint32_t type, uint64_t bytes, uint32_t modified) {
@@ -31,7 +38,7 @@ bool Listing::add(const char* name, uint32_t type, uint64_t bytes, uint32_t modi
 
 // ---- Со стороны главного потока ----
 
-Store::Store(const char* name, uint32_t id, uint32_t owner, Holder holder) : id(id), owner(owner), holder(holder) {
+Store::Store(const char* name, uint32_t id, uint32_t owner, Holder holder, bool physical) : id(id), owner(owner), holder(holder), physical(physical) {
   strncpy(name_, name, sizeof name_ - 1);
   name_[sizeof name_ - 1] = 0;
   memset(views_, 0, sizeof views_);
@@ -79,7 +86,12 @@ bool Store::post(Job* job) {
   return true;
 }
 void Store::post_leave(uint32_t client) {          // без очереди: файл, который он писал, может быть уже нужен другому
-  Job* const job = static_cast<Job*>(calloc(1, sizeof(Job)));
+  Job* job = static_cast<Job*>(calloc(1, sizeof(Job)));
+  // Не хватило памяти — подождём, её скоро кто-нибудь вернёт. Забыть об уходе нельзя: файлы ушедшего остались бы заняты навсегда.
+  for (int i = 0; !job && i < 200; ++i) {
+    env::sleep(10);
+    job = static_cast<Job*>(calloc(1, sizeof(Job)));
+  }
   if (!job) return;
   job->request.code = OS_CODE_DISCONNECT;
   job->request.client = client;
@@ -156,6 +168,7 @@ void Store::run() {
 }
 
 bool Store::finish(Job* job, int status, const uint32_t ret[4]) {
+  end_activity(job->activity);
   bool answered_client = true;
   if (job->request.token) {
     answered_client = os_reply(job->request.token, status, ret, nullptr, 0) == OS_OK;
@@ -165,8 +178,76 @@ bool Store::finish(Job* job, int status, const uint32_t ret[4]) {
   return answered_client;
 }
 
+// У диска один поток на все разделы. Только этот поток видит открытые файлы и отчёт
+// текущей проверки. По завершении проверки её отчёт доступен владельцу, но диск уже свободен.
+int Store::busy_info(const Job& job, const files_audit* active) const {
+  if (job.part >= view_count_) return OS_E_NOT_FOUND;
+  files_busy info = {};
+  const FileUser* user;
+  if (active) {
+    user = &auditor_;
+    const uint32_t flags = active->flags;
+    info.operation = flags & FILES_AUDIT_FORMAT ? FILES_BUSY_FORMAT :
+                     flags & FILES_AUDIT_SURFACE ? FILES_BUSY_SURFACE :
+                     flags & FILES_AUDIT_REPAIR ? FILES_BUSY_REPAIR : FILES_BUSY_CHECK;
+    info.permille = active->permille;
+  } else {
+    if (job.request.arg[0] != FILES_BUSY_INCLUDE_OPEN || !files_) return OS_E_NOT_FOUND;
+    user = &files_->opened_by;
+    info.operation = files_->how & FILES_FOR_WRITE ? FILES_BUSY_WRITE : FILES_BUSY_READ;
+  }
+  info.process = user->process;
+  memcpy(info.name, user->name, sizeof info.name);
+  const int sent = os_store(job.request.token, 0, &info, sizeof info);
+  return sent < 0 ? sent : static_cast<int>(OS_OK);
+}
+
+// Поток диска занят проверкой, открытых файлов на нём нет. Обслуживаем опрос и отмену
+// между порциями чтения, не ставим SMB, FTP и приложения в очередь на часы.
+bool Store::audit_events(uint32_t client, const files_audit& report) {
+  for (int i = 0; i < 64; ++i) {
+    Job* job;
+    {
+      env::Guard guard(lock_);
+      if (quitting_) return false;
+      job = take();
+    }
+    if (!job) break;
+    const uint32_t code = job->request.code;
+    const bool left = code == OS_CODE_DISCONNECT && job->request.client == client;
+    uint32_t ret[4] = {};
+    int status = OS_E_BUSY;
+    if (code == FILES_BUSY) status = busy_info(*job, &report);
+    else if (code == FILES_AUDIT_POLL || code == FILES_AUDIT_CANCEL) status = audit(*job, ret);
+    finish(job, status, ret);
+    if (left) return false;
+  }
+  return true;
+}
+
 void Store::serve(Job* job) {
   const os_request& r = job->request;
+  if (r.code == FILES_BUSY) {
+    const uint32_t ret[4] = {};
+    finish(job, busy_info(*job, nullptr), ret);
+    return;
+  }
+  if (r.code == FILES_AUDIT_START || r.code == FILES_AUDIT_POLL || r.code == FILES_AUDIT_CANCEL ||
+      r.code == FILES_FORMAT_PREPARE || r.code == FILES_FORMAT_START || r.code == FILES_SMART) {
+    const bool start = r.code == FILES_AUDIT_START || r.code == FILES_FORMAT_START;
+    uint32_t ret[4] = {};
+    const int status = !buffer_ ? static_cast<int>(OS_E_NO_MEMORY) : r.code == FILES_AUDIT_START && files_ ? static_cast<int>(OS_E_BUSY) : audit(*job, ret);
+    if (start && status == OS_OK) {
+      auditor_ = user_of(r);
+      audit_activity_ = job->activity;
+      job->activity = nullptr;
+      audit_started(audit_activity_);
+    }
+    if (finish(job, status, ret) && status == OS_OK && start) run_audit();
+    settle();
+    end_activity(audit_activity_);
+    return;
+  }
   if (r.code == OS_CODE_DISCONNECT) {
     for (File* file = files_; file; ) {
       File* const next = file->next;
@@ -185,9 +266,11 @@ void Store::serve(Job* job) {
   if (more == Moved) {
     memset(ret, 0, sizeof ret);
     status = dispatch(job->route);
-    if (status == later) { free(job); return; }    // путь теперь у новой работы
+    if (status == later) { end_activity(job->activity); free(job); return; }    // путь теперь у новой работы
   }
-  if (more == Again) {                            // уступить тем, кто ждёт
+  // Архив открывается долго, и клиент мог уйти, не дождавшись: тогда спрашивать дальше незачем.
+  const bool gone = more == Again && inside() && os_fetch(r.token, 0, buffer_, 0) == OS_E_BAD_HANDLE;
+  if (more == Again && !gone) {                   // уступить тем, кто ждёт
     env::Guard guard(lock_);
     push(job);
     return;
@@ -218,22 +301,27 @@ bool Store::make_own(const Job& job) {
 }
 
 const char* Store::link_at(uint32_t part, const char* path) {
+  blur_ = OS_OK;
   Job job = {};
   job.request.code = FILES_STAT;
   job.part = part;
   job.path = path;
   uint32_t ret[4] = {};
   bool more = false;
-  if (with_path(job, ret, more) != OS_OK || (ret[0] & FILES_KIND) != FILES_IS_FILE || ret[1] != link_size || ret[2]) return nullptr;
+  if (with_path(job, ret, more) != OS_OK || (ret[0] & FILES_KIND) != FILES_IS_FILE) return nullptr;
+  file_ = {1, {ret[1], ret[2], ret[3]}, 0};
+  if (ret[1] != link_size || ret[2]) return nullptr;
   job.request.code = FILES_OPEN;
   job.request.arg[0] = FILES_FOR_READ;
   File* file = nullptr;
-  if (open(job, file) != OS_OK) return nullptr;
+  const int status = open(job, file);
+  // Занят — значит, его сейчас пишут, а ссылку пишут не так: это обычный файл.
+  if (status != OS_OK) { if (status != OS_E_BUSY) blur_ = status; return nullptr; }
   file->row = -1;
   uint32_t have = 0;
   while (have < link_size) {
     const int got = get(*file, have, scratch_->link + have, link_size - have);
-    if (got <= 0) break;
+    if (got <= 0) { blur_ = got ? got : static_cast<int>(OS_E_IO); break; }
     have += static_cast<uint32_t>(got);
   }
   close(file);
@@ -241,7 +329,7 @@ const char* Store::link_at(uint32_t part, const char* path) {
 }
 
 // Поискать ссылку среди папок пути, а если last — и на его последнем месте. true — нашлась, путь уже другой; или ссылок слишком
-// много, тогда status — ошибка.
+// много, тогда status — ошибка. По дороге встретился обычный файл — дальше ссылок быть не может, а где он, запоминает job.wall.
 bool Store::find_link(Job& job, int which, bool last, int& status) {
   const char* const path = which ? job.second : job.path;
   for (const char* end = path; *end; ) {
@@ -250,7 +338,17 @@ bool Store::find_link(Job& job, int which, bool last, int& status) {
     const size_t size = static_cast<size_t>(end - path);
     memcpy(scratch_->path, path, size);
     scratch_->path[size] = 0;
+    file_ = {};
+    blur_ = OS_OK;
     const char* const target = link_at(job.part, scratch_->path);
+    // Ссылка это или нет, узнать не вышло. Считать её обычным файлом нельзя: запись пошла бы в неё саму, а не туда, куда она ведёт.
+    if (!target && blur_ < 0) { status = blur_; return true; }
+    if (!target && file_.length) {
+      if (!*end && job.request.code != FILES_LIST) return false;  // это и есть то, что просили, а не папка на пути к нему
+      job.wall = file_;
+      job.wall.length = static_cast<uint32_t>(size);
+      return false;
+    }
     if (!target) continue;
     status = follow(job.route, which, end, target);
     return true;
@@ -258,6 +356,7 @@ bool Store::find_link(Job& job, int which, bool last, int& status) {
   return false;
 }
 bool Store::find_links(Job& job, int& status) {
+  if (inside()) return false;
   const os_request& r = job.request;
   const bool flags = r.code == FILES_OPEN || r.code == FILES_STAT || r.code == FILES_SET || r.code == FILES_REAL;
   const bool last = (flags || r.code == FILES_LIST || r.code == FILES_SPACE) && !(flags && r.arg[0] & FILES_ITSELF);
@@ -295,8 +394,9 @@ int Store::make_link(const Job& job) {
 int Store::real(const Job& job) {
   const char* text = seen(job.route);
   if (job.request.arg[0] & FILES_ITSELF) {
+    blur_ = OS_OK;
     text = link_at(job.part, job.path);
-    if (!text) return OS_E_BAD_VALUE;
+    if (!text) return blur_ < 0 ? blur_ : static_cast<int>(OS_E_BAD_VALUE);
   }
   const size_t size = strlen(text);
   if (size > job.request.out_size) return OS_E_TOO_BIG;
@@ -312,7 +412,7 @@ int Store::path_work(const Job& job, uint32_t ret[4], bool& more) {
   stat.request.code = FILES_STAT;
   uint32_t about[4] = {};
   const int status = with_path(stat, about, more);  // путь есть?
-  return status < 0 ? status : real(job);
+  return status < 0 || more ? status : real(job);
 }
 
 // Ссылка может стоять в любом месте пути. Искать её на каждом шагу каждого вызова незачем: через ссылку диск не пройдёт и ответит
@@ -333,6 +433,7 @@ int Store::path_step(Job& job, uint32_t ret[4], int& status) {
     if (row < 0) { status = OS_E_FULL; return Done; }
   }
   status = row >= 0 ? open(job, file) : path_work(job, ret, more);
+  if (status == not_yet) { Places::give(row); status = OS_E_STOPPED; return Again; }
   if (more) return Again;
   const bool small = file ? file->size == link_size : r.code == FILES_STAT && ret[1] == link_size && !ret[2];
   const bool link_like = status == OS_OK && small && !(r.arg[0] & FILES_ITSELF);
@@ -343,6 +444,17 @@ int Store::path_step(Job& job, uint32_t ret[4], int& status) {
       if (row >= 0) Places::give(row);
       status = found;
       return found < 0 ? Done : Moved;
+    }
+  }
+  // Путь упёрся в файл. Может быть, это архив, и дальше путь идёт внутри него. Менять там ничего нельзя.
+  if (job.wall.length && status < 0 && status != OS_E_NO_MEDIA && status != OS_E_IO) {
+    const bool looks = r.code == FILES_STAT || r.code == FILES_LIST || r.code == FILES_REAL || (r.code == FILES_OPEN && !(r.arg[0] & FILES_FOR_WRITE));
+    const bool outside = (r.code == FILES_STAT || r.code == FILES_OPEN) && r.arg[0] & FILES_OUTSIDE;
+    if (!looks) status = OS_E_READ_ONLY;
+    if (looks && !outside) {
+      if (row >= 0) Places::give(row);
+      go_inside(job.route, job, status);
+      return Moved;
     }
   }
   if (job.copy && (status == OS_E_NOT_FOUND || status == OS_E_NO_MEDIA || status == OS_E_IO)) {
@@ -369,6 +481,9 @@ int Store::path_step(Job& job, uint32_t ret[4], int& status) {
   last_number = (last_number + 1) & 0xFFFFFF;
   file->number = id << 24 | last_number;
   file->client = r.client;
+  file->opened_by = user_of(r);
+  file->activity = job.activity;
+  job.activity = nullptr;
   file->how = r.arg[0];
   file->next = files_;
   files_ = file;
@@ -404,7 +519,9 @@ File* Store::find(const os_request& r, int& status) {
 }
 int Store::drop(File* file) {
   for (File** link = &files_; *link; link = &(*link)->next) if (*link == file) { *link = file->next; break; }
+  Activity* work = file->activity;
   const int row = file->row, status = close(file);
+  end_activity(work);
   Places::give(row);
   return status;
 }
@@ -419,7 +536,10 @@ int Store::read_step(Job& job, File& file, int& status) {
   if (at >= file.valid) {
     memset(buffer_, 0, part);
   } else {
+    fast_read_ = job.request.arg[3] == FILES_READ_FAST && !(file.how & FILES_FOR_WRITE);
     got = get(file, at, buffer_, least(part, file.valid - at));
+    fast_read_ = false;
+    if (got == not_yet) return Again;
     if (got <= 0) { status = got ? got : static_cast<int>(OS_E_IO); return Done; }
   }
   const int stored = os_store(job.request.token, job.done, buffer_, static_cast<size_t>(got));

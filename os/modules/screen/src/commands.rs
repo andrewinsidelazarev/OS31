@@ -68,9 +68,161 @@ impl Commands {
     pub fn copy(&mut self, from: u32, to: &Rect) {
         self.put([0x0200_0000 | from, 0x1100_0000, 0, two(to.x0, to.y0), two(to.width(), to.height())]);
     }
+    /// COPY у Tang выбирает направление как memmove, даже при перекрытии строк.
+    pub fn scroll(&mut self, surface: u32, from: i32, to: &Rect) {
+        self.target(surface);
+        self.put([0x0200_0000 | surface, 0x1100_0000, two(0, from), two(0, to.y0), two(to.width(), to.height())]);
+    }
+    /// Полоса из произвольной строки другой поверхности.
+    pub fn rows(&mut self, source: u32, y: i32, to: &Rect) {
+        self.put([0x0200_0000 | source, 0x1100_0000, two(to.x0, y), two(to.x0, to.y0), two(to.width(), to.height())]);
+    }
     /// Дальше идут сами точки: строка за строкой, каждая дополнена до целого слова.
     pub fn upload(&mut self, place: &Rect) {
         self.put([0x1200_0000, two(place.x0, place.y0), two(place.width(), place.height())]);
+    }
+
+    /// Кадр RGB565. Совпадающие плитки уже на месте. Соседние меняющиеся
+    /// плитки уходят одной полосой, сплошной цвет — четырьмя словами FILL.
+    pub fn video_pixels(&mut self, image: &Rect, pixels: &[u32], old: &[u32]) -> os::Result {
+        // Сетка B4 совпадает с сеткой кодека V31. Одна изменённая точка
+        // больше не требует пересылать семь соседних блоков 4×4.
+        if image.width() <= 512 && image.width() % 4 == 0 && image.height() % 4 == 0 {
+            self.video_bands::<2, 4>(image, pixels, old)
+        } else {
+            self.video_bands::<8, 8>(image, pixels, old)
+        }
+    }
+
+    fn video_bands<const WORDS: usize, const ROWS: usize>(&mut self, image: &Rect, pixels: &[u32], old: &[u32]) -> os::Result {
+        let w = image.width() as usize;
+        let stride = w.div_ceil(2);
+        let cols = stride.div_ceil(WORDS);
+        for (i, band) in pixels.chunks(ROWS * stride).enumerate() {
+            let pos = i * ROWS * stride;
+            let before = old.get(pos..pos + band.len());
+            if before == Some(band) { continue }
+            let lines = band.len() / stride;
+            // Ещё одна полоса с заголовками даже в случае, когда каждая плитка отдельная.
+            self.0.try_reserve(band.len() + 4 * cols).map_err(|_| os::Error::NO_MEMORY)?;
+            let mut run: Option<(usize, Option<u32>)> = None;
+            for tile in 0..=cols {
+                let x = (tile * WORDS).min(stride);
+                let end = (x + WORDS).min(stride);
+                let spans = || (0..lines).map(|row| row * stride + x..row * stride + end);
+                let next = if x == stride {
+                    None
+                } else if WORDS == 2 && ROWS == 4 {
+                    // Две точки на слово. Развёрнутое сравнение без вызовов
+                    // memcmp для каждой из четырёх коротких строк.
+                    let block = |p: &[u32]| {
+                        let r = &p[x..x + 3 * stride + 2];
+                        [r[0], r[1], r[stride], r[stride + 1], r[2 * stride], r[2 * stride + 1], r[3 * stride], r[3 * stride + 1]]
+                    };
+                    let a = block(band);
+                    if before.is_some_and(|p| block(p) == a) {
+                        None
+                    } else {
+                        let c = a[0];
+                        Some((c == c.rotate_left(16) && a == [c; 8]).then_some(c))
+                    }
+                } else if before.is_some_and(|p| spans().all(|s| p[s.clone()] == band[s])) {
+                    None
+                } else {
+                    let c = band[x];
+                    let solid = c == c.rotate_left(16) && spans().all(|s| band[s].iter().all(|v| *v == c));
+                    Some(solid.then_some(c))
+                };
+                if run.map(|(_, color)| color) == next { continue }
+                if let Some((from, color)) = run {
+                    let area = Rect::new((from * 2) as i32, (i * ROWS) as i32, (x * 2).min(w) as i32, (i * ROWS + lines) as i32);
+                    if let Some(color) = color {
+                        self.clear(&area, color);
+                    } else {
+                        self.upload(&area);
+                        for row in band.chunks_exact(stride) {
+                            self.0.extend_from_slice(&row[from..x]);
+                        }
+                    }
+                }
+                run = next.map(|color| (x, color));
+            }
+        }
+        Ok(())
+    }
+
+    /// Декодируем только изменённые плитки относительно той же половины SDRAM.
+    /// Пакет остаётся в сжатом виде и при сравнении, и между двумя FLIP.
+    pub fn video_tiles(&mut self, surface: u32, image: &Rect, bands: usize, mut data: &[u32], mut old: &[u32]) -> os::Result {
+        #[inline(always)]
+        fn take<'a>(input: &mut &'a [u32]) -> os::Result<&'a [u32]> {
+            let n = match input.first() {
+                Some(0..=65535) => 1,
+                Some(65536) => 9,
+                Some(131072) => 65,
+                _ => return Err(os::Error::BAD_VALUE),
+            };
+            let (op, rest) = input.split_at_checked(n).ok_or(os::Error::BAD_VALUE)?;
+            *input = rest;
+            Ok(op)
+        }
+        let cols = image.width() as usize / 16;
+        // Предыдущая полоса этой же половины SDRAM уже нарисована либо
+        // совпала с ней. Для вертикальных границ часто достаточно одной COPY
+        // на всю группу соседних плиток, без пересылки строки через LINK.
+        let mut above: [Option<&[u32]>; 640 / 16] = [None; 640 / 16];
+        if cols > above.len() { return Err(os::Error::BAD_VALUE) }
+        let compare = !old.is_empty();
+        self.put([0x0200_0000 | surface]); // COPY читает из текущей половины
+        for y in 0..bands {
+            let top = y as i32 * 8;
+            let lines = (image.height() - top).clamp(0, 8) as usize;
+            let mut fill = None;
+            let mut copy_from = None;
+            self.0.try_reserve(cols * 67).map_err(|_| os::Error::NO_MEMORY)?;
+            for x in 0..=cols {
+                let left = x as i32 * 16;
+                let mut copy = false;
+                let op = if x < cols {
+                    let tile = take(&mut data)?;
+                    let same = compare && take(&mut old)? == tile;
+                    let row = (tile.len() == 9).then_some(tile);
+                    let prev = core::mem::replace(&mut above[x], row);
+                    copy = !same && lines != 0 && row.is_some() && prev == row;
+                    if same || lines == 0 { None } else { Some(tile) }
+                } else { None };
+                if !copy && let Some(from) = copy_from.take() {
+                    self.put([0x1100_0000, two(from, top - 8), two(from, top), two(left - from, lines as i32)]);
+                }
+                let color = op.filter(|t| t.len() == 1).map(|t| t[0]);
+                if let Some((from, c)) = fill {
+                    if color == Some(c) { continue }
+                    self.clear(&Rect::new(from, top, left, top + lines as i32), c * 0x10001);
+                    fill = None;
+                }
+                if copy {
+                    copy_from.get_or_insert(left);
+                } else if let Some(c) = color {
+                    fill = Some((left, c));
+                } else if let Some(tile) = op {
+                    let count = if tile.len() == 9 { 1 } else { lines };
+                    self.upload(&Rect::new(left, top, left + 16, top + count as i32));
+                    self.0.extend_from_slice(&tile[1..1 + count * 8]);
+                    if lines > count {
+                        // Повтор: одна строка через LINK, остальные строит Tang.
+                        // 1 → 2 → 4 → 8. Каждая команда читает только уже готовые
+                        // строки, в последней полосе учитываем высоту до панели.
+                        for rows in [1, 2, 4] {
+                            if rows >= lines { break }
+                            let copy = rows.min(lines - rows) as i32;
+                            self.put([0x1100_0000, two(left, top), two(left, top + rows as i32), two(16, copy)]);
+                        }
+                    }
+                }
+            }
+        }
+        if !data.is_empty() || !old.is_empty() { return Err(os::Error::BAD_VALUE) }
+        Ok(())
     }
 
     // ---- Фигуры ----
@@ -99,6 +251,24 @@ impl Commands {
     /// Показать поверхность со следующего гашения.
     pub fn flip(&mut self, surface: u32) {
         self.put([0x2000_0000 | surface]);
+    }
+    /// Плоскость вывода 0: поверх кадра показать место `seen` картинки, которая лежит в памяти с `memory`, по `stride` слов в строке, и
+    /// стоит на экране в `at`. Точки — RGB565.
+    pub fn plane(&mut self, memory: u32, stride: u32, at: &Rect, seen: &Rect) {
+        let (left, top) = ((seen.x0 - at.x0) as u32, (seen.y0 - at.y0) as u32);
+        let start = memory + top * stride + left / 2; // две точки в слове: старший разряд — начать со второй
+        self.put([0x2200_0000 | 0x100 | 255 << 16, start | (left & 1) << 31, two(seen.x0, seen.y0), two(seen.width(), seen.height()), stride]);
+    }
+    pub fn no_plane(&mut self) {
+        self.put([0x2200_0000]);
+    }
+    /// Плоскость 1, RGB565. Вход выровнен на 16 точек, флаг масштаба в младшем бите шага.
+    pub fn video(&mut self, memory: u32, stride: u32, src: (i32, i32), at: Rect) {
+        let step = stride | 1 | (src.0 as u32) << 12 | (src.1 as u32) << 22;
+        self.put([0x22FF_0101, memory, two(at.x0, at.y0), two(at.width(), at.height()), step]);
+    }
+    pub fn no_video(&mut self) {
+        self.put([0x2200_0001]);
     }
     pub fn no_pointer(&mut self) {
         self.put([0x2200_0000 | 4]);
@@ -216,7 +386,11 @@ impl Contour {
             let b = if last { to } else { (edge, between(from, to, edge)) };
             if a.1 != b.1 {
                 let (column, row) = (a.0.min(b.0).div_euclid(TILE.0), a.1.min(b.1).div_euclid(TILE.1));
-                let inside = |p: (i32, i32)| two(p.0 - column * TILE.0, p.1 - row * TILE.1);
+                // Ускоритель ведёт отрезок сверху вниз. Если он, идя влево, коснётся края плитки раньше своего конца, остаток попадёт не в ту
+                // точку, и за контуром останется черта до конца плитки. Поэтому такой отрезок кончается на 1/256 точки правее края.
+                let (above, below) = if a.1 < b.1 { (a, b) } else { (b, a) };
+                let shy = below.0 == column * TILE.0 && above.0 > below.0;
+                let inside = |p: (i32, i32)| two(p.0 - column * TILE.0 + i32::from(shy && p == below), p.1 - row * TILE.1);
                 self.spoiled = self.pieces.len() == MOST_PIECES;
                 self.pieces.push(Piece { row, column, from: inside(a), to: inside(b) });
             }
@@ -230,6 +404,8 @@ fn border(at: i32, size: i32, forward: bool) -> i32 {
 }
 /// Второе число точки на отрезке, у которой первое — `at`.
 fn between(from: (i32, i32), to: (i32, i32), at: i32) -> i32 {
+    // Считаем всегда от меньшего к большему: округление половины при отрицательной длине сдвинуло бы и ровный отрезок.
+    let (from, to) = if from.0 < to.0 { (from, to) } else { (to, from) };
     let whole = i64::from(to.0 - from.0);
     let part = i64::from(to.1 - from.1) * i64::from(at - from.0);
     from.1 + ((2 * part + whole).div_euclid(2 * whole)) as i32

@@ -1,0 +1,8 @@
+name svg
+about Формат SVG: рисунки из линий, любого размера
+kind program
+version 0.1.0
+needs codec.picture 1.2
+memory 24M
+stack 32K
+priority 3

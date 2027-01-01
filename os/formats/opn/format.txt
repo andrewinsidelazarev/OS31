@@ -1,0 +1,11 @@
+kind sound
+format s98 S98
+mime audio/x-s98
+names s98
+starts 53 39 38 30
+or
+starts 53 39 38 31
+or
+starts 53 39 38 32
+or
+starts 53 39 38 33

@@ -225,7 +225,7 @@ class Smb:
             raise Status(status)
         b = answer[64:]
         self.mode, self.dialect, count = struct.unpack_from("<HHH", b, 2)
-        self.server, self.abilities, self.most, _, _, self.time = struct.unpack_from("<16sIIIIQ", b, 8)
+        self.server, self.abilities, self.most, self.max_read, self.max_write, self.time = struct.unpack_from("<16sIIIIQ", b, 8)
         self.aes = self.dialect >= 0x0300
         at, size = struct.unpack_from("<HH", b, 56)
         assert SPNEGO_OID in answer[at:at + size] and NTLM_OID in answer[at:at + size]

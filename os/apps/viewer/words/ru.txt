@@ -1,0 +1,41 @@
+title Просмотр
+of из
+wall Сделать обоями
+full Весь экран
+window В окно
+prev Предыдущая
+next Следующая
+wrap Перенос
+large Крупно
+find Поиск
+find.hint Найти в тексте
+find.back Назад
+find.next Дальше
+find.close Закрыть поиск
+find.none Ничего не найдено
+line Строка
+read прочитанных
+loading Читаем файл…
+making Готовим картинку…
+percent # %
+empty Файл пуст
+nothing Файл не выбран
+nothing.how Откройте картинку или текст в «Файлах»: Enter или двойной щелчок
+failed Не удалось прочитать файл
+failed.check Проверьте, подключён ли диск и цел ли файл
+memory Не хватило памяти
+memory.check Закройте другие программы и повторите
+unknown Такой файл открыть нечем
+retry Повторить
+partial Файл слишком большой. Показано только начало.
+torn Повреждён, видна часть
+key.line По строке
+key.page По странице
+key.code Кодировка
+key.choose Выбрать
+key.cancel Отмена
+b Б
+kb КБ
+mb МБ
+gb ГБ
+point ,

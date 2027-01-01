@@ -10,6 +10,9 @@ key.change Cambia
 choose Scegli…
 file Scegli un file…
 remove Togli
+hint.access Cambia nome e password
+hint.higher Sposta su
+hint.lower Sposta giù
 forget Dimentica
 save Salva…
 reset Tutto normale
@@ -26,6 +29,7 @@ wait Un momento…
 reading Leggo…
 up su
 this.folder Scegli questa cartella
+b B
 kb KB
 mb MB
 gb GB
@@ -33,10 +37,6 @@ point ,
 minutes min
 hours h
 days g
-disk.sys Disco dell'OS
-disk.evo Scheda Evo
-disk.part part.
-disk.tang Scheda Tang
 keep Lasciare così?
 keep? Se l'immagine o la rete è sparita, basta aspettare.
 keep.left Torna da solo tra
@@ -51,7 +51,7 @@ tab.language Lingua e tastiera
 tab.mouse Mouse
 tab.bluetooth Bluetooth
 tab.network Rete
-tab.time Data e ora
+tab.time Ora e meteo
 tab.disks Dischi
 tab.apps Applicazioni
 tab.trust Sicurezza
@@ -76,7 +76,7 @@ desk.fit? «Riempi»: senza bordi, ma i margini possono essere tagliati. «Inter
 fit.fill Riempi
 fit.inside Intera
 desk.folder Che cosa c'è sul desktop
-desk.folder? Il desktop mostra il contenuto di questa cartella.
+desk.folder? Le icone dei dischi o il contenuto di una cartella a tua scelta.
 folder.disks Dischi
 folder.other Cartella…
 desk.widgets Widget
@@ -91,11 +91,15 @@ w.bluetooth Bluetooth
 w.sound Suono
 w.wifi Rete
 w.clock Orologio
+w.weather Meteo
+w.playing In riproduzione
 w.title Titolo della finestra
 w.folder Icone sul desktop
 
 screen.size Dimensione dell'immagine
 screen.size? Se il televisore taglia i bordi, riducila.
+screen.hints Suggerimenti sui pulsanti
+screen.hints? Tieni il puntatore su un pulsante: accanto compaiono il nome e i tasti.
 screen.hz Frequenza
 screen.hz? 60 Hz va bene quasi per tutti. 50 Hz è per i televisori dove a 60 Hz l'immagine va a scatti.
 hz.60 60 Hz
@@ -178,6 +182,7 @@ wheel.way? «Normale»: la rotella verso di sé va in giù. «Inversa»: come il
 way.usual Normale
 way.reverse Inversa
 wheel.lines Righe per scatto
+wheel.lines? Tieni premuto il tasto Win e la rotella passa da una finestra all’altra, come Alt+Tab.
 mouse.look Puntatore
 pointer.color Colore
 color.white Bianco
@@ -279,11 +284,22 @@ share.smb Cartella condivisa di Windows
 share.smb? SMB: in Esplora file di Windows apri l'indirizzo della scheda.
 share.ftp FTP
 share.ftp? Per i programmi che usano l'FTP.
-share.waits Non è ancora pronto: mancano nome e password.
+share.waits La porta è occupata o la rete non è pronta: nuovo tentativo.
+share.kept Nome e password sono memorizzati: l’accesso si apre con questi.
 share.nonet Funzionerà quando ci sarà la rete.
 share.user nome
 share.password Password
 guest.asked Si chiedono nome e password
+access.apps Accesso dei programmi
+access.apps? Chi può usare Internet e la rete di casa. Alla scheda ci si collega solo dalla rete di casa.
+access.nobody Nessun programma ha ancora bisogno della rete.
+access.services Servizi di OS31
+access.now Ora:
+access.more e altri
+access.quiet Ora non è in rete
+access.guest Collegato:
+access.alone Nessun collegamento
+access.only solo rete di casa
 proxy Server proxy
 proxy? Un computer attraverso il quale la scheda va in internet. Serve se non c'è altra via.
 proxy.on Usa il proxy
@@ -311,6 +327,28 @@ zone.city Città
 zone.city? Dice all'OS il fuso orario e l'ora legale.
 zone.summer Ora legale
 zone.summer? In primavera e in autunno l'orologio cambia da solo.
+weather Meteo
+weather.place Luogo
+weather.place? La città o il paese dove ti trovi. Si cerca per nome su internet; lo stesso luogo arriva al salvaschermo meteo di Wild Commander.
+weather.now Adesso
+weather.refresh Aggiorna
+weather.source Servizio meteo
+weather.source? Da chi prendere le previsioni.
+weather.waiting Aspettiamo le previsioni…
+weather.silent Il servizio meteo non ha risposto
+place.hint Scrivi il nome. Vanno bene anche le coordinate: 46.07, 11.12
+place.seeking Cerco…
+place.silent L'elenco dei luoghi non ha risposto. Controlla la rete.
+place.point il punto con queste coordinate
+sky.1 sereno
+sky.2 poco nuvoloso
+sky.3 coperto
+sky.4 nebbia
+sky.5 pioggia debole
+sky.6 pioggia
+sky.7 pioggia mista a neve
+sky.8 neve
+sky.9 temporale
 internet Ora da internet
 internet.on Controlla con internet
 internet.on? Ogni qualche ora.
@@ -343,6 +381,8 @@ day7 di domenica
 disks.all Dischi
 disk.free liberi
 disk.of di
+disk.strange impossibile leggere
+disk.empty non inserito o non risponde
 evodisk.write Scrittura sui dischi dell'Evo
 evodisk.write? Permette all'OS di cambiare i file sui dischi dell'Evo. Spento: solo lettura, e le impostazioni nuove non arrivano in zifi.ini.
 files «File»
@@ -355,8 +395,16 @@ files.hidden? I file il cui nome comincia con un punto e quelli segnati come nas
 files.system Mostra il disco dell'OS
 files.system? I file del sistema stesso. Si possono guardare, ma non cambiare.
 cache Cache di sistema
+cache.where Dove tenerla
+cache.where? Sui dischi Evo le copie non vanno mai: sono lenti.
 cache.clean Libera spazio
 cache.clean? Copie delle applicazioni che le fanno partire prima. L'OS le rifà quando servono.
+cache.folder cartella
+cache.empty vuota
+cache.copies programmi:
+cache.nowhere Non c’è dove tenerle: serve una scheda di memoria nel Tang.
+cache.moving sposto le copie, ne restano
+cache.away ora questo disco non c’è. La cache lo aspetta e i programmi partono senza copie
 cache.do Pulisci
 cache.busy Pulisco…
 cache.done La cache è pulita
@@ -375,19 +423,31 @@ rights.none Ancora nessun permesso.
 right.files leggere i file
 right.files.write cambiare i file
 right.net usare la rete
-right.net.listen accettare collegamenti dalla rete
-right.input sentire tastiera e mouse in tutti i programmi
-right.programs avviare applicazioni
+right.net.listen accettare connessioni dalla rete di casa
+access.all Internet e rete di casa
+access.home Solo rete di casa
+access.none Nessuna rete
+service.programs Verifica dei programmi
+service.console Console
+service.weather Meteo
+service.nettime Ora da Internet
+service.update Aggiornamenti
+service.smb Cartelle condivise: SMB
+service.ftp Cartelle condivise: FTP
+service.netserial Console di rete
+service.netinput Tastiera e mouse di rete
+right.input vedere joystick e gamepad
+right.programs avviare e chiudere programmi, gestire la cache di sistema
 right.clock regolare l'orologio
-right.wc passare i file a WC
+right.wc cedere la Evo a WC: il sistema perde i suoi dischi, tastiera e audio
 right.bluetooth.listen sentire i sensori Bluetooth
-right.bluetooth.data parlare con i dispositivi Bluetooth
+right.bluetooth.data leggere i sensori Bluetooth e inviare loro dati
 
 lan Rete di casa
 lan.absent L'aggiornamento non funziona
 lan.absent? Il suo servizio non risponde.
-lan.on Console e aggiornamenti dai computer
-lan.on? Solo da quelli dove è stato scritto il codice di questa scheda.
+lan.on Accesso dai computer
+lan.on? Console, tastiera e mouse, aggiornamenti. Solo da quelli dove è stato scritto il codice di questa scheda.
 lan.code Codice della scheda
 lan.code? Scrivilo una volta sul computer.
 code.show Mostra
@@ -421,6 +481,8 @@ update.check Controlla
 update.offer Sul server
 update.fresh più nuova della tua
 update.same la stessa che hai
+update.older più vecchia della tua: non si torna indietro
+update.rebuilt stessa versione, altra build
 update.install Installa
 update.file Installa da un file
 update.file? Un file .bin dalla scheda di memoria o da un altro disco.
@@ -434,8 +496,14 @@ last.never Non ci sono ancora stati aggiornamenti.
 update.asking Chiedo al server…
 update.loading Caricati
 update.checking Controllo…
+update.core Scrivo il core nella Tang. Lo schermo si spegne per mezzo minuto
 update.restarting Riavvio…
 update.trial Provo la nuova versione…
+update.tang Core nella Tang
+tang.same quello arrivato con questa versione dell'OS
+tang.other un altro: questa versione dell'OS ha portato il suo
+tang.write Scrivi
+update.broken Non installato:
 update.daily Controlla una volta al giorno
 update.daily? L'OS dice soltanto che è uscita una nuova versione. Da solo non installa nulla.
 update.source Da dove
@@ -443,7 +511,17 @@ source.usual il solito server
 
 about.os OS31
 about.board ESP32-S31: due core, 32 MB di flash, 32 MB di memoria
+form.language Lingua di input:
+lock.on sì
+lock.off no
 about.memory Memoria
+about.memory.programs Ai programmi:
+about.memory.kernel Al kernel e ai driver:
+about.flash Memoria flash
+about.flash.disk Disco del sistema:
+about.flash.os Il sistema, due copie per gli aggiornamenti:
+about.heat Temperatura
+about.heat.chip Chip ESP32-S31:
 about.time In funzione da
 about.settings Tutte le impostazioni insieme
 settings.save Salva in un file
@@ -473,6 +551,8 @@ form.empty Riempi tutti i campi
 form.address L'indirizzo è di quattro numeri con i punti, poi la barra e la maschera: 192.168.1.50/24
 form.time L'ora è come 14:30, la data come 25.12.2026
 
+ask.share Dimenticare nome e password?
+ask.share? Per riaprire l’accesso bisognerà sceglierne di nuovi.
 ask.wifi Dimenticare questa rete?
 ask.wifi? Bisognerà scrivere di nuovo la password.
 ask.air Dimenticare questo dispositivo?
@@ -482,13 +562,20 @@ ask.stop? Ciò che non è salvato andrà perso.
 ask.revoke Revocare i permessi?
 ask.code Cambiare il codice?
 ask.code? I computer con il codice vecchio non entreranno più.
+ask.cache Copiare la cache dal disco precedente?
+ask.cache? «Sì»: le copie dei programmi passano sul nuovo disco. «No»: l’OS le rifà quando i programmi servono. Dal disco precedente la cache viene tolta in ogni caso.
 ask.cert Non fidarsi più?
 ask.trust Fidarsi di questo server?
 ask.trust? Accetta solo se il server è tuo.
+ask.certificate Fidarsi di questo certificato?
+cert.center È un’autorità: firma i certificati di altri. Indica un server per fidarti solo di quello, oppure lascia il campo vuoto per fidarti di tutti quelli che ha firmato.
+cert.leaf Indica il server di cui fidarsi con questo certificato: nome o indirizzo.
 ask.install Installare questa versione?
 ask.install? L'OS si riavvia. Se qualcosa non va, torna la versione precedente.
 ask.back Tornare alla versione precedente?
 ask.back? L'OS si riavvia.
+ask.tang Scrivere questo core nella Tang?
+ask.tang? Lo schermo si spegne per mezzo minuto e le finestre aperte si chiudono.
 ask.restart Riavviare l'OS?
 ask.restart? Ciò che non è salvato andrà perso.
 ask.reset Riportare tutte le impostazioni al normale?
@@ -514,3 +601,8 @@ layout.bad? Serve un file di testo: in ogni riga un tasto e le sue lettere.
 save.done Impostazioni salvate
 restore.bad Questo non è un file di impostazioni
 restore.done Impostazioni prese dal file
+restore.cut Il file non è completo
+restore.cut? Le impostazioni non sono cambiate. Scegli un altro file.
+restore.same.done Le impostazioni sono già uguali
+restore.failed Impostazioni non prese
+restore.failed? Tutto è rimasto com'era.

@@ -1,0 +1,25 @@
+# Nomi dei dischi e delle cartelle della mediateca, per tutti i moduli che includono places.rs.
+disk.sys Disco dell’OS
+disk.tang Scheda Tang
+disk.media Contenuti multimediali
+disk.pictures Immagini
+disk.documents Documenti
+disk.programs Programmi
+disk.evo Scheda Evo
+disk.part part.
+shelf.every Tutti
+shelf.nogenre Senza genere
+shelf.music Musica
+shelf.video Video
+shelf.unknown Senza nome
+shelf.artists Artisti
+shelf.albums Album
+shelf.songs Tutti i brani
+shelf.playlists Playlist
+shelf.all Tutti i file
+shelf.recent Recenti
+shelf.folders Per cartella
+shelf.types Per estensione
+shelf.categories Per categoria
+shelf.os31 App OS31
+shelf.evo Programmi Evo

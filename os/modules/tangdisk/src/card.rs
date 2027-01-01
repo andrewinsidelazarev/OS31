@@ -5,17 +5,28 @@
 //!   — конца записи ждём до 5 с. Карта, которая перекладывает свою flash, вправе думать долго; брошенная посреди серии, она портит том;
 //!   — карта сама сверяет суммы команд и блоков (CMD59), а записалось ли — её спрашивают после записи (CMD13);
 //!   — карта пропала и нашлась — сверяем её номер (CID): в чужую карту таблицу файлов прежней не запишем.
-use crate::bridge::{Bridge, Done, FRAME, HALF, Order};
-use os::alloc::string::String;
+//!
+//! Мост нового ядра ведёт серию сам (`ring.rs`) и умеет скорость вдвое выше. На ней карта работает, только если согласна (CMD6), а миг,
+//! когда читать её ответ, подбираем: он зависит от карты и проводов. Не вышло — остаётся прежняя скорость, и карта работает как раньше.
+use crate::{
+    bridge::{Bridge, Done, FRAME, HALF, Order},
+    ring::{Job, LONGEST},
+};
+use os::{
+    alloc::{format, string::String, vec, vec::Vec},
+    warn,
+};
 
 pub const BLOCK: usize = 512;
 
 const SLOW_KHZ: u32 = 400; // пока карта не включена, быстрее нельзя
 const FAST_KHZ: u32 = 25_000;
-const TOKEN_BYTES: u32 = 250_000; // столько байтов ждём начала блока: больше 0,1 с
+const TOKEN_BYTES: u32 = 250_000; // столько байтов ждём начала блока: больше 0,1 с…
+const QUICK_TOKEN_BYTES: u32 = 500_000; // …и на двойной скорости
 const BUSY_BYTES: u32 = 1_000_000; // одно ожидание конца записи на полной скорости…
 const SLOW_BUSY_BYTES: u32 = 25_000; // …и на 400 кГц
-const BUSY_US: u64 = 5_000_000;
+const BUSY_US: u64 = 5_000_000; // дольше карта занятой не бывает
+const BUSY_ODD: u32 = 10_000; // столько раз она может показаться свободной и тут же занятой
 const START_US: u64 = 1_000_000;
 
 // Ответ карты на команду, R1.
@@ -24,6 +35,23 @@ const IDLE: u8 = 0x01;
 const UNKNOWN_COMMAND: u8 = 0x04;
 const DAMAGED: u8 = 0x08; // команда дошла испорченной, карта её не исполняла
 const SILENCE: u8 = 0xFF; // не ответ, а его отсутствие
+/// CMD6, первая группа функций: спросить, есть ли у карты двойная скорость, и включить её. Остальные группы не трогаем.
+const ASK_QUICK: u32 = 0x00FF_FFF1;
+const SET_QUICK: u32 = 0x80FF_FFF1;
+/// Мигов, когда мост умеет читать ответ карты, четыре — через полтакта его часов.
+const PROBES: usize = 4;
+const SLOW_CARD: &str = "the card has no faster mode";
+/// Столько мигов раньше нулевого видно по сдвинутым на бит данным.
+const EARLY: usize = 2;
+/// Чтение проверяем на паспорте карты и стольких её блоках, каждый читаем столько раз.
+const SAMPLES: usize = 4;
+const ROUNDS: usize = 6;
+/// Для проверки годится блок, в котором соседние биты различаются не меньше стольких раз.
+const LIVELY: u32 = 64;
+/// Сбой на двойной скорости добавляет столько, хороший блок убавляет единицу. Набралось больше предела — сбои идут один за другим,
+/// и дальше карта работает на обычной скорости.
+const SLIP: u32 = 64;
+const TOO_MANY_SLIPS: u32 = 200;
 /// Второй байт ответа на CMD13: ошибка, ошибка контроллера, памяти, запись закрыта, за концом карты.
 const WRITE_FAULTS: u8 = 0xBC;
 const TOKEN: u8 = 0xFE; // начало блока
@@ -31,6 +59,34 @@ const TOKEN_SERIES: u8 = 0xFC; // начало блока серии запис�
 const TOKEN_STOP: u8 = 0xFD;
 const ACCEPTED: u8 = 0x05;
 
+/// Известные данные карты, по которым видно, верно ли она читается.
+struct Sample {
+    /// Номер блока; `None` — паспорт карты, CMD10.
+    block: Option<u32>,
+    data: Vec<u8>,
+}
+impl Sample {
+    /// Байтов вместе с суммой.
+    fn frame(&self) -> u32 {
+        self.data.len() as u32 + 2
+    }
+}
+/// Что прочиталось в пробный миг.
+#[derive(Clone, Copy, PartialEq)]
+enum Sight {
+    Right,
+    /// Данные верные, но каждый бит — следующий: читали поздно.
+    Next,
+}
+impl Sight {
+    fn of(raw: &[u8], right: &[u8]) -> Option<Sight> {
+        if raw == right {
+            return Some(Sight::Right);
+        }
+        let next = right.windows(2).map(|two| two[0] << 1 | two[1] >> 7);
+        next.eq(raw[..raw.len() - 1].iter().copied()).then_some(Sight::Next)
+    }
+}
 /// Сумма CRC16 блока, по байту за шаг.
 pub fn crc16(data: &[u8]) -> u16 {
     static TABLE: [u16; 256] = {
@@ -69,17 +125,33 @@ struct Reading {
     word: u32,
     /// Мост его уже принимает.
     asked: bool,
+    /// Кольцо: серию ведёт мост, и это его работа. Без кольца — `None`.
+    job: Option<Job>,
 }
 
 pub struct Card {
     bridge: Bridge,
+    /// У моста есть кольцо.
+    rings: bool,
+    /// Такт моста, кГц. Из него делителем получается скорость карты.
+    khz: u32,
     divider: u32,
     fast: u32,
+    /// Когда читать ответ карты на двойной скорости.
+    probe: u32,
+    /// Сбои на двойной скорости, см. `SLIP`.
+    slips: u32,
+    /// Паспорт карты, которая двойной скорости не выдержала.
+    tired: Option<[u8; 16]>,
+    /// Почему карта работает на обычной скорости. Пусто — на двойной или так и должно быть.
+    calm: String,
     /// Адрес в командах — номер блока, а не байта.
     by_blocks: bool,
     pub sectors: u32,
     /// Паспорт карты с её номером; нули — не прочитался.
     pub passport: [u8; 16],
+    /// Карта знает CMD6.
+    agile: bool,
     /// Карта сверяет суммы.
     guarded: bool,
     ready: bool,
@@ -98,11 +170,18 @@ impl Card {
     pub fn new(bridge: Bridge) -> Card {
         Card {
             bridge,
+            rings: false,
+            khz: 1,
             divider: 0,
             fast: 0,
+            probe: 0,
+            slips: 0,
+            tired: None,
+            calm: String::new(),
             by_blocks: false,
             sectors: 0,
             passport: [0; 16],
+            agile: false,
             guarded: false,
             ready: false,
             lost: false,
@@ -128,11 +207,25 @@ impl Card {
         self.passport[1..8].iter().map(|&byte| if byte.is_ascii_graphic() { char::from(byte) } else { ' ' }).collect::<String>().trim().into()
     }
 
+    /// Скорость провода к карте.
+    pub fn megahertz(&self) -> u32 {
+        self.bridge.clock().map_or(0, |khz| khz / (2 * (self.divider + 1) * 1000))
+    }
+
+    /// Почему не быстрее.
+    pub fn reason(&self) -> &str {
+        if self.divider == 0 { "" } else { &self.calm }
+    }
+
     // ---- Команды ----
 
     fn speed(&mut self, divider: u32, selected: bool) -> Done {
         self.divider = divider;
-        self.bridge.control(divider, selected)
+        self.bridge.control(divider, if divider == 0 { self.probe } else { 0 }, selected)
+    }
+    /// Сколько байтов ждать начала блока.
+    fn token_bytes(&self) -> u32 {
+        if self.divider == 0 { QUICK_TOKEN_BYTES } else { TOKEN_BYTES }
     }
     fn send(&mut self, bytes: &[u8]) -> Done<u8> {
         self.bridge.aim(0, FRAME)?;
@@ -181,12 +274,18 @@ impl Card {
     /// Дождаться, пока карта освободится. Нужны два байта 0xFF подряд: один она вправе выдать и между ответом и «занята».
     fn free(&mut self) -> Done {
         let limit = if self.divider == self.fast { BUSY_BYTES } else { SLOW_BUSY_BYTES };
-        let start = os::clock_us();
+        // Терпение считаем по тому, сколько ждал карту сам мост, а не по часам процессора: когда программ много, часы уходят вперёд, а карту
+        // за это время никто не спрашивал. Сдаться раньше срока нельзя: карта, брошенная посреди записи, портит том.
+        let (mut waited, mut odd) = (0, 0);
         loop {
-            if !self.bridge.run(Order::Busy, limit)?.late && self.bridge.run(Order::Fill, 1)?.byte == 0xFF {
+            if self.bridge.run(Order::Busy, limit)?.late {
+                waited += u64::from(limit) * 16_000 * u64::from(self.divider + 1) / u64::from(self.khz); // байт — 8 битов, бит — 2 (делитель + 1) такта
+            } else if self.bridge.run(Order::Fill, 1)?.byte == 0xFF {
                 return Ok(());
+            } else {
+                odd += 1;
             }
-            if os::clock_us() - start > BUSY_US {
+            if waited > BUSY_US || odd > BUSY_ODD {
                 return Err("the card stays busy");
             }
         }
@@ -217,6 +316,11 @@ impl Card {
         self.read_end = u32::MAX;
         let guarded = core::mem::take(&mut self.guarded); // CMD0 выключит и проверку сумм
         let khz = self.bridge.clock()?;
+        self.khz = khz.max(1);
+        self.rings = self.bridge.rings()?;
+        if self.rings {
+            self.bridge.cancel(None)?; // мост мог остаться посреди работы: служба перезапускается, а он нет
+        }
         let divider = |target: u32| khz.div_ceil(2 * target).max(1) - 1;
         self.fast = divider(FAST_KHZ);
         self.bridge.finish()?; // занятый мост приказов не слышит
@@ -237,6 +341,22 @@ impl Card {
             }
             measured
         });
+        if opened.is_ok() && self.tired != Some(self.passport) {
+            self.calm.clear();
+            if self.rings && !self.agile {
+                self.calm = SLOW_CARD.into();
+            } else if self.rings && self.fast == divider(FAST_KHZ) {
+                match self.hasten() {
+                    Ok(None) => (self.fast, self.slips) = (0, 0),
+                    Ok(Some(why)) => self.calm = why,
+                    Err(why) => {
+                        // Карта сбилась. Включим её заново и торопить больше не будем.
+                        (self.tired, self.calm) = (Some(self.passport), format!("its faster mode failed, {why}"));
+                        return self.open();
+                    }
+                }
+            }
+        }
         if opened.is_err() {
             self.release();
         }
@@ -292,6 +412,7 @@ impl Card {
         self.guarded = (0..2).any(|_| self.command(59, 1).is_ok_and(|answer| answer <= IDLE)); // бывает, соглашается со второго раза
         let start = os::clock_us();
         loop {
+            let late = os::clock_us() - start > START_US; // срок смотрим до вопроса: ответ карты всегда свежее
             // Повторять — вместе с CMD55: испорченная команда её отменяет.
             let answer = match self.command(55, 0)? {
                 READY | IDLE => self.once(41, if modern { 0x4000_0000 } else { 0 })?,
@@ -300,7 +421,7 @@ impl Card {
             if answer == READY {
                 break;
             }
-            if answer == SILENCE || answer != IDLE && answer & DAMAGED == 0 || os::clock_us() - start > START_US {
+            if answer == SILENCE || answer != IDLE && answer & DAMAGED == 0 || late {
                 return Err("the card does not become ready");
             }
         }
@@ -321,7 +442,7 @@ impl Card {
     }
     /// Объём и паспорт.
     fn measure(&mut self) -> Done {
-        let csd = self.register(9)?;
+        let csd: [u8; 16] = self.register(9, 0)?;
         let number = |from: usize, to: usize| (from..to).fold(0u32, |sum, i| sum << 8 | u32::from(csd[i]));
         self.sectors = if csd[0] >> 6 == 1 {
             ((number(7, 10) & 0x3F_FFFF) + 1) * 1024
@@ -329,25 +450,179 @@ impl Card {
             let (size, times) = (number(6, 9) >> 6 & 0xFFF, number(9, 11) >> 7 & 7);
             (size + 1) << (times + 2 + u32::from(csd[5] & 0x0F) - 9)
         };
-        self.passport = self.register(10).unwrap_or_default();
+        self.agile = csd[4] & 0x40 != 0; // десятый набор команд: переключение функций
+        self.passport = self.register(10, 0).unwrap_or_default();
         Ok(())
     }
-    fn register(&mut self, index: u8) -> Done<[u8; 16]> {
+    /// Короткий блок, которым карта отвечает на команду: паспорт, состояние функций. Не длиннее 64 байтов.
+    fn register<const N: usize>(&mut self, index: u8, argument: u32) -> Done<[u8; N]> {
         for _ in 0..3 {
-            let mut raw = [0; 18];
-            if self.command(index, 0)? != READY {
+            let mut raw = [0; 66];
+            let raw = &mut raw[..N + 2];
+            if self.command(index, argument)? != READY {
                 continue;
             }
-            self.bridge.aim(0, 18)?;
+            self.bridge.aim(0, raw.len() as u32)?;
             let answer = self.bridge.run(Order::Block, TOKEN_BYTES)?;
             if !answer.late && answer.byte == TOKEN {
-                self.bridge.get(0, &mut raw)?;
-                if crc16(&raw) == 0 {
-                    return Ok(raw[..16].try_into().unwrap_or_default());
+                self.bridge.get(0, raw)?;
+                if crc16(raw) == 0 {
+                    return raw[..N].try_into().map_err(|_| "");
                 }
             }
         }
         Err("the card does not describe itself")
+    }
+
+    // ---- Двойная скорость ----
+
+    /// Перевести карту на двойную скорость. Не вышло — слова, почему; работать можно дальше, на обычной. Ошибка — карта сбилась, её надо
+    /// включать заново.
+    ///
+    /// **Когда читать.** На обычной скорости карта выдаёт бит по спаду такта, на двойной — уже по фронту, на полтакта раньше. Сколько ещё
+    /// пройдёт, пока он доберётся до ПЛИС, зависит от карты и проводов. Поэтому миг подбираем: блок, который известен, читаем в каждый из
+    /// четырёх. Верным бывает и чтение, в котором всё сдвинуто на бит: это миг, когда на проводе уже следующий бит, — а значит, тот же миг
+    /// такта назад был годен. Так четыре пробы показывают шесть мигов подряд, от −2 до 3.
+    fn hasten(&mut self) -> Done<Option<String>> {
+        let calm = self.fast;
+        // Карта называет функции, которые умеет и которые включатся. Занятую функцию отмечают карты со второй версией ответа.
+        let agrees = |state: &[u8; 64]| state[..2] != [0; 2] && state[13] & 2 != 0 && state[16] & 15 == 1 && !(state[17] == 1 && state[29] & 2 != 0);
+        if !self.register(6, ASK_QUICK).is_ok_and(|state| agrees(&state)) {
+            return Ok(Some(SLOW_CARD.into()));
+        }
+        let switched: [u8; 64] = self.register(6, SET_QUICK)?;
+        self.bridge.run(Order::Fill, 2)?; // восемь тактов карта ещё переключается
+        if switched[16] & 15 != 1 {
+            return Ok(Some("the card did not enter its faster mode".into()));
+        }
+        let samples = self.samples()?;
+        // Место n — миг n − EARLY.
+        let mut good = [false; EARLY + PROBES];
+        for probe in 0..PROBES {
+            match self.sight(probe, calm, &samples)? {
+                Some(Sight::Right) => good[EARLY + probe] = true,
+                Some(Sight::Next) if probe + EARLY >= PROBES => good[EARLY + probe - PROBES] = true,
+                _ => {}
+            }
+        }
+        // Годится миг, у которого есть хороший сосед: одинокий удался случайно, и от тепла он уйдёт. Из нескольких подряд — средний, но не
+        // раньше нулевого: раньше мост читать не умеет.
+        let mut best = 0..0;
+        for from in 0..good.len() {
+            let long = good[from..].iter().take_while(|&&good| good).count();
+            if long > best.len() && from + long > EARLY {
+                best = from..from + long;
+            }
+        }
+        let doubt = || Ok(Some(format!("its faster mode is not reliable ({})", good.map(|good| if good { '+' } else { '-' }).iter().collect::<String>())));
+        if best.len() < 2 {
+            return doubt();
+        }
+        self.probe = ((best.start + best.end - 1) / 2).saturating_sub(EARLY) as u32;
+        self.speed(0, true)?;
+        // Выбрали — читаем уже по-настоящему, вместе с командами.
+        if samples.iter().chain(&samples).all(|sample| (0..2).any(|_| self.reads(sample) == Ok(true))) {
+            return Ok(None);
+        }
+        self.speed(calm, true)?;
+        self.settle()?;
+        doubt()
+    }
+    /// Что читается в этот миг: каждый образец — `ROUNDS` раз, и всякий раз одно и то же. Команду и начало блока карта передаёт на обычной
+    /// скорости, поэтому сбиться ей не на чем: на двойной идут только сами данные.
+    fn sight(&mut self, probe: usize, calm: u32, samples: &[Sample]) -> Done<Option<Sight>> {
+        let mut first = None;
+        for _ in 0..ROUNDS {
+            for sample in samples {
+                self.found(sample)?;
+                self.bridge.control(0, probe as u32, true)?;
+                let sent = self.bridge.run(Order::Fill, sample.frame());
+                self.speed(calm, true)?;
+                sent?;
+                // Линия до моста тоже ошибается: не сошлось — забрать ещё раз.
+                let mut raw = [0; FRAME as usize];
+                let raw = &mut raw[..sample.data.len()];
+                let seen = (0..3).find_map(|_| self.bridge.get(0, raw).ok().and_then(|()| Sight::of(raw, &sample.data)));
+                if seen.is_none() || first.is_some() && first != seen {
+                    return Ok(None);
+                }
+                first = seen;
+            }
+        }
+        Ok(first)
+    }
+    /// Попросить образец и дождаться его начала: дальше карта передаёт сами данные.
+    fn found(&mut self, sample: &Sample) -> Done {
+        for _ in 0..3 {
+            self.ask(sample)?;
+            let answer = self.bridge.run(Order::Wait, TOKEN_BYTES)?;
+            if !answer.late && answer.byte == TOKEN {
+                return Ok(());
+            }
+            self.settle()?;
+        }
+        Err("the card does not give the data")
+    }
+    fn ask(&mut self, sample: &Sample) -> Done {
+        match sample.block {
+            Some(block) => self.at(17, block)?,
+            None if self.command(10, 0)? == READY => {}
+            None => return Err("the card does not describe itself"),
+        }
+        self.bridge.aim(0, sample.frame())
+    }
+    /// Прочитать образец как обычно, вместе с командой, и сравнить.
+    fn reads(&mut self, sample: &Sample) -> Done<bool> {
+        self.ask(sample)?;
+        let answer = self.bridge.run(Order::Block, self.token_bytes())?;
+        let mut raw = [0; FRAME as usize];
+        let raw = &mut raw[..sample.data.len()];
+        Ok(!answer.late && answer.byte == TOKEN && (0..2).any(|_| self.bridge.get(0, raw).is_ok() && *raw == sample.data[..]))
+    }
+    /// На чём проверяем чтение: паспорт карты, он есть и у пустой, и блоки, в которых биты меняются чаще, — из дюжины взятых по всей
+    /// карте. По блоку из одних нулей ошибки не увидеть.
+    fn samples(&mut self) -> Done<Vec<Sample>> {
+        let mut found = Vec::new();
+        for n in 0..12 {
+            let block = if n < 4 { n * n * 1024 } else { self.sectors / 64 * n } % self.sectors;
+            let mut data = vec![0; BLOCK];
+            if !(0..3).any(|_| self.fetch_one(block, &mut data).is_ok()) {
+                return Err("the card does not give the data");
+            }
+            let changes: u32 = data.iter().map(|&byte| (byte ^ byte >> 1).count_ones()).sum();
+            if changes >= LIVELY {
+                found.push((changes, Sample { block: Some(block), data }));
+            }
+        }
+        found.sort_unstable_by_key(|&(changes, ..)| core::cmp::Reverse(changes)); // sort_by_key берёт на стеке 4 КБ
+        let passport = Sample { block: None, data: self.register::<16>(10, 0)?.to_vec() };
+        Ok(core::iter::once(passport).chain(found.into_iter().take(SAMPLES).map(|(_, sample)| sample)).collect())
+    }
+    /// После сбоя: карта могла недослать блок или не разобрать команду. Скорость уже обычная.
+    fn settle(&mut self) -> Done {
+        for _ in 0..3 {
+            self.bridge.run(Order::Fill, FRAME + 100)?;
+            if self.command(13, 0)? == READY && self.bridge.run(Order::Fill, 2)?.byte == 0xFF {
+                self.lost = false;
+                return Ok(());
+            }
+        }
+        Err("the card does not answer")
+    }
+    /// Сбой в данных. На двойной скорости частые сбои — повод вернуться к обычной; серий в это время быть не должно.
+    fn slip(&mut self) {
+        if self.divider != 0 || !self.ready {
+            return;
+        }
+        self.slips += SLIP;
+        if self.slips > TOO_MANY_SLIPS {
+            (self.fast, self.tired) = (self.fast * 2 + 1, Some(self.passport));
+            self.calm = "too many errors in its faster mode".into();
+            if self.speed(self.fast, true).is_err() {
+                self.lost = true;
+            }
+            warn!("microSD in Tang: too many errors, {} MHz from now on", self.megahertz());
+        }
     }
     /// Карта слышит команды. Потерянную включаем заново — если это она же.
     fn usable(&mut self) -> Done {
@@ -357,14 +632,15 @@ impl Card {
         if !self.lost {
             return Ok(());
         }
-        let (passport, sectors) = (self.passport, self.sectors);
-        let opened = self.open();
-        let known = passport != [0; 16] && self.passport != [0; 16];
-        if opened.is_ok() && (self.sectors != sectors || known && self.passport != passport) {
+        let (passport, sectors, owed) = (self.passport, self.sectors, self.owed.take());
+        self.open()?;
+        // Паспорт хоть раз не прочитался — та же ли это карта, не доказано, и прежний том на ней продолжать нельзя.
+        if self.sectors != sectors || passport == [0; 16] || self.passport != passport {
             self.forget();
             return Err("another card is in the slot");
         }
-        opened
+        self.owed = owed; // прошлая запись не удалась, а сказать об этом ещё было некому: карта ожила, но долг остался
+        Ok(())
     }
     /// Карта на месте? Заодно кончает открытые серии: стоять в них без дела ей незачем.
     pub fn check(&mut self) -> Done {
@@ -418,21 +694,23 @@ impl Card {
         let mut why = "the card does not give the data";
         for _ in 0..3 {
             self.usable()?;
-            let mut work = || {
-                self.at(17, block)?;
-                self.bridge.aim(0, FRAME)?;
-                let answer = self.bridge.run(Order::Block, TOKEN_BYTES)?;
-                if answer.late || answer.byte != TOKEN {
-                    return Err("the card does not give the data");
-                }
-                if self.take(0, to) { Ok(()) } else { Err("the data arrived damaged") }
-            };
-            match work() {
+            match self.fetch_one(block, to) {
                 Ok(()) => return Ok(()),
                 Err(text) => why = text,
             }
+            self.slip();
         }
         Err(why)
+    }
+    /// Одна попытка прочитать один блок.
+    fn fetch_one(&mut self, block: u32, to: &mut [u8]) -> Done {
+        self.at(17, block)?;
+        self.bridge.aim(0, FRAME)?;
+        let answer = self.bridge.run(Order::Block, self.token_bytes())?;
+        if answer.late || answer.byte != TOKEN {
+            return Err("the card does not give the data");
+        }
+        if self.take(0, to) { Ok(()) } else { Err("the data arrived damaged") }
     }
     /// Сколько блоков удалось прочитать подряд. `onward` — вероятно, попросят и следующие.
     fn read_series(&mut self, block: u32, to: &mut [u8], onward: bool) -> u32 {
@@ -440,7 +718,7 @@ impl Card {
             self.close_reading();
         }
         if self.reading.is_none() {
-            self.reading = Some(Reading { next: block, word: 0, asked: false });
+            self.reading = Some(Reading { next: block, word: 0, asked: false, job: None });
             if self.at(18, block).is_err() {
                 self.close_reading(); // ответа не разобрали, а начать карта могла
                 return 0;
@@ -448,6 +726,16 @@ impl Card {
         }
         let Some(mut series) = self.reading else { return 0 };
         let (mut done, count) = (0, (to.len() / BLOCK) as u32);
+        if self.rings {
+            done = self.follow_ring(&mut series, to, onward);
+            self.reading = Some(series);
+            self.slips = self.slips.saturating_sub(done);
+            if done < count {
+                self.close_reading();
+                self.slip();
+            }
+            return done; // серия остаётся открытой: такт карты стоит, а продолжение начнётся сразу
+        }
         for to in to.chunks_exact_mut(BLOCK) {
             if !series.asked && self.bridge.fetch(series.word, TOKEN_BYTES).is_err() {
                 break;
@@ -476,10 +764,36 @@ impl Card {
         }
         done
     }
+    /// То же кольцом моста. `onward` — просим сразу много: пока читатель занят своим, мост наберёт следующие блоки.
+    fn follow_ring(&self, series: &mut Reading, to: &mut [u8], onward: bool) -> u32 {
+        let (mut done, count) = (0, to.len() / BLOCK);
+        while done < count {
+            let mut job = match series.job {
+                Some(job) if !job.over() => job,
+                _ => {
+                    let wanted = if onward { LONGEST } else { (count - done) as u32 };
+                    // За концом карты блоков нет.
+                    match self.bridge.begin(false, wanted.min(LONGEST).min(self.sectors - series.next)) {
+                        Ok(job) => job,
+                        Err(_) => break,
+                    }
+                }
+            };
+            let taken = self.bridge.receive(&mut job, &mut to[done * BLOCK..]);
+            series.job = Some(job);
+            let Ok(taken) = taken else { break };
+            done += taken;
+            series.next += taken as u32;
+        }
+        done as u32
+    }
     fn close_reading(&mut self) {
         if self.reading.take().is_some() {
-            let _ = self.bridge.finish(); // мост может ещё принимать блок
-            let _ = self.stop();
+            // Мост может ещё принимать блок.
+            let idle = if self.rings { self.bridge.cancel(None).map(drop) } else { self.bridge.finish().map(drop) };
+            if idle.is_err() || self.stop().is_err() {
+                self.lost = true;
+            }
         }
     }
 
@@ -566,7 +880,8 @@ impl Card {
             self.at(25, block)?;
         }
         self.writing = Some(block);
-        let ended = self.write_blocks(data, done);
+        // Мост с кольцом передаёт блоки подряд, не показывая их нам. Ошибку в них тогда находит только сама карта — если сверяет суммы.
+        let ended = if self.rings && self.guarded { self.write_ring(data, done) } else { self.write_blocks(data, done) };
         if self.writing.is_some() {
             self.writing = Some(block + *done as u32);
             if ended.is_err() {
@@ -574,9 +889,39 @@ impl Card {
                 if self.close_writing().is_ok() && self.stop().is_ok_and(|answer| answer == SILENCE) {
                     self.lost = true;
                 }
+                self.slip();
             }
         }
         ended
+    }
+    /// Кольцом моста. Работа считается сделанной, только когда карта приняла все её блоки.
+    fn write_ring(&mut self, data: &[u8], done: &mut usize) -> Done {
+        for part in data.chunks(LONGEST as usize * BLOCK) {
+            let mut given = 0;
+            let mut job = None;
+            let ended = self.bridge.begin(true, (part.len() / BLOCK) as u32).and_then(|begun| {
+                let job = job.insert(begun);
+                while given < part.len() {
+                    given += self.bridge.transmit(job, &part[given..])? * BLOCK;
+                }
+                self.bridge.complete(job)
+            });
+            // И после удачи, и после отказа спрашиваем мост, сколько блоков карта приняла.
+            let (taken, stuck) = match self.bridge.cancel(job.as_ref()) {
+                Ok(end) => end,
+                Err(why) => {
+                    (self.lost, self.writing) = (true, None);
+                    return Err(why);
+                }
+            };
+            *done += taken;
+            if stuck {
+                (self.lost, self.writing) = (true, None); // занятая карта «стопа» не услышит: серию бросаем
+            }
+            ended?;
+        }
+        self.slips = self.slips.saturating_sub(*done as u32);
+        Ok(())
     }
     fn write_blocks(&mut self, data: &[u8], done: &mut usize) -> Done {
         let mut blocks = data.chunks_exact(BLOCK).peekable();

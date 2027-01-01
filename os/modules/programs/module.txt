@@ -2,13 +2,17 @@ name programs
 about Приложения с дисков: запуск, права, системный кэш
 kind service
 version 0.2.0
-provides programs 1.2
+provides programs 1.5
 needs files 2.2
 wants clock 1.0
+wants settings 1.0
+wants net 1.5
+wants tls 1.0
 right spawn
 right system.write
 right files
 right files.write
+right disk.format
 right net
 right net.listen
 right input

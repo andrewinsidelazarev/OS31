@@ -17,6 +17,7 @@ fn why_text(why: u32) -> &'static str {
         NET_E_LOST => "the server does not answer",
         NET_E_NO_WAY | NET_E_NO_DNS => "the network is not connected or does not answer",
         NET_E_NO_NAME => "no such name",
+        NET_E_FORBIDDEN => crate::network::FORBIDDEN,
         NET_E_PROXY => "the proxy server does not answer or refuses. See: net",
         TLS_E_NO_TIME => "the OS does not know the time yet, so certificate dates cannot be checked",
         TLS_E_NOT_TRUSTED => "the certificate is signed by someone the OS does not trust",
@@ -102,6 +103,9 @@ impl<'a> Talk<'a> {
 
 pub fn tls(c: &mut Console, rest: &str) -> Result {
     let Some((server, port)) = server_port(rest) else { return Ok(say!(c, "Usage: tls SERVER or tls SERVER:PORT\n")) };
+    if !crate::network::online(c)? {
+        return Ok(());
+    }
     let tls = Service::open("tls")?;
     let talk = Talk::start(c, &tls, server, port)?;
     if talk.why == 0
@@ -161,7 +165,7 @@ fn read_file(path: &str) -> Result<Vec<u8>> {
 }
 /// Сертификат, вставленный текстом. `None` — передумали.
 fn paste(c: &mut Console) -> Result<Option<Vec<u8>>> {
-    say!(c, "Paste the certificate, from the BEGIN line to the END line. Ctrl-C to cancel.\n");
+    say!(c, "Paste the certificate, from the BEGIN line to the END line. Esc to cancel.\n");
     let mut text = Vec::new();
     while let Some(line) = c.paste() {
         text.extend_from_slice(line.as_bytes());

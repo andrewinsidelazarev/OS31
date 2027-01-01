@@ -25,7 +25,8 @@ constexpr TickType_t load_time = pdMS_TO_TICKS(20);  // столько конт�
 os_driver_queue* written;            // спит тот, кто ждёт записи Evo в буфер
 SemaphoreHandle_t busy;              // защищает всё ниже
 SemaphoreHandle_t loaded[2];         // контроллер взял блок (SPI_SLAVE_CHAN_TX) и место под блок (..._RX)
-uint8_t* blocks[2];                  // блок для Evo и блок от неё: внутренняя память, до неё дотягивается DMA
+uint8_t* blocks[2];                  // два независимых буфера DMA: отдача из PSRAM, приём во внутреннюю память
+constexpr uint32_t dma_size(uint32_t size) { return (size + 63) & ~63u; }
 spi_slave_hd_data_t orders[2];       // описание блока драйвер ESP-IDF держит у себя до конца передачи
 bool active[2];                      // блок выставлен; приём открыт
 uint32_t received, owner;            // сколько принято; чья линия
@@ -156,7 +157,11 @@ int send(uint32_t size, os_driver_call* call) {
   if (!size || size > EVO_SPI_BLOCK) return OS_E_BAD_VALUE;
   if (active[SPI_SLAVE_CHAN_TX]) return OS_E_FULL;
   const int fetched = os_driver_fetch(call, 0, blocks[SPI_SLAVE_CHAN_TX], size);
-  return fetched < 0 ? fetched : load(SPI_SLAVE_CHAN_TX, size);
+  if (fetched < 0) return fetched;
+  // Для DMA из PSRAM выравниваем и начало, и длину. Контроллер отдаст ровно
+  // столько байтов, сколько тактов даст Evo. За концом блока нет старых данных.
+  memset(blocks[SPI_SLAVE_CHAN_TX] + size, 0, dma_size(size) - size);
+  return load(SPI_SLAVE_CHAN_TX, dma_size(size));
 }
 
 // Поднять признак «пришла команда 08» (чтение кончилось) или «07» (запись кончилась) самим: драйвер ESP-IDF снимет
@@ -203,13 +208,15 @@ int begin() {
   if (!written || !busy) return OS_E_NO_MEMORY;
   for (int i = 0; i < 2; ++i) {
     loaded[i] = xSemaphoreCreateBinary();
-    blocks[i] = static_cast<uint8_t*>(heap_caps_aligned_alloc(64, (EVO_SPI_BLOCK + 63) & ~63, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+    // Две полные страницы во внутренней памяти оставили бы ядру меньше 32 КиБ.
+    const uint32_t caps = i == SPI_SLAVE_CHAN_TX ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL;
+    blocks[i] = static_cast<uint8_t*>(heap_caps_aligned_alloc(64, dma_size(EVO_SPI_BLOCK), caps | MALLOC_CAP_DMA));
     if (!loaded[i] || !blocks[i]) return OS_E_NO_MEMORY;
   }
   spi_bus_config_t bus = {};
   bus.mosi_io_num = mosi; bus.miso_io_num = miso; bus.sclk_io_num = sck;
   bus.quadwp_io_num = bus.quadhd_io_num = bus.data4_io_num = bus.data5_io_num = bus.data6_io_num = bus.data7_io_num = -1;
-  bus.max_transfer_sz = EVO_SPI_BLOCK;
+  bus.max_transfer_sz = dma_size(EVO_SPI_BLOCK);
   spi_slave_hd_slot_config_t slot = {};
   slot.spics_io_num = cs;
   slot.command_bits = slot.address_bits = slot.dummy_bits = 8;

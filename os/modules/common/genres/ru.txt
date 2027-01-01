@@ -1,0 +1,77 @@
+# Категории и жанры программ. Общие у «Пуска» и «Файлов»: рядом с программой — один жанр, у папки — много.
+theme.games Игры
+theme.media Музыка и видео
+theme.pictures Картинки
+theme.internet Интернет
+theme.documents Документы
+theme.tools Инструменты
+theme.demo Демо
+theme.other Остальное
+one.games Игра
+one.media Музыка и видео
+one.pictures Картинки
+one.internet Интернет
+one.documents Документы
+one.tools Инструмент
+one.demo Демо
+one.other Программа
+genre.arcade аркада
+genre.adventure приключение
+genre.strategy стратегия
+genre.puzzle головоломка
+genre.racing гонки
+genre.role-playing ролевая
+genre.sport спорт
+genre.platformer платформер
+genre.shooter шутер
+genre.logic логическая
+genre.simulator симулятор
+genre.board настольная
+genre.player плеер
+genre.music-editor музыкальный редактор
+genre.video-player видеоплеер
+genre.viewer просмотр
+genre.graphics-editor графический редактор
+genre.browser браузер
+genre.messenger общение
+genre.network-tool сетевая
+genre.text-editor текстовый редактор
+genre.spreadsheet таблицы
+genre.reader чтение
+genre.archiver архиватор
+genre.file-manager файловый менеджер
+genre.system системная
+genre.programming программирование
+genre.intro интро
+genre.music-disk музыкальный диск
+genre.magazine журнал
+genres.arcade Аркады
+genres.adventure Приключения
+genres.strategy Стратегии
+genres.puzzle Головоломки
+genres.racing Гонки
+genres.role-playing Ролевые
+genres.sport Спорт
+genres.platformer Платформеры
+genres.shooter Шутеры
+genres.logic Логические
+genres.simulator Симуляторы
+genres.board Настольные
+genres.player Плееры
+genres.music-editor Музыкальные редакторы
+genres.video-player Видеоплееры
+genres.viewer Просмотр
+genres.graphics-editor Графические редакторы
+genres.browser Браузеры
+genres.messenger Общение
+genres.network-tool Сетевые
+genres.text-editor Текстовые редакторы
+genres.spreadsheet Таблицы
+genres.reader Чтение
+genres.archiver Архиваторы
+genres.file-manager Файловые менеджеры
+genres.system Системные
+genres.programming Программирование
+genres.intro Интро
+genres.music-disk Музыкальные диски
+genres.magazine Журналы

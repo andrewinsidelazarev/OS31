@@ -1,7 +1,7 @@
 //! Раскладки: какой знак на какой клавише. Каждая — текстовый файл в `layouts`; как его писать — в `layouts/en.txt`.
 use os::{
     abi::*,
-    alloc::{boxed::Box, string::String, vec::Vec},
+    alloc::{string::String, vec, vec::Vec},
 };
 
 /// Свои раскладки ОС. Место в списке — номер языка в `abi/input.h`, поэтому новые дописывают в конец.
@@ -50,7 +50,8 @@ pub enum Level {
 pub struct Layout {
     pub mark: String,
     pub name: String,
-    signs: [[Sign; KEYS]; 4],
+    /// Четыре ряда знаков — по одному на каждый [`Level`]. Они большие, поэтому лежат в общей памяти, а не на стеке.
+    signs: Vec<[Sign; KEYS]>,
     /// Буквы — латинские: сочетания с Ctrl берут знак с неё, а не с английской.
     pub latin: bool,
 }
@@ -58,7 +59,7 @@ pub struct Layout {
 impl Layout {
     /// Разобрать файл раскладки. `None` — в нём ошибка.
     pub fn read(text: &str) -> Option<Layout> {
-        let mut layout = Layout { mark: String::new(), name: String::new(), signs: [[Sign::None; KEYS]; 4], latin: false };
+        let mut layout = Layout { mark: String::new(), name: String::new(), signs: vec![[Sign::None; KEYS]; 4], latin: false };
         let (mut level, mut filled) = (4, [0; 4]);
         for line in text.lines().map(str::trim_end) {
             // Строка с решётки — пояснение, если это не ряд знаков: у немецкой ряд решёткой кончается, но ни у одной не начинается.
@@ -134,10 +135,10 @@ pub fn join(accent: char, letter: char) -> Option<char> {
 }
 
 /// Все раскладки: свои, а последней — та, что человек дал в настройке `input.own`.
-pub struct Layouts(Vec<Box<Layout>>);
+pub struct Layouts(Vec<Layout>);
 impl Layouts {
     pub fn new() -> Layouts {
-        Layouts(FILES.iter().filter_map(|text| Layout::read(text).map(Box::new)).collect())
+        Layouts(FILES.iter().filter_map(|text| Layout::read(text)).collect())
     }
     /// Сменить свою раскладку пользователя. `false` — в тексте ошибка: её нет в списке.
     pub fn own(&mut self, text: &str) -> bool {
@@ -146,10 +147,10 @@ impl Layouts {
             return true;
         }
         let layout = Layout::read(text).map(|layout| Layout { mark: "own".into(), ..layout });
-        layout.map(|layout| self.0.push(Box::new(layout))).is_some()
+        layout.map(|layout| self.0.push(layout)).is_some()
     }
     pub fn get(&self, number: u32) -> Option<&Layout> {
-        self.0.get(number as usize).map(|layout| &**layout)
+        self.0.get(number as usize)
     }
     pub fn english(&self) -> &Layout {
         &self.0[INPUT_ENGLISH as usize]

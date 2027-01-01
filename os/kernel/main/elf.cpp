@@ -61,22 +61,21 @@ bool elf_section(const Memory& file, const char* name, uint32_t* offset, uint32_
 //
 // Пара lr/sc годится, если она и команды сразу за ней — в одной странице. Начинается она у самого конца страницы — и чужое
 // изменение так же пропадает: на плате терялось, когда от lr до конца страницы было от 4 до 22 байтов. Запас — до 32.
-// OS_OK, OS_E_BAD_VALUE — нашлась такая команда, OS_E_BAD_MODULE — разделы файла испорчены.
+// Смотрим те части файла, которые ядро сделает исполняемыми. Списку разделов верить нельзя: его в файле может не быть вовсе.
+// OS_OK, OS_E_BAD_VALUE — нашлась такая команда, OS_E_BAD_MODULE — файл испорчен.
 constexpr uint32_t pair_room = 32;
 static int check_code(const Memory& file, const FileHeader& header) {
-  enum { SectionProgram = 1, SectionCode = 4 };
-  if (header.section_size != sizeof(Section) || header.section_count > section_limit) return OS_E_BAD_MODULE;
-  uint32_t unseen = file.size;  // настоящие разделы не перекрываются, вместе они не больше файла; иначе проверка могла бы длиться часами
-  for (int i = 0; i < header.section_count; ++i) {
-    Section section;
-    if (!read(file, header.section_offset + i * sizeof(Section), &section, sizeof section)) return OS_E_BAD_MODULE;
-    if (section.type != SectionProgram || !(section.flags & SectionCode)) continue;
-    if (section.size > unseen) return OS_E_BAD_MODULE;
-    unseen -= section.size;
+  uint32_t unseen = file.size;  // части настоящего файла не перекрываются, вместе они не больше него; иначе проверка могла бы длиться часами
+  for (int i = 0; i < header.program_count; ++i) {
+    Segment part;
+    if (!read(file, header.program_offset + i * sizeof(Segment), &part, sizeof part)) return OS_E_BAD_MODULE;
+    if (part.type != SegmentLoad || !(part.flags & CanExecute)) continue;
+    if (part.file_size > unseen) return OS_E_BAD_MODULE;
+    unseen -= part.file_size;
     uint16_t half[128];
-    for (uint32_t at = 0; at + 4 <= section.size; ) {
-      const uint32_t left = section.size - at, bytes = left < sizeof half ? left & ~1u : sizeof half;
-      if (!read(file, section.offset + at, half, bytes)) return OS_E_BAD_MODULE;
+    for (uint32_t at = 0; at + 4 <= part.file_size; ) {
+      const uint32_t left = part.file_size - at, bytes = left < sizeof half ? left & ~1u : sizeof half;
+      if (!read(file, part.offset + at, half, bytes)) return OS_E_BAD_MODULE;
       const uint32_t count = bytes / 2;
       uint32_t n = 0;
       while (n + 1 < count) {
@@ -85,7 +84,7 @@ static int check_code(const Memory& file, const FileHeader& header) {
           const uint32_t kind = half[n + 1] >> 11;
           const bool release = half[n + 1] & 1 << 9;  // пометка rl
           if (kind != 2 && !(kind == 3 && !release)) return OS_E_BAD_VALUE;
-          const uint32_t place = section.address + at + n * 2 & page_mask;
+          const uint32_t place = part.address + at + n * 2 & page_mask;
           if (kind == 2 && page_size - place < pair_room) return OS_E_BAD_VALUE;
         }
         n += 2;
@@ -160,8 +159,9 @@ int elf_load_driver(const Memory& file, bool internal, const char* name, uint32_
     if (s.address + s.memory_size > size) size = s.address + s.memory_size;
   }
   if (!size || !dynamic_offset || header.entry >= size) return OS_E_BAD_MODULE;
-  // Память драйвера не возвращается: он работает до выключения.
-  uint8_t* const base = static_cast<uint8_t*>(heap_caps_aligned_calloc(128, 1, size, internal ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM));
+  // Память драйвера не возвращается: он работает до выключения. Берём её целыми строками кэша — почему, сказано у make_executable().
+  const uint32_t room = size + code_line - 1 & ~(code_line - 1);
+  uint8_t* const base = static_cast<uint8_t*>(heap_caps_aligned_calloc(code_line, 1, room, internal ? MALLOC_CAP_INTERNAL : MALLOC_CAP_SPIRAM));
   if (!base) return OS_E_NO_MEMORY;
   const uint32_t shift = reinterpret_cast<uint32_t>(base);
   int result = OS_OK;
@@ -202,7 +202,7 @@ int elf_load_driver(const Memory& file, bool internal, const char* name, uint32_
     }
   }
   if (result != OS_OK) { heap_caps_free(base); return result; }
-  make_executable(base, size);
+  make_executable(base, room);
   if (values[DynInit]) {  // конструкторы глобальных объектов C++
     for (uint32_t i = 0; i < values[DynInitSize] / 4; ++i) reinterpret_cast<void (*const*)()>(base + values[DynInit])[i]();
   }

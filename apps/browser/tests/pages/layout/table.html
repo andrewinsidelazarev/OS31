@@ -1,0 +1,17 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><script src="rects.js"></script><style>
+body { font: 16px/20px "Liberation Sans"; margin: 8px }
+table { margin: 0 0 10px }
+</style></head><body>
+<table id="t1"><tr><td>a</td><td>longer cell</td></tr><tr><td>cc</td><td>d</td></tr></table>
+<table id="t2" border="1" cellpadding="5" cellspacing="0" width="400"><tr><th>Head</th><th>Second</th></tr><tr><td>text</td><td>some more text here</td></tr></table>
+<table id="t3" style="width:500px;border-collapse:collapse"><tr><td style="width:100px">fixed</td><td style="width:30%">percent</td><td>rest</td></tr></table>
+<table id="t4" cellspacing="4"><tr><td rowspan="2">row span</td><td>1</td><td>2</td></tr><tr><td colspan="2">col span is wide</td></tr></table>
+<table id="t5" style="width:300px"><tr><td>A long text that must wrap because the table is narrow</td><td>short</td></tr></table>
+<table id="t6" style="table-layout:fixed;width:300px"><tr><td style="width:50px">averyverylongword</td><td>2</td><td>3</td></tr></table>
+<table id="t7"><caption>Caption text</caption><thead><tr><th>h</th></tr></thead><tfoot><tr><td>foot</td></tr></tfoot><tbody><tr><td>body</td></tr></tbody></table>
+<table id="t8" height="100"><tr><td valign="top">top</td><td>middle</td><td valign="bottom">bottom</td></tr></table>
+<div id="t9" style="display:table;width:300px"><div style="display:table-cell">cell 1</div><div style="display:table-cell;vertical-align:middle;height:50px">cell 2</div></div>
+<div id="t10"><span style="display:table-cell;padding:5px">lonely cell</span><span style="display:table-cell">second</span></div>
+<table id="t11" align="center"><tr><td>centered table</td></tr></table>
+<table id="t12" style="width:100%"><tr><td width="50%">half</td><td><table><tr><td>nested</td><td>table</td></tr></table></td></tr></table>
+</body></html>

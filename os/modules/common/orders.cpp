@@ -21,7 +21,7 @@ const char* result_text(uint8_t result) {
     case EVO_E_ORDER: return "Evo did not understand the order";
     case EVO_E_WAIT: return "port wait timed out";
     case EVO_E_FULL: return "music buffer is full";
-    case EVO_E_WC_FILE: return "WC file is not usable";
+    case EVO_E_WC_FILE: return "WC file is damaged or unreadable";
     case EVO_E_SD_SILENT: return "SD card does not answer";
     case EVO_E_SD_ANSWER: return "SD card reported an error";
     case EVO_E_SD_RANGE: return "sector is beyond the end of the card";

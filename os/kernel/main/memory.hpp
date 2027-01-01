@@ -4,12 +4,12 @@
 #include <cstdint>
 #include <new>
 #include "esp_heap_caps.h"
+#include "share.hpp"
 #include "sync.hpp"
 #include "os_abi.h"
 
 namespace os {
 
-constexpr uint32_t page_size = 4096;
 constexpr uint32_t page_mask = page_size - 1;
 
 // Адреса, которые видит программа. У каждого процесса они свои, поэтому одинаковы у всех.
@@ -80,6 +80,10 @@ class AddressSpace {
 
   uint32_t satp() const { return satp_; }
   uint32_t used() const { return used_; }
+  // Сколько страниц этот процесс ещё может получить в счёт своей доли (share.hpp). Служб доли не касаются.
+  uint32_t left() const { return keep_ ? share_left(pages.free(), used_, lends_ ? 0 : leave_pages) : pages.free(); }
+  void lend() { lends_ = true; }  // обещал отдать лишнее по просьбе: доля больше
+  bool over_limit(uint32_t bytes) const { return used_ + bytes / page_size > limit_; }  // больше, чем сам указал в описании
 
  private:
   friend class Pin;
@@ -91,6 +95,8 @@ class AddressSpace {
   uint32_t* root_ = nullptr;
   uint32_t satp_ = 0, limit_ = 0, keep_ = 0;
   volatile uint32_t used_ = 0;
+  uint32_t borrowed_ = 0;      // сколько страниц взято сверх доли
+  bool lends_ = false;
   Mutex lock_;                 // его берут те, кто меняет таблицу
   std::atomic<uint32_t> pins_[2] = {};  // сколько сейчас чтений таблицы, начатых в чётную и нечётную эпоху
   std::atomic<uint32_t> epoch_ = 0;
@@ -126,7 +132,8 @@ inline Memory kernel_memory(const void* data, uint32_t size) { return {nullptr, 
 enum CopyResult { Copied, BadSource, BadTarget };
 CopyResult copy(const Memory& to, uint32_t to_offset, const Memory& from, uint32_t from_offset, uint32_t bytes);
 
-void make_executable(void* memory, uint32_t bytes);  // код записан как данные: показать его процессору как команды
+constexpr uint32_t code_line = 128;                  // кратно строке любого кэша этой микросхемы
+void make_executable(void* memory, uint32_t bytes);  // код записан как данные: показать его процессору как команды; целыми строками кэша
 void flush_translations();                           // забыть старые страницы на обоих ядрах процессора
 
 }  // namespace os

@@ -1,0 +1,10 @@
+kind archive
+format tar TAR
+mime application/x-tar application/gtar
+names tar
+at 257 75 73 74 61 72
+trust name
+format gz GZ
+mime application/gzip application/x-gzip application/x-gtar application/x-tgz
+names gz tgz taz
+trust name

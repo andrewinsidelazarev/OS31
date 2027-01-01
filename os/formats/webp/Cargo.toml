@@ -1,0 +1,20 @@
+[package]
+name = "webp"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+os = { path = "../../sdk/rust" }
+
+# Точек в картинке миллионы, поэтому здесь важнее скорость, чем размер. Переполнения ловят проверки на ПК, где они включены.
+[profile.release.package.webp]
+opt-level = 3
+overflow-checks = false
+
+# Подгонка под размер экрана и чтение байтов файла лежат в библиотеке os (os::codec), а работают они над каждой точкой и каждым
+# байтом: им нужна та же быстрая сборка. Без этой строки они собрались бы «на размер» и с проверками переполнения.
+[profile.release.package.os]
+opt-level = 3
+overflow-checks = false

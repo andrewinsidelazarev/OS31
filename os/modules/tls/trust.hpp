@@ -7,7 +7,8 @@
 
 constexpr uint32_t certificate_limit = 16 * 1024;     // один сертификат, байтов DER
 
-void trust_begin(int files);                          // прочитать, что изменил пользователь
+void trust_begin(int files);                          // где лежит то, что изменил пользователь
+int trust_ready();                                    // оно прочитано? Нет — прочитать. Ошибка — верить пока никому нельзя
 void trust_attach(mbedtls_ssl_config* config);        // Mbed TLS будет искать центры здесь
 bool trust_has_host(const char* host);                // для этого сервера пользователь добавил сертификат
 // Сертификат сервера host проверен, изъяны — в flags. Верить ли? 0 — да, иначе причина TLS_E_...

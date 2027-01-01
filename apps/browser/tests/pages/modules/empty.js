@@ -1,0 +1,1 @@
+(globalThis.steps ??= []).push("empty");

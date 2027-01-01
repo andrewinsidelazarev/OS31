@@ -229,6 +229,8 @@ class NetSerialTest(unittest.TestCase):
         self.screens[-1].wait(PROMPT)
 
     def test_only_console(self) -> None:
+        self.connect().line.write(b"\r")
+        self.screens[-1].wait(PROMPT)                                                   # консоль линию уже заняла
         for kind in (host.PROGRAM, host.SERVICE):                                       # программе нельзя, другой службе — линия занята
             other = Client("spy", kind)
             handle = other.open("serial.net")
@@ -280,7 +282,7 @@ class FrameTest(unittest.TestCase):
                 netline.CODES = before
 
     def test_ways(self) -> None:
-        a, b = netline.Way("CODE", "x", "1", "2"), netline.Way("CODE", "x", "1", "2")
+        a, b = (netline.Way("CODE", "console", "x", "1", "2") for _ in range(2))
         for text in (b"", b"a", b"b" * 32, b"c" * 4096):
             frame = a.close(0, text)
             self.assertNotIn(text[:8] or b"\0" * 9, frame)

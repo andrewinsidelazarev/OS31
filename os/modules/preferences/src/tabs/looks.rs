@@ -32,7 +32,7 @@ fn toggled(list: &str, word: &str) -> String {
     words.join(" ")
 }
 /// Виджеты, которые можно убрать или поднять поверх всего. Имена — как в саде виджетов.
-const WIDGETS: [&str; 10] = ["start", "groups", "windows", "language", "bluetooth", "sound", "wifi", "clock", "title", "folder"];
+const WIDGETS: [&str; 12] = ["start", "groups", "windows", "language", "bluetooth", "sound", "wifi", "clock", "weather", "playing", "title", "folder"];
 
 pub fn desk(p: &mut Page) {
     let garden = p.now("shell.garden", "windows");
@@ -50,7 +50,7 @@ pub fn desk(p: &mut Page) {
 
     p.head("desk.wall.head");
     let wall = p.now("shell.wallpaper", "");
-    let mut chips = vec![Chip::main(p.say("choose"), Act::Dialog(Dialog::Files(Files::Wall, near(&wall))))];
+    let mut chips = vec![Chip::new(p.say("choose"), Act::Dialog(Dialog::Files(Files::Wall, near(&wall))))];
     if !wall.is_empty() {
         chips.push(Chip::new(p.say("remove"), Act::Set("shell.wallpaper", None)));
     }
@@ -73,7 +73,9 @@ pub fn desk(p: &mut Page) {
     let (hidden, over) = (p.now("shell.hide", ""), p.now("shell.over", ""));
     let has = |list: &str, name: &str| list.split(' ').any(|one| one == name);
     for (id, name) in
-        ["w.start", "w.groups", "w.windows", "w.language", "w.bluetooth", "w.sound", "w.wifi", "w.clock", "w.title", "w.folder"].into_iter().zip(WIDGETS)
+        ["w.start", "w.groups", "w.windows", "w.language", "w.bluetooth", "w.sound", "w.wifi", "w.clock", "w.weather", "w.playing", "w.title", "w.folder"]
+            .into_iter()
+            .zip(WIDGETS)
     {
         let shown = !has(&hidden, name);
         let above = Chip::new(p.say("widget.over"), Act::Set("shell.over", Some(toggled(&over, name)))).on(has(&over, name));
@@ -91,6 +93,8 @@ pub fn screen(p: &mut Page) {
     options.extend(times.iter().map(|(text, value)| (text.as_str(), value.as_str())));
     p.choice("screen.idle", "screen.idle", "0", &options);
     p.number("light", "light.brightness", 20, (0, 100, 5), |value| value.to_string() + " %");
+    // Подсказки у кнопок без слов: что кнопка делает и какими клавишами то же делается (решение пользователя 27.12.2026).
+    p.yes("screen.hints", "shell.hints", true);
 }
 
 pub fn sound(p: &mut Page) {
@@ -127,7 +131,7 @@ pub fn sound(p: &mut Page) {
     if let Some(output) = facts.outputs.iter().find(|output| is(output, AUDIO_CURRENT)).or(facts.outputs.first()) {
         p.slide("sound.volume", Slide::Volume(output.number), output.volume.into());
         let muted = is(output, AUDIO_MUTED);
-        p.switch("sound.mute", muted, Act::Do(Job::Mute(!muted)));
+        p.switch("sound.mute", muted, Act::Do(Job::Mute(output.number, !muted)));
         let busy = facts.busy.contains(&"beep");
         p.chips("sound.test", vec![Chip::new(p.say(if busy { "sound.testing" } else { "sound.try" }), Act::Do(Job::Beep))]);
     }

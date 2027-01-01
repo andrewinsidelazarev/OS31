@@ -14,6 +14,9 @@ struct Slice {
   uint32_t block_size;
   SectorCache* cache;
   const uint8_t* window;   // сектор, через который FatFs смотрит на папки и таблицы: читает в него — это работа для кэша
+  void (*progress)(void*, uint32_t) = nullptr;  // доля записи при форматировании, 0–1000
+  void* context = nullptr;
+  uint32_t written = 0, total = 0;  // служебные секторы, у exFAT полный объём известен после записи таблицы регистра
 };
 
 int slice_take(const Slice& slice);  // номер тома для FatFs, 0–9; -1 — все заняты

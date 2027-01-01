@@ -100,16 +100,20 @@ void port_server_lost(Port* port, Port::State next) {
     if (session->known) { session->known = false; session->restarted = true; }
   }
   // Вызовы от клиентов, которых прежняя служба знала, могут опираться на её забытое состояние
-  // (например, на номер открытого файла). Их возвращаем; остальные дождутся новой службы.
+  // (например, на номер открытого файла). Их возвращаем все, сколько бы потоков клиента ни ждало; остальные дождутся новой службы.
   for (Call** link = &port->calls; *link; ) {
     Call* const call = *link;
     if (call->session->restarted) {
       *link = call->next;
-      call->session->restarted = false;
+      call->session->told = true;
       call_finish(call, OS_E_RESTARTED);
     } else {
       link = &call->next;
     }
+  }
+  // Кто узнал о перезапуске из этих ответов или из ответа на принятый вызов, тому следующий вызов о нём уже не скажет.
+  for (Session* session = port->sessions; session; session = session->next) {
+    if (session->told) session->told = session->restarted = false;
   }
 }
 
@@ -186,12 +190,9 @@ int port_call(Session* session, Call& call, uint32_t timeout_ms) {
   return call.status;
 }
 
-int port_post(Session* session, uint32_t code, const uint32_t arg[4]) {
-  Guard guard(kernel);
-  Port* const port = session->port;
+static int add_event(Port* port, uint32_t client, bool from_program, uint32_t code, const uint32_t arg[4]) {
   if (port->state == Port::Failed || !port->owner) return OS_E_STOPPED;
   if (port->event_count == Port::event_limit) return OS_E_FULL;
-  const bool from_program = port->name[0] && session->kind == OS_KIND_PROGRAM;
   if (from_program) {
     int theirs = 0;
     for (int i = 0; i < port->event_count; ++i) theirs += port->events[(port->event_first + i) % Port::event_limit].from_program;
@@ -200,13 +201,19 @@ int port_post(Session* session, uint32_t code, const uint32_t arg[4]) {
   if (!port->events) port->events = static_cast<Event*>(heap_caps_malloc(Port::event_limit * sizeof(Event), MALLOC_CAP_SPIRAM));
   if (!port->events) return OS_E_NO_MEMORY;
   Event& event = port->events[(port->event_first + port->event_count++) % Port::event_limit];
-  event.client = session->id;
+  event.client = client;
   event.code = code;
   event.from_program = from_program;
   for (int i = 0; i < 4; ++i) event.arg[i] = arg ? arg[i] : 0;
   port->owner->inbox.wake_all();
   return OS_OK;
 }
+int port_post(Session* session, uint32_t code, const uint32_t arg[4]) {
+  Guard guard(kernel);
+  Port* const port = session->port;
+  return add_event(port, session->id, port->name[0] && session->kind == OS_KIND_PROGRAM, code, arg);
+}
+int port_tell(Port* port, uint32_t code, const uint32_t arg[4]) { return add_event(port, 0, false, code, arg); }
 
 // ---- Доли ----
 // Мест для принятых вызовов у службы 240. Если их займёт один клиент вызовами, на которые долго нет ответа, остальных она не
@@ -218,7 +225,8 @@ constexpr int ports_of_programs = 128;     // из 256 ручек службы
 struct Shares {
   struct { const Module* client; int calls; } list[32];
   int count = 0, programs = 0;
-  explicit Shares(const Process& server) {
+  const Process& server;
+  explicit Shares(const Process& process) : server(process) {
     for (const auto& token : server.tokens) {
       if (!token.call) continue;
       const Session& session = *token.call->session;
@@ -230,8 +238,12 @@ struct Shares {
     }
   }
   bool room_for(const Session& session) const {
-    int own = 0;
-    for (int i = 0; i < count; ++i) if (list[i].client == session.client) own = list[i].calls;
+    int own = 0, i = 0;
+    while (i < count && list[i].client != session.client) ++i;
+    if (i < count) own = list[i].calls;
+    else if (count == 32) {  // клиентов больше, чем строк в списке: этого считаем отдельно
+      for (const auto& token : server.tokens) own += token.call && token.call->session->client == session.client;
+    }
     return session.kind == OS_KIND_PROGRAM ? own < calls_of_program && programs < calls_of_programs : own < calls_of_service;
   }
 };
@@ -315,23 +327,27 @@ int port_receive(Process& process, int handle, os_request& request, const Memory
     memcpy(request.arg, call->arg, sizeof request.arg);
     request.in_size = call->in.size;
     request.out_size = call->out.size;
-    if (call->passed) {
-      request.passed = process.add_handle(Handle::ToPort, call->passed);
-      if (request.passed > 0) {
-        call->passed->known = true;  // служба закроет порт или упадёт — его хозяин узнает: OS_CODE_DISCONNECT
-        call->passed = nullptr;      // теперь связь принадлежит службе
-      }
-    }
     ++call->copying;
     kernel.unlock();
     const uint32_t bytes = call->in.size < buffer.size ? call->in.size : buffer.size;
     const CopyResult copied = copy(buffer, 0, call->in, 0, bytes);
     kernel.lock();
     if (--call->copying == 0) call->changed.wake_all();
-    if (copied == Copied) { kernel.unlock(); return OS_OK; }
+    // Порт отдаём последним, когда данные вызова уже у службы. Иначе клиент с запретным адресом получил бы свою ошибку, а ручка осталась бы у службы, и
+    // о ней она не узнала бы: сотня таких вызовов заняла бы все её места.
+    int given = OS_OK;
+    if (copied == Copied && call->passed) {
+      given = process.add_handle(Handle::ToPort, call->passed);
+      if (given > 0) {
+        request.passed = given;
+        call->passed->known = true;  // служба закроет порт или упадёт — его хозяин узнает: OS_CODE_DISCONNECT
+        call->passed = nullptr;      // теперь связь принадлежит службе
+      }
+    }
+    if (copied == Copied && given >= 0) { kernel.unlock(); return OS_OK; }
     // Клиент дал запретный адрес — ошибка ему, а служба ждёт следующего вызова. Запретный адрес у
     // самой службы — ошибка ей; клиенту вызов возвращаем, чтобы он не ждал вечно.
-    call_finish(call, copied == BadSource ? OS_E_BAD_ADDRESS : OS_E_IO);
+    call_finish(call, copied == Copied ? given : copied == BadSource ? OS_E_BAD_ADDRESS : OS_E_IO);
     if (copied == BadTarget) { kernel.unlock(); return OS_E_BAD_ADDRESS; }
     const int32_t port_number = request.port;
     request = {};

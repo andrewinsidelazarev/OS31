@@ -33,6 +33,10 @@ pub enum Kind {
     Sound,
     Wifi,
     Clock,
+    /// Погода в выбранном месте.
+    Weather,
+    /// Что играет свёрнутая программа.
+    Playing,
     Title,
     Folder,
 }
@@ -49,6 +53,8 @@ const KINDS: &[(&str, Kind)] = &[
     ("sound", Kind::Sound),
     ("wifi", Kind::Wifi),
     ("clock", Kind::Clock),
+    ("weather", Kind::Weather),
+    ("playing", Kind::Playing),
     ("title", Kind::Title),
     ("folder", Kind::Folder),
 ];
@@ -92,6 +98,8 @@ pub struct Plan {
     pub free: Rect,
 }
 
+/// Панель в панели, а в ней ещё одна — глубже никому не нужно. И размеры считаются по этому дереву в глубину: предел бережёт стек.
+const DEEP: usize = 8;
 const PAD: i32 = 6;
 const GAP: i32 = 4;
 
@@ -114,6 +122,10 @@ impl<'a> Garden<'a> {
                 continue;
             }
             branch.retain(|&(deep, _)| deep < indent);
+            if branch.len() >= DEEP {
+                strange(line);
+                continue;
+            }
             let parent = branch.last().map(|&(_, plant)| plant).filter(|&plant| plants[plant].kind == Kind::Panel);
             let mut plant = Plant { kind, line, parent, children: Vec::new(), floor: 0 };
             // Значки — ниже всех виджетов, выше только обоев. Лист со столбиком значков — во всю высоту стола, и мышь
@@ -152,20 +164,23 @@ impl<'a> Garden<'a> {
             return leaf(plant);
         }
         let (mut along, mut across) = (0, 0);
-        for child in self.present(plant, leaf) {
-            let (w, h) = self.size(child, leaf);
+        for (_, (w, h)) in self.present(plant, leaf) {
             let (length, thickness) = if self.column(plant) { (h, w) } else { (w, h) };
             along += length + GAP;
             across = across.max(thickness);
         }
-        let (along, across) = (along - GAP.min(along) + 2 * PAD, (across + 2 * PAD).max(self.0[plant].number("size", 0)));
+        // Поперёк подложка шире самого толстого виджета на поля с обеих сторон. Но если её толщину назвали (`size=34`) и
+        // виджеты в неё помещаются, она такая, как названа: поля — то, что осталось. Иначе тонкая полоса в 34 точки с
+        // виджетами по 28 вырастала до 40 (замечание дизайнера, 27.12.2026).
+        let named = self.0[plant].number("size", 0);
+        let (along, across) = (along - GAP.min(along) + 2 * PAD, if named >= across { named.max(across) } else { across + 2 * PAD });
         if self.column(plant) { (across, along) } else { (along, across) }
     }
 
-    /// Дети, которым есть что показать: остальные не занимают ни места, ни промежутка.
-    fn present(&self, plant: usize, leaf: &dyn Fn(usize) -> (i32, i32)) -> Vec<usize> {
-        let seen = |child: &usize| self.0[*child].kind == Kind::Stretch || self.size(*child, leaf) != (0, 0);
-        self.0[plant].children.iter().copied().filter(seen).collect()
+    /// Дети, которым есть что показать, и их размеры: остальные не занимают ни места, ни промежутка. Размер каждого считается один раз.
+    fn present(&self, plant: usize, leaf: &dyn Fn(usize) -> (i32, i32)) -> Vec<(usize, (i32, i32))> {
+        let all = self.0[plant].children.iter().map(|&child| (child, self.size(child, leaf)));
+        all.filter(|&(child, size)| self.0[child].kind == Kind::Stretch || size != (0, 0)).collect()
     }
 
     pub fn arrange(&self, width: i32, height: i32, leaf: &dyn Fn(usize) -> (i32, i32)) -> Plan {
@@ -250,16 +265,17 @@ impl<'a> Garden<'a> {
 
     /// Расставить детей подложки.
     fn stand(&self, plant: usize, leaf: &dyn Fn(usize) -> (i32, i32), at: &mut [Rect]) {
-        let (column, home, children) = (self.column(plant), at[plant], &self.present(plant, leaf));
+        let (column, home) = (self.column(plant), at[plant]);
+        let (children, sizes): (Vec<usize>, Vec<(i32, i32)>) = self.present(plant, leaf).into_iter().unzip();
         if children.is_empty() {
             return;
         }
         let whole = if column { home.h } else { home.w } - 2 * PAD - GAP * (children.len() as i32 - 1);
-        let mut sizes: Vec<(i32, i32)> = children.iter().map(|&child| self.size(child, leaf)).map(|(w, h)| if column { (h, w) } else { (w, h) }).collect();
+        let mut sizes: Vec<(i32, i32)> = sizes.into_iter().map(|(w, h)| if column { (h, w) } else { (w, h) }).collect();
         let used: i32 = sizes.iter().map(|size| size.0).sum();
         let count = |kind| children.iter().filter(|&&child| self.0[child].kind == kind).count() as i32;
         let (springs, lists) = (count(Kind::Stretch), count(Kind::Windows));
-        for (size, &child) in sizes.iter_mut().zip(children) {
+        for (size, &child) in sizes.iter_mut().zip(&children) {
             match self.0[child].kind {
                 Kind::Stretch if whole > used => size.0 += (whole - used) / springs,
                 Kind::Windows if whole < used => size.0 = (size.0 - (used - whole) / lists).max(0), // тесно — уступают кнопки окон
@@ -267,7 +283,7 @@ impl<'a> Garden<'a> {
             }
         }
         let mut next = if column { home.y } else { home.x } + PAD;
-        for (&(length, thickness), &child) in sizes.iter().zip(children) {
+        for (&(length, thickness), &child) in sizes.iter().zip(&children) {
             at[child] = if column {
                 Rect::new(home.x + (home.w - thickness) / 2, next, thickness, length)
             } else {

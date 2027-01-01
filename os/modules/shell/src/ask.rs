@@ -9,6 +9,7 @@ use crate::{
 use os::{
     alloc::{format, string::String, vec, vec::Vec},
     icons::{self, Icon},
+    net::Access,
     screen::*,
     ui::Line,
     words::Words,
@@ -16,6 +17,8 @@ use os::{
 
 const WIDE: i32 = 640;
 const CHIP: i32 = 34;
+/// Подпись, зазор, переключатель и зазор до следующего.
+const NET: i32 = 26 + 4 + 40 + 8;
 /// Длиннее имя группы не бывает: оно стоит и на кнопке, и в меню.
 pub const LONGEST: usize = 24;
 
@@ -43,6 +46,8 @@ pub struct Ask {
     pub app: App,
     /// О каких правах просит, через пробел.
     pub rights: String,
+    /// Просит и сеть: насколько далеко её пускать. Поэтому самого права `net` в списке нет — вместо него выбор.
+    pub access: Option<Access>,
     /// Игра Evo: то, что она сохранит, пропадёт при сбросе.
     pub lost: bool,
     /// Спросить ли, добавлять ли в «Пуск», и что сейчас отвечено.
@@ -51,6 +56,10 @@ pub struct Ask {
     pub group: String,
     /// Имя новой группы, пока его набирают.
     pub typing: Option<Line>,
+    /// Человек уже решил, что это та самая программа (`verify::Doubt`): служба programs ждёт его слова, даже если прав программа не просит.
+    pub sure: bool,
+    /// Файл, который программе дали открыть («Открыть с помощью»); пусто — просто запуск.
+    pub open: String,
 }
 
 /// Слова, в которых `%` — имя программы или группы.
@@ -96,7 +105,7 @@ impl Ask {
             What::Disk | What::Tune => "disk.title",
             What::Rename => "rename.title",
         };
-        with(words, key, &if self.what == What::Rename { shelf::title(words, &self.group) } else { self.app.name().into() })
+        with(words, key, &if self.what == What::Rename { shelf::title(words, &self.group) } else { self.app.title(words) })
     }
     /// Кнопки групп и их места, считая от левого верхнего угла. Последняя — «Новая группа…».
     fn chips(&self, c: &Canvas, extra: &Extra) -> Vec<(Rect, String, Act)> {
@@ -121,7 +130,7 @@ impl Ask {
     }
     pub fn draw(&self, c: &mut Canvas, extra: &Extra) -> Rect {
         let look = c.look;
-        let rights: Vec<&str> = self.rights.split_whitespace().collect();
+        let rights: Vec<&str> = self.rights.split_whitespace().filter(|right| *right != "net").collect();
         let chips = if self.grouping() && self.typing.is_none() { self.chips(c, extra) } else { Vec::new() };
         // Сначала — сколько места нужно, потом плита, потом всё, что на ней.
         let warnings = if self.plays() { play::warnings(c.words, self.lost) } else { Vec::new() };
@@ -129,6 +138,7 @@ impl Ask {
         high += if self.tunes() { play::HIGH } else { 0 };
         high += if warnings.is_empty() { 0 } else { warnings.len() as i32 * 26 + 8 };
         high += if rights.is_empty() { 0 } else { 30 + rights.len() as i32 * 26 + 8 };
+        high += if self.access.is_some() { NET } else { 0 };
         high += if self.offer { 44 } else { 0 };
         high += chips.last().map_or(0, |(at, ..)| 30 + at.bottom() + 10);
         high += if self.typing.is_some() { 30 + 44 + 10 } else { 0 };
@@ -152,6 +162,11 @@ impl Ask {
                 top += 26;
             }
             top += 8;
+        }
+        if let Some(access) = self.access {
+            c.short(BODY, Rect::new(left, top, wide, 26), c.say("first.net"), look.dim);
+            segments(c, Rect::new(left, top + 30, wide, 40), access, extra);
+            top += NET;
         }
         if self.tunes() {
             play::rows(c, self.app.choice, left, top);
@@ -226,10 +241,34 @@ impl Ask {
     }
 }
 
+/// Насколько далеко пускать в сеть: три равные части. Буквы здесь меньше обычных — иначе не помещается «Интернет и домашняя сеть».
+fn segments(c: &mut Canvas, at: Rect, now: Access, extra: &Extra) {
+    let look = c.look;
+    c.steps.round(at, look.field, 10);
+    c.steps.border(at, look.line, 10);
+    let (from, room) = (at.x + 3, at.w - 6 - 2 * 2);
+    for (place, access) in Access::ALL.into_iter().enumerate() {
+        // Точки, которые не делятся на три, достаются середине: края остаются равными.
+        let edge = |n: i32| from + 2 * n + (room * n + n) / 3;
+        let (left, right) = (edge(place as i32), edge(place as i32 + 1) - 2);
+        let part = Rect::new(left, at.y + 3, right - left, at.h - 6);
+        let (hot, on) = (c.zone(part, Act::Access(access)), access == now);
+        if on || hot {
+            c.steps.round(part, if on { look.lift } else { look.hover }, 8);
+        }
+        if on {
+            c.steps.round(Rect::new(part.x + (part.w - 24) / 2, part.bottom() - 3, 24, 2), look.accent, 1);
+        }
+        c.center(SMALL, part.inside(4), extra.options.say(access.word()), if on || hot { look.ink } else { look.dim });
+    }
+}
+
 /// Окно поиска.
 pub struct Hunt {
     pub number: u32,
     pub app: App,
+    /// Файл, который ей хотели открыть; пусто — просто запускали.
+    pub open: String,
     /// Где смотрим сейчас; `None` — уже везде посмотрели.
     pub now: Option<String>,
     pub hits: Vec<Hit>,

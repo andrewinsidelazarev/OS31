@@ -47,7 +47,7 @@ Start:
         call BootDevSelect
         ld (DevName),hl
         ld de,MsgNoDisk
-        jr c,StopDevice
+        jp c,StopDevice
         ld hl,(DevRead+1)               ; чтение сектора — через нас: заодно посмотрим на пробел
         ld (LookAndRead.driver+1),hl
         ld hl,LookAndRead
@@ -70,8 +70,11 @@ Start:
         ld de,NameOsSpg
         call FindFile
         jr z,OsFound
+        ld (OsWhy),a
+        cp FE_NO_FAT                    ; раздела нет — нет на нём и WC: выбирать не из чего
+        jr z,Explain
         cp FE_NO_FILE
-        jr nz,Explain
+        jr nz,OsFound                   ; файл есть, но негоден: с пробелом WC всё равно запустится
         ld a,1                          ; ОС на диске нет — грузим Wild Commander
         ld (NoOs),a
 FindWc:
@@ -82,12 +85,15 @@ FindWc:
         call FindFile
         jp z,WcLoad                     ; обратно не возвращается: ошибка — на Fail
         jr Explain
-OsFound:
+OsFound:                                ; файл ОС есть; годен ли он — в OsWhy
         call LookSpace
         ld a,(Asked)
         or a
         jp nz,Menu
 RunOs:
+        ld a,(OsWhy)
+        or a
+        jr nz,Explain
         call SysSave                    ; для WC, если ОС его запустит
         jp SpgLoad                      ; тоже не возвращается
 
@@ -284,6 +290,7 @@ PathNow:        dw 0                    ; какой файл грузим — �
 
 DevName:        dw 0
 Asked:          db 0                    ; 1 — при загрузке нажимали пробел
+OsWhy:          db 0                    ; почему /zifi/OS.SPG не прочитать (FE_…); 0 — он годен
 NoOs:           db 0                    ; 1 — /zifi/OS.SPG не нашёлся, грузим WC
 DevState:       db 0                    ; 0 — устройство включено (для spg_load.asm)
 

@@ -1,0 +1,5 @@
+kind picture
+format gif GIF
+mime image/gif
+names gif
+starts 47 49 46 38 ?? 61

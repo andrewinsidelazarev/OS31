@@ -1,0 +1,163 @@
+title Musica
+mood.playing IN RIPRODUZIONE
+mood.paused PAUSA
+mood.loading LETTURA DEL FILE
+mood.making PREPARO IL SUONO
+mood.tuning CONNESSIONE
+mood.fetching SCARICO IL BRANO
+mood.error ERRORE
+mood.empty NESSUN BRANO
+mood.ended BRANO TERMINATO
+empty.title Scegli un brano
+empty.files Aprilo in File, oppure premi Ctrl+V
+empty.paste se i file sono già copiati.
+of di
+out fuori coda
+part brano
+reading Lettura del file…
+making Preparo il suono…
+tuning Connessione alla stazione…
+fetching Scarico il brano…
+live Diretta
+queue Coda
+library Raccolta
+queue.empty La coda è ancora vuota
+library.empty Nessun brano trovato
+playlists.empty Nessuna playlist trovata
+library.absent La raccolta non funziona
+mix Mescola coda
+clear Svuota
+play.all Riproduci tutto
+add.all Aggiungi tutto
+add Aggiungi alla coda
+search Titolo, artista, album
+search.clear Cancella la ricerca
+looking Cerco musica…
+tags Leggo i titoli…
+found Trovati
+songs Brani
+artists Artisti
+albums Album
+playlists Playlist
+folders Cartelle
+types Estensioni
+song.1 brano
+song.2 brani
+song.5 brani
+playlist.1 playlist
+playlist.2 playlist
+playlist.5 playlist
+channel.1 canale
+channel.2 canali
+channel.5 canali
+instrument.1 strumento
+instrument.2 strumenti
+instrument.5 strumenti
+bit.1 bit
+bit.2 bit
+bit.5 bit
+kbps kbit/s
+khz kHz
+stereo stereo
+mono mono
+point ,
+spectrum Spettro
+spectrum.range 40 Hz – 20 kHz
+levels Livelli dei canali
+fault.disk Il disco è stato rimosso
+fault.read Il disco non risponde
+fault.gone Il file non c'è più
+fault.format Il sistema non conosce questo formato
+fault.broken Il file è danneggiato
+fault.module Errore del modulo del formato, non del file
+fault.memory Memoria insufficiente per questo brano
+fault.list La playlist è vuota
+fault.bank Manca .sf2 in SYSTEM31/SOUNDFONTS
+fault.rom Manca SOUNDFONTS/YRW801.ROM
+fault.kit Manca il file .MWK del brano
+fault.net Rete assente
+fault.silent Il server non risponde
+fault.nowhere A questo indirizzo non c'è nulla
+fault.denied Il server rifiuta l'accesso
+fault.barred Il lettore non può usare la rete
+fault.sound L'audio del sistema non funziona
+again Riprova
+output Uscita
+output.system Come tutto il sistema
+output.system.short sistema
+output.dac DAC VDAC4
+output.none Nessuna uscita audio
+cards Schede audio Evo
+cards.looking Cerco le schede nell'Evo…
+cards.needs Serve
+cards.other Questo brano suona su
+cards.blind presente? Clicca
+cards.old Serve OS.SPG 0.7 e un reset
+do.play Riproduci
+do.pause Pausa
+do.first Dall'inizio
+do.next Brano successivo
+do.prev Brano precedente
+do.part.next Brano successivo nel file
+do.part.prev Brano precedente nel file
+do.shuffle Casuale
+do.shuffle.off In ordine
+do.mix Metti in ordine casuale i brani in coda
+do.repeat.all Ripeti tutta la lista
+do.repeat.one Ripeti un brano
+do.repeat.off Non ripetere
+do.mute Muto
+do.unmute Riattiva l'audio
+even.on Normalizzatore attivo
+even.off Normalizzatore disattivato
+do.list Mostra l'elenco
+do.hide Nascondi l'elenco
+do.up Su
+do.down Giù
+do.remove Togli dalla coda
+do.paste Incolla brani
+do.stop Ferma
+do.keys Tutti i tasti
+key.space Spazio
+key.right Tasto destro
+k.play Riproduci
+k.pause Pausa
+k.first Ricomincia
+k.seek 10 secondi
+k.part Brano nel file
+k.list Elenco
+k.hide Nascondi
+k.output Uscita
+k.library Raccolta
+k.queue Coda
+k.volume Volume
+k.mute Muto
+k.search Cerca
+k.wipe Cancella
+k.found Ai risultati
+k.find Trova un brano
+k.move Sposta
+k.remove Togli
+k.close Chiudi
+k.row Riga
+k.choose Scegli
+k.cancel Annulla
+h.play Riproduci / pausa
+h.seek Di 10 secondi
+h.file Cambia file
+h.part Brano nel file
+h.volume Volume, fuori dalla lista
+h.mute Muto
+h.even Normalizzatore
+h.repeat Ripeti
+h.shuffle Casuale
+h.output Uscita
+h.list Nascondi / mostra
+h.tab Cambia scheda
+h.find Trova un brano
+h.row Riga dell'elenco
+h.start Riproduci il selezionato
+h.remove Togli dalla coda
+h.move Sposta
+h.menu Menu delle azioni
+h.close Chiudi

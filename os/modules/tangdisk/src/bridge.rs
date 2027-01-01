@@ -1,4 +1,5 @@
-//! Мост к карте microSD внутри ядра ОС (`tang/shared/rtl/fb_sdspi.sv`): регистры и два буфера по ту сторону линии LINK.
+//! Мост к карте microSD внутри ядра ОС (`tang/shared/rtl/fb_sdspi.sv`, с 29.12.2026 — `tang/rtl/os_sdcard.sv`): регистры и два буфера по
+//! ту сторону линии LINK. Новый мост умеет и вести серию блоков сам — об этом `ring.rs`; здесь — то, что есть у обоих.
 //!
 //! Мост сам передаёт байты карте, ждёт её ответа и принимает блок целиком, поэтому блок обходится в несколько обменов по LINK, а не в
 //! полтысячи. Протокол карты он не знает — тот в `card.rs`.
@@ -44,7 +45,7 @@ pub struct Answer {
 }
 
 pub struct Bridge {
-    wire: Service,
+    pub wire: Service,
     /// Место в буфере и длина блока, которые мост уже знает.
     aimed: Option<u32>,
 }
@@ -57,12 +58,28 @@ impl Bridge {
     pub fn forget(&mut self) {
         self.aimed = None;
     }
-    fn read<const N: usize>(&self, address: u32) -> Done<[u32; N]> {
+    pub fn read<const N: usize>(&self, address: u32) -> Done<[u32; N]> {
         let mut words = [0; N];
-        let call = Call::new(TANG_READ).args([address, 0, 0, 0]).receive(bytes_of_mut(&mut words));
-        self.wire.call(call).map(|_| words).map_err(|_| "the line to Tang failed")
+        self.load(address, &mut words).map(|()| words)
     }
-    fn write(&self, address: u32, words: &[u32]) -> Done {
+    /// Прочитать слова подряд. От чтения в мосте ничего не меняется, поэтому после отказа линии его можно повторить.
+    pub fn load(&self, address: u32, words: &mut [u32]) -> Done {
+        let mut once = || self.wire.call(Call::new(TANG_READ).args([address, 0, 0, 0]).receive(bytes_of_mut(words)));
+        once().or_else(|_| once()).map(drop).map_err(|_| "the line to Tang failed")
+    }
+    /// Прочитать слово, пока два чтения подряд не дадут одно и то же: так испорченное линией не примем за настоящее.
+    pub fn twice(&self, address: u32) -> Done<u32> {
+        let [mut last] = self.read(address)?;
+        for _ in 0..8 {
+            let [now] = self.read(address)?;
+            if now == last {
+                return Ok(now);
+            }
+            last = now;
+        }
+        Err("the card bridge gives strange answers")
+    }
+    pub fn write(&self, address: u32, words: &[u32]) -> Done {
         let call = Call::new(TANG_WRITE).args([address, 0, 0, 0]).send(bytes_of(words));
         self.wire.call(call).map(drop).map_err(|_| "the line to Tang failed")
     }
@@ -81,9 +98,17 @@ impl Bridge {
         }
         Err("the card bridge reports no clock")
     }
-    /// Скорость — такт моста делится на 2 · (divider + 1) — и выбрана ли карта.
-    pub fn control(&self, divider: u32, selected: bool) -> Done {
-        self.write(CTRL, &[u32::from(selected) << 8 | divider])
+    /// Скорость — такт моста делится на 2 · (divider + 1) — и выбрана ли карта. Делитель 0, самую большую скорость, знает только мост с
+    /// кольцом. `probe` — на сколько полутактов моста позже читать ответ карты, 0–3: на большой скорости он заметно опаздывает.
+    pub fn control(&self, divider: u32, probe: u32, selected: bool) -> Done {
+        let want = probe << 10 | u32::from(divider == 0) << 9 | u32::from(selected) << 8 | divider;
+        for _ in 0..3 {
+            self.write(CTRL, &[want])?;
+            if self.twice(CTRL)? & 0xFFFF == want {
+                return Ok(());
+            }
+        }
+        Err("the card bridge does not hear")
     }
 
     /// С какого слова буфера пойдёт обмен и сколько байтов в блоке.
@@ -121,8 +146,9 @@ impl Bridge {
         let start = os::clock_us();
         let mut strange = 0;
         loop {
-            let [state] = self.read(STAT)?;
+            // Срок — до вопроса: между вопросом и часами процессор могли занять другие, и ответ «занят» успел бы устареть.
             let spent = os::clock_us() - start;
+            let [state] = self.read(STAT)?;
             if state >> 16 != MARK {
                 strange += 1;
                 if strange > 3 {
@@ -163,9 +189,7 @@ impl Bridge {
     /// Забрать ответ карты.
     pub fn get(&self, word: u32, bytes: &mut [u8]) -> Done {
         let mut words = [0u32; 130];
-        let count = bytes.len().div_ceil(4);
-        let call = Call::new(TANG_READ).args([WINDOW + word * 4, 0, 0, 0]).receive(bytes_of_mut(&mut words[..count]));
-        self.wire.call(call).map_err(|_| "the line to Tang failed")?;
+        self.load(WINDOW + word * 4, &mut words[..bytes.len().div_ceil(4)])?;
         for (four, word) in bytes.chunks_mut(4).zip(words) {
             four.copy_from_slice(&word.to_be_bytes()[..four.len()]);
         }

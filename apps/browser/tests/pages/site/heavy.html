@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Тяжёлая</title>
+<style>body { margin: 0; font: 20px sans-serif } a { position: absolute; left: 100px; top: 200px; width: 300px }</style>
+<p id="count">0</p>
+<a href="second.html">Вторая</a>
+<div style="height: 3000px"></div>
+<div id="keep" hidden></div>
+<script>
+// Почти вся память, какую плата может дать одной программе. Держат её элементы, а не данные скриптов: те на стенде берутся мимо счёта.
+const megabytes = +new URLSearchParams(location.search).get('mb') || 7;
+for (let at = 0; at < megabytes; ++at) keep.appendChild(document.createElement('i')).title = String(at).repeat(1 << 20);
+count.textContent = keep.childNodes.length;
+</script>

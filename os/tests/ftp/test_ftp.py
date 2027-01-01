@@ -10,6 +10,8 @@ import time
 import unittest
 
 from ftpbench import ABI, F, NOW, PASSWORD, USER, FtpTest, advance, host, text_time
+from test_shelves import Librarian
+from winnet import N
 
 TRD = bytes(range(256)) * 2000
 
@@ -51,6 +53,25 @@ class TalkTest(FtpTest):
         client.socket.settimeout(20)
         self.assertTrue(client.socket.recv(100).startswith(b"530"))
         self.assertTrue(any("5 in a row" in line for line in host.journal()))
+
+    def test_guessing_from_many_addresses(self) -> None:
+        """Адресов в домашней сети можно взять сколько угодно. Двадцать ошибок на всех — и ждёт даже тот, кто ошибся впервые."""
+        for number in range(19):
+            client = self.raw(login=False, source=f"127.0.0.{number + 10}")
+            client.ask("USER " + USER)
+            self.assertTrue(client.ask("PASS мимо").startswith(b"530"))
+            client.close()
+        self.assertTrue(self.raw(source="127.0.0.40").ask("PWD").startswith(b"257"))    # верный пароль не ждёт
+        for number in (50, 51):
+            client = self.raw(login=False, source=f"127.0.0.{number}")
+            client.ask("USER " + USER)
+            client.say("PASS мимо")
+        client.socket.settimeout(0.5)
+        with self.assertRaises(TimeoutError):
+            client.socket.recv(100)
+        advance(2100)
+        client.socket.settimeout(20)
+        self.assertTrue(client.socket.recv(100).startswith(b"530"))
 
     def test_small_commands(self) -> None:
         client = self.raw()
@@ -133,6 +154,23 @@ class FilesOverFtpTest(FtpTest):
         self.assertEqual(client.nlst(), ["sys", "evo"])
         self.settings.put("explorer.system", "no")
         self.assertEqual(client.nlst(), ["evo"])
+
+    def test_library_is_not_shared(self) -> None:
+        """Диски библиотеки — результат поиска, а не диски: по FTP их не видно и по имени не открыть. Настоящие файлы — на своих дисках."""
+        song = "ИГРЫ/b.scl"
+        shelf = Librarian(["media", "pictures"], {"media": {"Все": {"песня": f"/evo/{song}"}}, "pictures": {}})
+        self.processes.append(shelf)
+        self.assertIn("media", self.app.list("/"))                                       # на самой плате диск есть
+        client = self.ftp()
+        self.assertEqual(client.nlst(), ["evo"])
+        self.assertEqual(client.nlst("/m*"), [])
+        self.assertEqual([name for name, _ in client.mlsd("/", ["type"])], ["evo"])
+        for ask in (lambda: client.cwd("/media"), lambda: client.nlst("/media"), lambda: client.nlst("/media/Все"), lambda: client.size("/media/Все/песня"),
+                    lambda: client.retrbinary("RETR /media/Все/песня", bytes), lambda: client.storbinary("STOR /pictures/письмо.txt", io.BytesIO(b"x")),
+                    lambda: client.delete("/media/Все/песня"), lambda: client.mkd("/pictures/новая"), lambda: client.rename("/media/Все/песня", "/evo/песня"),
+                    lambda: client.rename(f"/evo/{song}", "/pictures/b.scl")):
+            self.refused("550", ask)
+        self.assertEqual(client.size(f"/evo/{song}"), 0)                                 # настоящий файл на месте
 
     def test_lists(self) -> None:
         self.settings.put("explorer.system", "yes")
@@ -264,6 +302,8 @@ class FilesOverFtpTest(FtpTest):
         for path in ("/evo/система/x", "/evo/система/settings.txt"):
             self.refused("550", lambda: client.storbinary("STOR " + path, io.BytesIO(b"1")))
         self.refused("550", client.rmd, "/evo/Пусто/игры")
+        self.refused("550", client.rename, "/evo/Пусто/текст", "/evo/читай.txt")         # ярлык поверх своего файла: файла бы не стало
+        self.assertEqual(self.app.get("/evo/ЧИТАЙ.TXT"), b"abc\r\n")
         client.rename("/evo/Пусто/текст", "/evo/Пусто/другая")
         client.delete("/evo/Пусто/другая")
         client.rmd("/evo/Пусто")                                                        # внутри осталась ссылка на папку
@@ -362,6 +402,47 @@ class NamesTest(FtpTest):
             self.assertNotIn("Папка Проводника", self.app.list("/evo"))
             wininet.InternetCloseHandle(link)
         wininet.InternetCloseHandle(root)
+
+
+class TaleTest(FtpTest):
+    """О том, что он передаёт, сервер рассказывает службе net: из этого оболочка рисует виджет."""
+
+    def test_big_file(self) -> None:
+        body, client = random.Random(1).randbytes(1500000), self.ftp()
+        self.app.put("/evo/Песни.wav", body)
+        self.net.slow = 0.05
+        self.assertEqual(self.fetch(client, "/evo/Песни.wav"), body)
+        self.net.slow = 0
+        tales = self.net.tales
+        self.assertEqual({(tale["number"], tale["name"], tale["way"], tale["total"], tale["pause"], tale["peer"]) for tale in tales},
+                         {(tales[0]["number"], "Песни.wav", N["GOES"], len(body), 0, "127.0.0.1")})
+        self.assertEqual((tales[0]["state"], tales[-1]["state"], tales[-1]["done"]), (N["FLOW_RUNS"], N["FLOW_DONE"], len(body)))
+        self.assertEqual(sorted(tale["done"] for tale in tales), [tale["done"] for tale in tales])
+
+    def test_cut_short(self) -> None:
+        client = self.ftp()
+        self.app.put("/evo/film.avi", bytes(1500000))
+        self.net.slow = 0.05
+        data = client.transfercmd("RETR /evo/film.avi")
+        self.until(lambda: self.net.tales)
+        data.close()
+        client.close()
+        self.until(lambda: self.net.tales[-1]["state"] == N["FLOW_BROKEN"])
+
+    def test_small_files_are_one_transfer(self) -> None:
+        client = self.ftp()
+        for number in range(5):
+            self.app.put(f"/evo/{number}.jpg", bytes(200000))
+        self.net.tales.clear()
+        self.net.slow = 0.05
+        for _ in range(3):
+            for number in range(5):
+                self.fetch(client, f"/evo/{number}.jpg")
+        self.net.slow = 0
+        tales = self.net.tales
+        self.assertEqual({(tale["number"], tale["total"], tale["pause"], tale["state"]) for tale in tales}, {(tales[0]["number"], 0, 2, N["FLOW_RUNS"])})
+        self.assertGreater(len({tale["name"] for tale in tales}), 1)                    # полоса одна, а имя — нынешнего файла
+        self.assertGreater(tales[-1]["done"], 1500000)
 
 
 class CutTest(FtpTest):

@@ -1,0 +1,40 @@
+<!DOCTYPE html><meta charset=utf-8><title>shadow</title>
+<style>p { color: rgb(1, 0, 0) } .out { background: rgb(9, 9, 9) } x-one { display: inline-block; border: 1px solid rgb(5, 5, 5) } x-two { color: rgb(0, 0, 77) } .late { margin-left: 3px !important }
+@font-face { font-family: none; src: url(none) }</style>
+<pre id=out></pre>
+<x-one id=a class="late"><p id=light>light</p><b id=named slot=name>named</b><i id=lost slot=nowhere>lost</i></x-one>
+<x-one id=b dark><p id=light2>light</p></x-one>
+<x-two id=c><span id=inherits>in slot</span></x-two>
+<script>
+const lines = [], say = (name, value) => lines.push(name + ': ' + value), css = (node, prop) => getComputedStyle(node)[prop];
+customElements.define('x-one', class extends HTMLElement {
+  connectedCallback() { if (this.shadowRoot) return; this.attachShadow({ mode: 'open' }).innerHTML = `<style>
+    :host { display: block; padding: 4px; margin-left: 20px !important; border-color: red } :host([dark]) { background: rgb(2, 2, 2) } p { color: rgb(0, 100, 0); margin: 0 }
+    ::slotted(p) { font-weight: 700; color: rgb(3, 3, 3) } div ::slotted(b) { letter-spacing: 2px } #box > p { text-indent: 5px } :host(.late) p { word-spacing: 1px } .out { color: rgb(8, 8, 8) }
+    </style><div id=box class=out><p id=inner>inner</p><slot></slot><slot name=name></slot></div>`; } });
+const sheet = new CSSStyleSheet(); sheet.replaceSync('.wrap { color: rgb(70, 0, 0); display: block } :host { font-size: 21px } slot { font-style: italic }');
+customElements.define('x-two', class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode: 'open' }); root.adoptedStyleSheets = [sheet]; root.innerHTML = '<div class=wrap><slot></slot></div>'; } });
+const all = ['a', 'b'].map(id => document.getElementById(id)), inner = all[0].shadowRoot.getElementById('inner'), box = all[0].shadowRoot.getElementById('box');
+say('inner color', css(inner, 'color')); say('inner margin', css(inner, 'marginTop')); say('inner indent', css(inner, 'textIndent')); say('inner word', css(inner, 'wordSpacing'));
+say('box back', css(box, 'backgroundColor')); say('box color', css(box, 'color'));
+say('host display', css(all[0], 'display')); say('host pad', css(all[0], 'paddingTop')); say('host border', css(all[0], 'borderTopColor')); say('host margin', css(all[0], 'marginLeft')); say('dark', css(all[1], 'backgroundColor')); say('not dark', css(all[0], 'backgroundColor'));
+say('light color', css(light, 'color')); say('light weight', css(light, 'fontWeight')); say('named', css(named, 'letterSpacing')); say('light named', css(light, 'letterSpacing')); say('second word', css(all[1].shadowRoot.getElementById('inner'), 'wordSpacing'));
+say('inherits', css(inherits, 'color') + ' ' + css(inherits, 'fontSize') + ' ' + css(inherits, 'fontStyle')); say('host two', css(c, 'color') + ' ' + css(c, 'fontSize'));
+sheet.replaceSync('.wrap { color: rgb(0, 70, 0) }'); say('replaced', css(inherits, 'color') + ' ' + css(inherits, 'fontSize') + ' ' + css(inherits, 'fontStyle'));
+sheet.insertRule('.wrap { color: rgb(0, 80, 0) }', 1); say('inserted', css(inherits, 'color') + ' ' + sheet.cssRules.length);
+const more = new CSSStyleSheet(); more.replaceSync('.wrap { text-decoration-line: underline; color: rgb(0, 90, 0) }'); c.shadowRoot.adoptedStyleSheets.push(more); say('pushed', css(c.shadowRoot.querySelector('.wrap'), 'color') + ' ' + c.shadowRoot.adoptedStyleSheets.length);
+c.shadowRoot.adoptedStyleSheets = [more]; say('swapped', css(c.shadowRoot.querySelector('.wrap'), 'color'));
+const page = new CSSStyleSheet(); page.replaceSync('p { color: rgb(44, 0, 0) }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, page]; say('page', css(light, 'color') + ' ' + css(inner, 'color'));
+document.adoptedStyleSheets = []; say('page back', css(light, 'color'));
+inner.classList.add('out'); say('class inside', css(inner, 'color')); named.slot = ''; say('moved', css(named, 'letterSpacing') + ' ' + named.assignedSlot?.name + ' ' + light.assignedSlot?.assignedNodes().length + ' ' + light.assignedSlot?.assignedElements().length);
+const later = document.createElement('x-one'); later.innerHTML = '<p>new</p>'; document.body.append(later); say('later', css(later.shadowRoot.getElementById('inner'), 'color') + ' ' + css(later.firstChild, 'fontWeight')); later.remove();
+say('query', document.querySelectorAll('p').length + ' ' + all[0].shadowRoot.querySelectorAll('p').length); say('root', inner.getRootNode() === all[0].shadowRoot); say('hosts', inner.getRootNode({ composed: true }) === document);
+// Слоты: события, размеры после перемен внутри дерева и снаружи.
+const events = []; for (const slot of all[1].shadowRoot.querySelectorAll('slot')) slot.addEventListener('slotchange', event => events.push((slot.name || 'main') + slot.assignedNodes().length + event.bubbles));
+const high = node => node.getBoundingClientRect().height, before = high(all[1]);
+const added = document.createElement('p'); added.style.cssText = 'height:50px;margin:0'; added.textContent = 'added'; all[1].append(added); say('grew', high(all[1]) - before);
+added.style.height = '70px'; say('grew more', high(all[1]) - before); all[1].shadowRoot.getElementById('inner').style.height = '100px'; const inside = high(all[1]); all[1].shadowRoot.getElementById('inner').style.height = '120px'; say('inside', high(all[1]) - inside);
+const text = document.createElement('b'); text.slot = 'name'; text.textContent = 'x'; all[1].append(text); say('named one', text.assignedSlot.name); added.remove(); say('shrank', high(all[1]) < inside);
+setTimeout(() => { say('events', events.join()); say('flatten', all[0].shadowRoot.querySelectorAll('slot')[1].assignedNodes({ flatten: true }).length);
+out.textContent = lines.join('\n'); console.log(lines.join('\n')); }, 50);
+</script>

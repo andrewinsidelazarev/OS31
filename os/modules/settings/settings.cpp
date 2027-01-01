@@ -112,7 +112,12 @@ int save() {
       status = ask(FILES_WRITE, file, 0, text, to - text, nullptr, 0, call);
       const int closed = ask(FILES_CLOSE, file, 0, nullptr, 0, nullptr, 0, call);  // закрытие и кладёт файл на диск
       if (status == OS_OK) status = closed;
+      // Прежний файл в этот миг может кто-то читать — хотя бы просмотр диска ОС по сети. Чтение недолгое, пережидаем.
       if (status == OS_OK) status = ask(FILES_RENAME, 0, 0, rename_paths, sizeof rename_paths - 1, nullptr, 0, call);
+      for (int wait = 0; status == OS_E_BUSY && wait < 40; ++wait) {
+        os_sleep_ms(50);
+        status = ask(FILES_RENAME, 0, 0, rename_paths, sizeof rename_paths - 1, nullptr, 0, call);
+      }
     }
     if (status != OS_E_RESTARTED) break;
   }
@@ -135,7 +140,14 @@ bool owns(const os_request& request, const char* key) {
 bool may_write(const os_request& request, const char* key) { return owns(request, key) || os_right(request.token, "settings.write") == 1; }
 
 void tell(const char* key) {
-  for (Watcher* w = watchers; w; w = w->next) if (!strncmp(key, w->prefix, strlen(w->prefix))) os_post(w->port, SETTINGS_CHANGED, nullptr);
+  for (Watcher** link = &watchers; *link; ) {
+    Watcher* const w = *link;
+    // Порт закрыт — подписчик завёл себе другой: эта подписка больше никому не нужна.
+    if (strncmp(key, w->prefix, strlen(w->prefix)) || os_post(w->port, SETTINGS_CHANGED, nullptr) != OS_E_STOPPED) { link = &w->next; continue; }
+    *link = w->next;
+    os_close(w->port);
+    free(w);
+  }
 }
 
 // ---- Операции ----

@@ -219,7 +219,7 @@ class ErrorsTest(FilesTest):
                         failed.append(host.ERRORS[error.status])
                 hit = disk.state()[0].fail_write_after == 0
                 report = images.check(disk.image())
-                # Не записалась вторая таблица FAT — запасная: FatFs об этом молчит, и файлам это не вредит.
+                # Если запись прервалась между основной FAT и её копией, таблицы могут различаться.
                 allowed = {"таблицы FAT разные"} if hit else set()
                 if failed and kind == "exfat":          # набор записей о файле лёг на диск наполовину; его пропускают
                     allowed |= {e for e in report.errors if "рваный" in e or "набора записей не сходится" in e or "запись 0xc" in e}
@@ -251,6 +251,7 @@ class PowerTest(FilesTest):
                 for _ in range(100):                                                    # поток диска просыпается сам, его никто не зовёт
                     if images.check(disk.image()).files() == {"/f": noise(5000)}:
                         break
+                    advance(100)                                                        # ПК занят: поток мог взглянуть на часы уже после скачка
                     time.sleep(0.01)
                 self.assertEqual(self.sound(disk.image()).files(), {"/f": noise(5000)})
                 self.app.write(number, 5000, b"more")                                   # и дальше работает

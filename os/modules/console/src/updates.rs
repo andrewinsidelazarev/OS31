@@ -7,9 +7,14 @@ fn read_state(update: &Service) -> Result<update_state> {
     update.read(Call::new(UPDATE_STATE))
 }
 
+/// Какое ядро в Tang: `UPDATE_TANG_UNKNOWN`… Служба занята или постарше — неизвестно.
+fn tang(update: &Service) -> u32 {
+    update.call(Call::new(UPDATE_TANG)).map_or(UPDATE_TANG_UNKNOWN, |answer| answer.ret[0])
+}
+
 fn show(c: &mut Console, update: &Service) -> Result {
     let s = read_state(update)?;
-    let trial = if s.phase == UPDATE_TRIAL { " On trial: in a minute it either stays or the previous version returns." } else { "" };
+    let trial = if s.phase == UPDATE_TRIAL { " On trial: within two minutes it either stays or the previous version returns." } else { "" };
     say!(c, "{OS_TITLE} {}, build {:08X}.{trial}\n", name(&s.version), s.build);
     let other = name(&s.other_version);
     match s.other_state {
@@ -28,14 +33,20 @@ fn show(c: &mut Console, update: &Service) -> Result {
         UPDATE_ASKING => say!(c, "Asking the server now.\n"),
         UPDATE_LOADING => say!(c, "Installing now: {} of {} KB.\n", s.done / 1024, s.total / 1024),
         UPDATE_CHECKING => say!(c, "Checking what was written.\n"),
+        UPDATE_CORE => say!(c, "Writing the core to Tang.\n"),
         UPDATE_RESTARTING => say!(c, "Restarting.\n"),
+        _ => {}
+    }
+    match tang(update) {
+        UPDATE_TANG_SAME => say!(c, "The OS core in Tang is the one of this OS.\n"),
+        UPDATE_TANG_OTHER | UPDATE_TANG_KEPT => say!(c, "Tang has another OS core, not the one of this OS. Write it: update core\n"),
         _ => {}
     }
     Ok(())
 }
 
-/// Спросить сервер. `Some(true)` — там новее, `None` — не вышло, и об этом сказано.
-fn check(c: &mut Console, update: &Service) -> Result<Option<bool>> {
+/// Спросить сервер: новее ли там и какая это сборка. `None` — не вышло, и об этом сказано.
+fn check(c: &mut Console, update: &Service) -> Result<Option<(bool, u32)>> {
     say!(c, "Asking the server…\n");
     let mut offer = [update_offer::default()];
     let fresh = match update.call(Call::new(UPDATE_CHECK).receive(bytes_of_mut(&mut offer))) {
@@ -52,7 +63,7 @@ fn check(c: &mut Console, update: &Service) -> Result<Option<bool>> {
     if !notes.is_empty() {
         say!(c, "{notes}\n");
     }
-    Ok(Some(fresh))
+    Ok(Some((fresh, offer.build)))
 }
 
 /// Показывать, как идёт дело, пока плата не перезапустится.
@@ -60,6 +71,10 @@ fn watch(c: &mut Console, update: &Service) -> Result {
     let (mut shown, mut phase) = (0, UPDATE_ASKING);
     loop {
         let s = read_state(update)?;
+        if s.phase == UPDATE_IDLE && s.status == 0 {
+            let tried = if s.more == SCREEN_CORE_UNTRIED { "is written. It starts together with the OS on Evo" } else { "works" };
+            return Ok(say!(c, "Done: the new core of Tang {tried}.\n"));
+        }
         if s.phase == UPDATE_IDLE {
             return Ok(say!(c, "Failed: {}.\nThe OS stays as it was.\n", name(&s.text)));
         }
@@ -74,6 +89,7 @@ fn watch(c: &mut Console, update: &Service) -> Result {
             phase = s.phase;
             match phase {
                 UPDATE_CHECKING => say!(c, "Checking what was written…\n"),
+                UPDATE_CORE => say!(c, "Writing the core to Tang. The screen of the OS goes off for half a minute.\n"),
                 UPDATE_RESTARTING => return Ok(say!(c, "Restarting into the new version. If it does not work, the previous one returns by itself.\n")),
                 _ => {}
             }
@@ -83,13 +99,34 @@ fn watch(c: &mut Console, update: &Service) -> Result {
 }
 
 fn install(c: &mut Console, update: &Service, path: &str) -> Result {
+    let mut agreed = 0; // человек согласился на эту сборку, а не на ту, что окажется на сервере через минуту
     if path.is_empty() {
-        let Some(fresh) = check(c, update)? else { return Ok(()) };
+        let Some((fresh, build)) = check(c, update)? else { return Ok(()) };
+        agreed = build;
         if !c.agree(if fresh { "Install it? (yes/no): " } else { "Install it anyway? (yes/no): " }) {
             return Ok(());
         }
     }
-    update.call(Call::new(UPDATE_INSTALL).send(path.as_bytes()))?;
+    if !crate::guard::before(c, "Install the update", |_| {
+        update.call(Call::new(UPDATE_INSTALL).args([agreed, 0, 0, 0]).send(path.as_bytes())).map(drop)
+    })? {
+        return Ok(());
+    }
+    watch(c, update)
+}
+/// Записать в Tang ядро этой ОС.
+fn core(c: &mut Console, update: &Service) -> Result {
+    if tang(update) == UPDATE_TANG_SAME {
+        return Ok(say!(c, "The OS core in Tang is the one of this OS already.\n"));
+    }
+    if !c.agree("The screen of the OS goes off for half a minute, and its windows close. Write the core? (yes/no): ") {
+        return Ok(());
+    }
+    if !crate::guard::before(c, "Write the Tang core", |_| {
+        update.call(Call::new(UPDATE_TANG).args([UPDATE_TANG_WRITE, 0, 0, 0])).map(drop)
+    })? {
+        return Ok(());
+    }
     watch(c, update)
 }
 fn back(c: &mut Console, update: &Service) -> Result {
@@ -100,7 +137,15 @@ fn back(c: &mut Console, update: &Service) -> Result {
     if !c.agree(&format!("Return to {}, build {:08X}? (yes/no): ", name(&s.other_version), s.other_build)) {
         return Ok(());
     }
-    update.call(Call::new(UPDATE_BACK))?;
+    if !crate::guard::before(c, "Return to the previous OS", |_| {
+        let now = read_state(update)?;
+        if now.other_state != SLOTS_GOOD || now.other_build != s.other_build {
+            return Err(Error::CHANGED);
+        }
+        update.call(Call::new(UPDATE_BACK)).map(drop)
+    })? {
+        return Ok(());
+    }
     watch(c, update)
 }
 fn lan(c: &mut Console, update: &Service, what: &str) -> Result {
@@ -113,11 +158,12 @@ fn lan(c: &mut Console, update: &Service, what: &str) -> Result {
     };
     let (code, [on, ..]) = answer(update, Call::new(UPDATE_LAN).args([order, 0, 0, 0]), 40)?;
     if on == 0 {
-        return Ok(say!(c, "Updates from the home network are off. Turn them on: update lan on\n"));
+        return Ok(say!(c, "Access from computers of the home network is off. Turn it on: update lan on\n"));
     }
     let code = code.as_bytes().chunks(4).map(String::from_utf8_lossy).collect::<os::alloc::vec::Vec<_>>().join("-");
-    say!(c, "Updates from the home network are on. Code of this board:\n  {code}\n");
-    Ok(say!(c, "On any computer in this network run send.ps1 with the release file and enter the code.\n"))
+    say!(c, "Access from computers of the home network is on: updates, the console, the keyboard and the mouse.\n");
+    say!(c, "Code of this board:\n  {code}\n");
+    Ok(say!(c, "On any computer in this network run send.ps1 with the release file or console.ps1, and enter the code.\n"))
 }
 
 pub fn update(c: &mut Console, rest: &str) -> Result {
@@ -126,16 +172,17 @@ pub fn update(c: &mut Console, rest: &str) -> Result {
     match order {
         "" => show(c, &update),
         "check" => {
-            if check(c, &update)? == Some(true) {
+            if check(c, &update)?.is_some_and(|(fresh, _)| fresh) {
                 say!(c, "Install it: update install\n");
             }
             Ok(())
         }
         "install" => install(c, &update, name),
         "back" => back(c, &update),
+        "core" => core(c, &update),
         "lan" => lan(c, &update, name),
         _ => {
-            say!(c, "Usage: update, update check, update install, update install FILE, update back, ");
+            say!(c, "Usage: update, update check, update install, update install FILE, update back, update core, ");
             Ok(say!(c, "update lan on, update lan off, update lan new\n"))
         }
     }

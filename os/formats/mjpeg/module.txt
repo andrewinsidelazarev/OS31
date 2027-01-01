@@ -1,0 +1,8 @@
+name mjpeg
+about Видео FTViewConvert VDAC2 и VDAC4 в AVI
+kind program
+version 0.1.0
+needs codec.video 1.0
+memory 12M
+stack 48K
+priority 5

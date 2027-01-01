@@ -1,5 +1,5 @@
 //! Передача: второе соединение FTP, списки папок, чтение и запись файлов.
-use crate::{Over, Session, Talk, resolve, share, volume_of};
+use crate::{Over, Session, Talk, moving::Part, resolve, share, volume_of};
 use core::time::Duration;
 use os::{
     Error, Result,
@@ -45,6 +45,17 @@ enum End {
     Stopped,
     /// Ушёл совсем.
     Gone,
+}
+impl End {
+    /// То же для виджета передачи: ошибка нашего диска — не обрыв связи.
+    fn told(&self) -> u32 {
+        match self {
+            End::Done => NET_FLOW_DONE,
+            End::Disk(Error::NO_SPACE) => NET_FLOW_FULL,
+            End::Disk(_) => NET_FLOW_FAILED,
+            End::Lost | End::Stopped | End::Gone => NET_FLOW_BROKEN,
+        }
+    }
 }
 
 /// «192,168,1,2,19,137» → адрес.
@@ -216,7 +227,7 @@ impl Session<'_> {
             _ => (path.as_str(), ""),
         };
         let files = self.guest.files;
-        let found = match files.info(folder) {
+        let found = match self.info(folder) {
             Ok(info) if info.folder => files.list(folder),
             Ok(info) if form != Form::Facts => Ok(vec![(folder.rsplit('/').next().unwrap_or("").into(), info)]),
             Ok(_) => return self.say("501 This is not a folder"),
@@ -230,8 +241,10 @@ impl Session<'_> {
         let (zone, now) = self.now();
         let mut text = Vec::with_capacity(4096);
         let mut end = End::Done;
-        let hidden = folder == "/" && !share::system_shown();
-        for (name, info) in found.iter().filter(|(name, _)| (mask.is_empty() || share::fits(mask, name)) && !(hidden && share::is_system(name))) {
+        // В корне — список дисков: без библиотеки и, пока его не попросили показать, без диска самой ОС.
+        let disks: Vec<String> = if folder == "/" { files.disks().unwrap_or_default().into_iter().map(|disk| disk.name).collect() } else { Vec::new() };
+        let shown = |name: &str| folder != "/" || disks.iter().any(|disk| disk == name) && (!share::is_system(name) || share::system_shown());
+        for (name, info) in found.iter().filter(|(name, _)| (mask.is_empty() || share::fits(mask, name)) && shown(name)) {
             let fixed = system || (folder == "/" && share::is_system(name));
             match form {
                 Form::Long => text.extend_from_slice(long(info, fixed, zone, now).as_bytes()),
@@ -265,8 +278,13 @@ impl Session<'_> {
 
     // ---- Файлы ----
 
+    /// Прошёл ещё кусок файла: рассказать об этом виджету на экране. FTP передаёт по одному файлу, поэтому номер у них общий.
+    fn moved(&mut self, comes: bool, path: &str, total: u64, before: u64, bytes: usize) {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        self.moving.moved(&self.guest.net, self.guest.from, Part { file: 0, comes, name, total, before, bytes: bytes as u64 });
+    }
     pub(crate) fn retrieve(&mut self, path: &str, from: u64) -> Talk {
-        let file = match self.guest.files.file(path, FILES_FOR_READ) {
+        let file = match self.given(path).and_then(|()| self.guest.files.file(path, FILES_FOR_READ)) {
             Ok(file) => file,
             Err(why) => return self.refuse(why),
         };
@@ -285,8 +303,10 @@ impl Session<'_> {
             if let Err(why) = self.send(&socket, &buffer[..got]) {
                 break why;
             }
+            self.moved(false, path, file.size() - from, at - from - got as u64, got);
         };
         drop(file);
+        self.moving.over(0, end.told());
         self.end(socket, end)
     }
 
@@ -303,6 +323,7 @@ impl Session<'_> {
         }
         let Some(socket) = self.begin("Send it")? else { return Ok(()) };
         let (mut buffer, mut used) = (vec![0; PART], 0);
+        let begun = at;
         let mut end = loop {
             // Пишем полными частями: сеть приносит данные мелкими кусками, а диск любит крупные.
             let mut last = None;
@@ -322,6 +343,7 @@ impl Session<'_> {
             if let Err(why) = file.write_at(at, &buffer[..used]) {
                 break End::Disk(why);
             }
+            self.moved(true, path, 0, at - begun, used); // сколько пришлют всего, FTP не говорит
             (at, used) = (at + used as u64, 0);
             if let Some(end) = last {
                 break end;
@@ -343,6 +365,7 @@ impl Session<'_> {
         {
             end = End::Disk(why);
         }
+        self.moving.over(0, end.told());
         self.end(socket, end)
     }
 }

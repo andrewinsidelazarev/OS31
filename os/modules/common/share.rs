@@ -50,29 +50,36 @@ impl Guest {
 // ---- Кто подбирает пароль ----
 
 /// Помнит, кто ошибался. Первые ошибки бесплатны: Windows сначала сама пробует имя и пароль, с которыми вошли в неё.
-/// Дальше каждая попытка стоит двух секунд — перебор теряет смысл.
+/// Дальше каждая попытка стоит двух секунд — перебор теряет смысл. Адресов в домашней сети можно взять сколько угодно, поэтому считаем и всех вместе:
+/// ошибок набралось много — ждут и новые адреса.
 pub struct Guard(Mutex<Vec<(Address, u32, u64)>>);
 impl Guard {
     const FREE: u32 = 5;
     const FORGET: u64 = 600_000_000; // микросекунд: десять минут
     const LIMIT: usize = 32;
+    /// Столько ошибок со всех адресов — и ждать приходится каждому, кто ошибся.
+    const FREE_ALL: u32 = 20;
 
     /// Имя или пароль неверны. Возвращает, сколько подождать с ответом.
     pub fn failed(&self, from: Address) -> Duration {
         let (mut list, now) = (self.0.lock(), clock_us());
         list.retain(|seen| now - seen.2 < Guard::FORGET);
         if !list.iter().any(|seen| seen.0.ip == from.ip) {
-            if list.len() == Guard::LIMIT {
-                list.remove(0);
+            // Мест больше нет — уходит тот, кто ошибался меньше других: иначе, меняя адреса, свои ошибки стирали бы.
+            if list.len() == Guard::LIMIT
+                && let Some(least) = (0..list.len()).min_by_key(|&at| (list[at].1, list[at].2))
+            {
+                list.remove(least);
             }
             list.push((from, 0, now));
         }
+        let all: u32 = list.iter().map(|seen| seen.1).sum();
         let Some(seen) = list.iter_mut().find(|seen| seen.0.ip == from.ip) else { return Duration::ZERO };
         (seen.1, seen.2) = (seen.1 + 1, now);
         if seen.1 == 1 || seen.1.is_multiple_of(Guard::FREE) {
             os::warn!("{from}: wrong name or password, {} in a row", seen.1);
         }
-        if seen.1 > Guard::FREE { Duration::from_secs(2) } else { Duration::ZERO }
+        if seen.1 > Guard::FREE || all >= Guard::FREE_ALL { Duration::from_secs(2) } else { Duration::ZERO }
     }
     fn forget(&self, from: Address) {
         self.0.lock().retain(|seen| seen.0.ip != from.ip);

@@ -1,7 +1,7 @@
 //! Команда `share`: файлы платы на компьютерах домашней сети.
-use crate::{common::*, line::Console, say};
+use crate::{account::Account, common::*, line::Console, say};
 use core::time::Duration;
-use os::{Call, Error, Result, Service, abi::*, alloc::format, alloc::string::String, settings::Settings};
+use os::{Call, Result, Service, abi::*, alloc::format, alloc::string::String, alloc::vec::Vec, settings::Settings};
 
 struct Share {
     /// Так его пишут в команде, и так же начинаются его настройки.
@@ -18,13 +18,6 @@ impl Share {
     }
     fn key(&self, what: &str) -> String {
         format!("{}.{what}", self.name)
-    }
-    /// Убрать настройку. Её и не было — тоже хорошо.
-    fn clear(&self, settings: &Settings, what: &str) -> Result {
-        match settings.remove(&self.key(what)) {
-            Err(Error::NOT_FOUND) => Ok(()),
-            done => done,
-        }
     }
     /// Служба узнаёт о новых настройках сама, чуть позже нас. Дождаться, пока она включится или выключится: до 3 секунд.
     fn wait(&self, on: bool) -> bool {
@@ -68,8 +61,19 @@ fn board_address() -> Option<Ip> {
     online().find(|link| link.flags & NET_MAIN != 0).or_else(|| online().last()).map(|link| Ip(link.address))
 }
 
-/// Имя и пароль человек набирает сам. Пароль — дважды: звёздочки опечатку не покажут.
+/// Открыть. У кого имя и пароль уже есть, открывается с ними; остальным их спросят — одни на всех.
 fn turn_on(c: &mut Console, shares: &[Share]) -> Result {
+    let settings = Settings::open()?;
+    let (known, new): (Vec<_>, Vec<_>) = shares.iter().partition(|share| Account(&settings, share.name).known());
+    for share in known {
+        Account(&settings, share.name).open()?;
+        share.wait(true);
+        share.show(c)?;
+    }
+    if new.is_empty() { Ok(()) } else { name_them(c, &new) }
+}
+/// Имя и пароль человек набирает сам. Пароль — дважды: звёздочки опечатку не покажут.
+fn name_them(c: &mut Console, shares: &[&Share]) -> Result {
     let Some(user) = c.ask("Name: ") else { return Ok(()) };
     let Some(password) = c.password("Password: ") else { return Ok(()) };
     if c.password("Password again: ").is_none_or(|again| *again != *password) {
@@ -80,26 +84,33 @@ fn turn_on(c: &mut Console, shares: &[Share]) -> Result {
     }
     let settings = Settings::open()?;
     for share in shares {
-        // Старый пароль сперва убираем: иначе был бы миг, когда новое имя подходит к старому паролю.
-        share.clear(&settings, "password")?;
-        settings.set(&share.key("user"), &user)?;
-        share.clear(&settings, "open")?;
-        settings.set_secret(&share.key("password"), &password)?;
+        Account(&settings, share.name).set(&user, &password)?;
         share.wait(true);
         share.show(c)?;
     }
     Ok(())
 }
-fn turn_off(c: &mut Console, shares: &[Share]) -> Result {
+/// Закрыть, а если велено — и забыть имя и пароль.
+fn turn_off(c: &mut Console, shares: &[Share], forget: bool) -> Result {
     let settings = Settings::open()?;
     for share in shares {
-        for what in ["password", "user", "open"] {
-            share.clear(&settings, what)?;
+        let account = Account(&settings, share.name);
+        let kept = if forget {
+            "The name and password are erased"
+        } else if account.known() {
+            "The name and password are kept"
+        } else {
+            "It had no name and password"
+        };
+        if forget {
+            account.forget()?
+        } else {
+            account.close()?
         }
         if share.wait(false) {
-            say!(c, "{}: off, everyone is disconnected. The name and password are erased.\n", share.title);
+            say!(c, "{}: off, everyone is disconnected. {kept}.\n", share.title);
         } else {
-            say!(c, "{}: the name and password are erased, but it has not closed yet. Check with: share\n", share.title);
+            say!(c, "{}: it has not closed yet. {kept}. Check with: share\n", share.title);
         }
     }
     Ok(())
@@ -119,7 +130,9 @@ pub fn share(c: &mut Console, rest: &str) -> Result {
             Ok(())
         }
         ("on", Some(which)) => turn_on(c, &SHARES[which]),
-        ("off", Some(which)) => turn_off(c, &SHARES[which]),
-        _ => Ok(say!(c, "Usage: share, share on, share on ftp, share on smb, share off, share off ftp, share off smb\n")),
+        ("new", Some(which)) => name_them(c, &SHARES[which].iter().collect::<Vec<_>>()),
+        ("off", Some(which)) => turn_off(c, &SHARES[which], false),
+        ("forget", Some(which)) => turn_off(c, &SHARES[which], true),
+        _ => Ok(say!(c, "Usage: share, share on, share new, share off, share forget. After any of them: ftp or smb, for only one\n")),
     }
 }

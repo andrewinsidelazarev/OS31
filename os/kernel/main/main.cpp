@@ -19,8 +19,9 @@ extern "C" void app_main() {
   os::journal_begin();
   os::trial_begin();
   ESP_LOGI(tag, OS_TITLE " kernel %s", esp_app_get_description()->version);
-  // Программам — 24 МБ PSRAM из 32. Остальное — драйверам и буферам ядра.
-  constexpr uint32_t program_memory = 24 * 1024 * 1024;
+  // Программам и службам — 26 МБ PSRAM из 32. Остальное — драйверам и буферам ядра: с музыкой, Bluetooth и сетью сразу у него остаётся
+  // свободными ещё три с лишним (28.12.2026; при 24 МБ пять стояли без дела, а «Просмотру» рядом с «Музыкой» памяти не хватало).
+  constexpr uint32_t program_memory = 26 * 1024 * 1024;
   if (!os::pages.begin(program_memory)) {
     ESP_LOGE(tag, "no PSRAM: the OS cannot start");
     return;

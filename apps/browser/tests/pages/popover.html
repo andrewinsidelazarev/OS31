@@ -1,0 +1,17 @@
+<!DOCTYPE html><meta charset=utf-8><title>popover</title><style>#box { margin: 0; left: 40px; top: 120px; width: 200px } dialog::backdrop { background: rgba(0, 0, 100, .5) } .over { position: relative; z-index: 999; background: pink } x-later:not(:defined) { display: none }</style>
+<div class=over>Высокий слой <button id=b popovertarget=box>Меню</button> <button id=c commandfor=dlg command=show-modal>Окно</button> <x-later id=x>свой</x-later></div>
+<div id=box popover>Всплывающее<button id=inner popovertarget=box popovertargetaction=hide>×</button></div><dialog id=dlg>Модальное<form method=dialog><button id=ok value=yes>Да</button></form></dialog>
+<script>
+const lines = [], say = (name, value) => lines.push(name + ': ' + JSON.stringify(value)), shown = node => getComputedStyle(node).display !== 'none', log = [];
+for (const type of ['beforetoggle', 'toggle']) box.addEventListener(type, e => log.push(type + ':' + e.oldState + '>' + e.newState));
+const wait = () => new Promise(done => setTimeout(done, 20));
+(async () => {
+  say('closed', [shown(box), box.matches(':popover-open'), box.popover, b.popover, shown(x)]); customElements.define('x-later', class extends HTMLElement {}); say('defined', shown(x));
+  b.click(); say('open', [shown(box), box.matches(':popover-open'), getComputedStyle(box).position]); await wait(); say('events', log.splice(0));
+  const under = document.elementFromPoint(60, 130); say('over all', under === box); inner.click(); say('hidden', shown(box)); await wait(); say('events 2', log.splice(0));
+  say('toggle', [box.togglePopover(), box.togglePopover(), box.togglePopover(true), box.togglePopover(true)]); box.hidePopover(); try { b.showPopover(); } catch (e) { say('not popover', e.name); }
+  c.click(); say('modal', [dlg.open, dlg.matches(':modal'), getComputedStyle(dlg).position, document.elementFromPoint(5, 5) === dlg]); ok.click(); await wait(); say('answer', [dlg.open, dlg.returnValue, dlg.matches(':modal')]);
+  dlg.show(); say('plain dialog', [dlg.matches(':modal'), getComputedStyle(dlg).position]); try { dlg.showModal(); } catch (e) { say('twice', e.name); } dlg.close();
+  if (!location.search) { dlg.showModal(); box.showPopover(); } console.log(lines.join('\n')); window.end = lines.join('\n');
+})().catch(e => { window.end = lines.join('\n') + '\nFAILED ' + e.stack; console.log(window.end); });
+</script>

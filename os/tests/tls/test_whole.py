@@ -30,6 +30,7 @@ class Wire(threading.Thread):
                 self.peer.send(self.server.outgoing.read())
 
     def say(self, data: bytes) -> None:
+        self.server.wait(lambda: self.server.shaken)                                     # клиент уже соединился, а его последний пакет ещё в пути
         with self.server.changed:
             for at in range(0, len(data), 16384):
                 self.server.tls.write(data[at:at + 16384])

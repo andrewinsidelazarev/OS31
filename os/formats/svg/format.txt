@@ -1,0 +1,5 @@
+kind picture
+format svg SVG
+mime image/svg+xml
+names svg
+xml svg

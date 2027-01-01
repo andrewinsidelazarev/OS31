@@ -53,7 +53,9 @@ class OsError(Exception):
 def compile_dll(name: str, sources: list, includes: list, flags: list, define_main: bool, libraries: list = (), kind: str = "dll") -> Path:
     """Собрать DLL, а при kind="lib" — библиотеку, которую потом свяжут с DLL."""
     digest = hashlib.sha256(repr((flags, [str(s) for s in [*sources, *libraries]])).encode())
-    for path in [*sources, *(h for folder in includes for h in sorted(Path(folder).rglob("*.h*"))), Path(__file__)]:
+    # И .c рядом с заголовками: sdk/heap.c проверка подключает сама (tests/sdk/heap_test.c, boardheap.c).
+    near = (path for folder in includes for path in [*sorted(Path(folder).rglob("*.h*")), *sorted(Path(folder).glob("*.c"))])
+    for path in [*sources, *near, Path(__file__)]:
         digest.update(Path(path).read_bytes())
     for folder in sorted({Path(s).parent for s in sources}):                            # ff.c подключается из fatfs_more.c
         for path in sorted([*folder.glob("*.h*"), *folder.glob("*.c")]):
@@ -88,6 +90,8 @@ def compile_dll(name: str, sources: list, includes: list, flags: list, define_ma
         raise RuntimeError(f"не собралось: {name}\n{output[-6000:]}")
     if "warning" in output:
         print("\n".join(line for line in output.splitlines() if "warning" in line and "third_party" not in line), file=sys.stderr)
+    for built in stage.glob(f"{name}.*"):
+        keep(built)
     try:
         stage.replace(work)
     except OSError:                                     # такую же успел собрать соседний процесс
@@ -96,8 +100,16 @@ def compile_dll(name: str, sources: list, includes: list, flags: list, define_ma
     return dll
 
 
+def keep(path: Path) -> None:
+    """Дописать файл на диск до того, как он получит своё имя. Иначе компьютер, упавший через секунду, оставит под этим именем одни нули, и
+    каждая проверка будет брать такую «готовую» библиотеку (так было 31.12.2026)."""
+    with open(path, "r+b") as file:
+        os.fsync(file.fileno())
+
+
 def build_host() -> Path:
-    return compile_dll("host", [HERE / "host.cpp"], [HERE, OS_ROOT / "abi"], [], False)
+    return compile_dll("host", [HERE / "host.cpp", HERE / "boardheap.c"], [HERE, OS_ROOT / "abi"],
+                       [f"/DHEAP_{hashlib.sha256((OS_ROOT / 'sdk/heap.c').read_bytes()).hexdigest()[:12]}"], False)   # куча ОС подключается из boardheap.c
 
 
 def module_parts(folder: Path) -> tuple:
@@ -152,7 +164,16 @@ def build_rust(folder: Path) -> Path:
     name = folder.name
     place = folder.resolve().relative_to(OS_ROOT) if OS_ROOT in folder.resolve().parents else Path("modules") / name
     wanted = {place / f.relative_to(folder): f.read_bytes() for f in sorted(folder.rglob("*")) if f.is_file()}
-    for near in (OS_ROOT / "sdk/rust", folder.parent / "common", OS_ROOT / "modules/common"):
+    # Распаковщик у модулей форматов свой, но нужен он не только им: служба programs читает им архивы.
+    packed = [OS_ROOT / "formats/common"] if any(b"formats/common/" in data for path, data in wanted.items() if path.suffix == ".rs") else []
+    # У AVI, TGV и V31 тот же декодер MP3, что у модуля песен.
+    if any(b"../../mp3/src/" in data for path, data in wanted.items() if path.suffix == ".rs"):
+        packed.append(OS_ROOT / "formats/mp3/src")
+    if place == Path("apps/video"):
+        packed.extend(OS_ROOT / "formats" / fmt / "src" for fmt in ("mp3", "v31", "mjpeg"))
+        depth = Path("apps/music/src/depth.rs")
+        wanted[depth] = (OS_ROOT / depth).read_bytes()
+    for near in (OS_ROOT / "sdk/rust", folder.parent / "common", OS_ROOT / "modules/common", *packed):
         base = near.relative_to(OS_ROOT) if OS_ROOT in near.parents else Path("modules/common")
         wanted.update({base / f.relative_to(near): f.read_bytes() for f in sorted(near.rglob("*")) if f.suffix in (".rs", ".toml", ".txt") and base / f.relative_to(near) not in wanted})
     wanted.update({f.relative_to(OS_ROOT): f.read_bytes() for f in sorted((OS_ROOT / "tests/modules").glob("*.rs"))})
@@ -191,6 +212,7 @@ def cargo_dll(name: str, place: Path, wanted: dict, libraries: list) -> Path:
         dll.parent.mkdir(parents=True, exist_ok=True)
         ready = dll.with_suffix(".new")
         shutil.copyfile(stage / "target/release" / f"{name.replace('-', '_')}.dll", ready)
+        keep(ready)
         os.replace(ready, dll)
     return dll
 
@@ -240,7 +262,7 @@ def host():
             getattr(_host, name).restype = ct.c_void_p
         _host.host_disk_bytes.restype = ct.POINTER(ct.c_uint8)
         _host.host_memory.restype = ct.c_longlong
-        for name in ("host_disk_log", "host_faults"):
+        for name in ("host_disk_log", "host_faults", "host_calls"):
             getattr(_host, name).restype = ct.c_uint32
     return _host
 
@@ -258,12 +280,20 @@ class Process:
             if left:
                 raise RuntimeError(f"{self.name}: не закончились потоки: {left}")
 
+    def calls(self) -> int:
+        """Сколько раз процесс обращался к ядру."""
+        return host().host_calls(self.pointer)
+
     def faults(self) -> int:
         return host().host_faults(self.pointer)
 
     def memory(self) -> tuple[int, int]:
         blocks = ct.c_longlong()
         return host().host_memory(self.pointer, ct.byref(blocks)), blocks.value
+
+    def room(self, size: int) -> None:
+        """Больше стольких байтов памяти процессу не давать, как на плате; 0 — сколько угодно."""
+        host().host_room(self.pointer, ct.c_longlong(size))
 
 
 class Client(Process):
@@ -333,7 +363,7 @@ class Program(Client):
         self.pointer, self.stopped = ct.c_void_p(pointer), False
         self.name, place, self.arguments, self.rights = (self._text(what) for what in range(4))
         self.bundle, self.copy, self.data = place.split("\0") if place else ("", "", "")
-        self.number = host().host_program_id(self.pointer)
+        self.number, self.urgent = host().host_program_id(self.pointer), bool(host().host_program_urgent(self.pointer))
 
     def _text(self, what: int) -> str:
         room = ct.create_string_buffer(8192)
@@ -358,11 +388,18 @@ def programs() -> list[Program]:
     return out
 
 
-def program_file(name: str = "hello", version: str = "1.2.3", kind: str = "program", rights=(), needs=(), more: str = "", abi: int | None = 1, body: bytes = b"") -> bytes:
+def program_file(name: str = "hello", version: str = "1.2.3", kind: str = "program", rights=(), needs=(), more: str = "", abi: int | None = 1, body: bytes = b"", passport: str | bytes | None = None) -> bytes:
     """Файл программы: ELF из одного описания. Настоящие собирает build.py; служба смотрит только на описание."""
     import struct
     text = ("" if abi is None else f"abi {abi}\n") + f"name {name}\nkind {kind}\nversion {version}\n" + "".join(f"needs {n} 1.0\n" for n in needs) + "".join(f"right {r}\n" for r in rights) + more
     names, note = b"\0.osmodule\0.shstrtab\0", text.encode()
+    if passport is not None:                                                            # второй раздел: рассказ программы о себе
+        extra = passport if isinstance(passport, bytes) else passport.encode()
+        names, at = b"\0.osmodule\0.osabout\0.shstrtab\0", 52 + len(body)
+        rest = at + len(note) + len(extra)
+        sections = b"".join(struct.pack("<10I", *row) for row in ([0] * 10, (1, 1, 0, 0, at, len(note), 0, 0, 1, 0), (11, 1, 0, 0, at + len(note), len(extra), 0, 0, 1, 0), (20, 3, 0, 0, rest, len(names), 0, 0, 1, 0)))
+        head = b"\x7FELF\1\1\1" + bytes(9) + struct.pack("<HHIIIIIHHHHHH", 2, 243, 1, 0x10000000, 0, rest + len(names), 0, 52, 32, 0, 40, 4, 3)
+        return head + body + note + extra + names + sections
     at = 52 + len(body)
     table = at + len(note) + len(names)
     sections = struct.pack("<10I", *[0] * 10) + struct.pack("<10I", 1, 1, 0, 0, at, len(note), 0, 0, 1, 0) + struct.pack("<10I", 11, 3, 0, 0, at + len(note), len(names), 0, 0, 1, 0)
@@ -402,8 +439,11 @@ class Service(Client):
 class Module(Process):
     """Модуль ОС. Имена интерфейсов и права — из его module.txt, как у настоящего ядра."""
 
-    def __init__(self, name: str, dll: Path | None = None, folder: Path | None = None) -> None:
+    def __init__(self, name: str, dll: Path | None = None, folder: Path | None = None, place: tuple[str, str, str] | None = None, arguments: str = "") -> None:
         folder = folder or MODULES / name
+        encoded = arguments.encode()
+        if len(encoded) > 4096:
+            raise ValueError("параметры запуска длиннее 4096 байт")
         text = (folder / "module.txt").read_text(encoding="utf-8")
         fields = [line.split(" ") for line in text.splitlines() if " " in line and not line.startswith("#")]
         take = lambda *keys: [f[1] for f in fields if f[0] in keys]                     # noqa: E731
@@ -415,6 +455,11 @@ class Module(Process):
         copies.mkdir(exist_ok=True)
         self.file = copies / f"{name}_{os.getpid()}_{id(self):x}.dll"
         shutil.copyfile(built, self.file)
+        if place:                                                                       # приложение с диска: его папка, копия в кэше, папка данных
+            words = "\0".join(place).encode()
+            host().host_put_place(self.pointer, words, len(words))
+        if encoded:
+            host().host_put_arguments(self.pointer, encoded, len(encoded))
         status = host().host_run(self.pointer, str(self.file))
         if status:
             raise RuntimeError(f"{name}: библиотека не загрузилась, ошибка Windows {status}")

@@ -14,7 +14,7 @@
 //   os_draw     — конвейер рисования: покрытие × краска × смешивание, точка за такт;
 //   os_scan     — развёртка 720p60/50, рабочая область 100/95/90 %, подкачка строк, четыре
 //                 плоскости вывода и указатель мыши поверх кадра (этап 7, команда PLANE);
-//   fb_sdspi    — мост к microSD Tang (общий, ядро TS-Config): команды и блоки — S31 по LINK,
+//   os_sdcard   — мост к microSD Tang (SPI, кольцо): команды и блоки — S31 по LINK,
 //                 поток STREAM — в SDRAM (os_sddma) мимо LINK;
 //   cp_spi, os_cplink — связь с BL616: SPI (общий приёмник, ядро FT812) и доступ BL616 к SDRAM;
 //   sd_bridge   — мост клиентов (clk_mem) к контроллеру на удвоенном такте (общий, ядро FT812);
@@ -28,7 +28,8 @@
 // КАРТА LINK (номер 32-битного слова; байтовый адрес = номер × 4)
 //   чтение:
 //     0x00 ID          0x56444334 «VDC4», как у всех ядер VDAC4
-//     0x01 VERSION     {личность 0x10 — ядро ОС, протокол LINK 0x01, версия 0x000A (вывод держит
+//     0x01 VERSION     {личность 0x10 — ядро ОС, протокол LINK 0x01, версия 0x000B (увеличение RGB565
+//                      на плоскости 1 при развёртке); 0x000A — вывод держит
 //                      SDRAM от ускорителя, пока подкачивает строку, — os_scan m_hold;
 //                      0x0009 — этап 8: порты карты и BL616; 0x0008 — этап 7: плоскости вывода и указатель мыши,
 //                      PLANE; 0x0007 — картинка 1 : 1 IMAGE;
@@ -61,6 +62,7 @@
 //     0x1A SD_STAT     0 занят (и пока последний пакет потока не ушёл в мост SDRAM); 1 не
 //                      дождались; 2 STREAM: CRC блока не сошёлся; [15:8] последний байт; [31:16] 0x5D01
 //     0x1C SD_DMA      слово SDRAM, куда ляжет следующий пакет потока с карты
+//     0x1D…0x1F   расширение карты (SDCARD.md): признак, счётчики, подробности
 //     0x800…0x9FF SD_RX  ответ карты (512 слов, байт 0 — старший байт слова)
 //     0x3C BOOT        {0x580, …, слот перехода, слот} — как у других ядер (слот 4, переход в 0)
 //   запись:
@@ -70,7 +72,7 @@
 //     0x14 CP_DOOR     задание BL616: слово — в снимок STATUS BL616, IRQ к BL616 — пока он его
 //                      не взял (снимок STATUS)
 //     0x18 SD_CTRL, 0x19 SD_PTR — как при чтении; 0x1A SD_CMD — [19:0] N, [22:20] операция: 0 XFER,
-//                      1 FILL, 2 WAIT, 3 READ, 4 BUSY, 5 STREAM (fb_sdspi.sv); 0x1B SD_STRM —
+//                      1 FILL, 2 WAIT, 3 READ, 4 BUSY, 5 STREAM (os_sdcard.sv); 0x1B SD_STRM —
 //                      [11:0] блоков STREAM; 0x1C SD_DMA — [20:3] пакет SDRAM, куда пойдёт поток
 //                      STREAM (только пока поток стоит: неполный пакет сбрасывается)
 //     0x3C BOOT        0x424F4F54 «BOOT» — перезагрузить ПЛИС по адресу перехода (в слот 0); ПЛИС
@@ -78,6 +80,8 @@
 //     0x800…0x9FF      (байты 0x2000…0x27FC) SD_TX: что уйдёт карте (512 слов)
 //     0xA00…0xBFF      (байты 0x2800…0x2FFC) почтовый ящик S31 → BL616 (512 слов): BL616 читает
 //                      его по адресам 0x800000…
+//     0x1E…0x1F       задание серии и освобождение блоков RX
+//     0xC00…0xD82     загрузка кольца TX по порядку, вместе с CRC16
 //     0x10000…0x1FFFF  (байты 0x40000…0x7FFFF) окно очереди команд: слова транзакции записи любой
 //                      длины идут в очередь по порядку; адрес внутри окна не важен
 //
@@ -186,7 +190,7 @@ module os_core #(
     wire [2:0]  pl_k;
     wire [7:0]  pl_opac;
     wire [20:0] pl_start;
-    wire [11:0] pl_stride;
+    wire [31:0] pl_stride;
     wire [10:0] pl_dx, pl_w;
     wire [9:0]  pl_dy, pl_h;
 
@@ -308,19 +312,22 @@ module os_core #(
     wire [5:0]  sd_wr_idx, sd_rd_idx;
 
     // ------------------------------------------------------------------
-    // Порт карты microSD Tang: мост fb_sdspi (команды и блоки — S31 по LINK) и поток STREAM в SDRAM
+    // Порт карты microSD Tang: мост os_sdcard (команды и блоки — S31 по LINK) и поток STREAM в SDRAM
     // ------------------------------------------------------------------
     wire [31:0] sd_ctrl_rd, sd_ptr_rd, sd_stat, sd_rx_q;
     wire        r_valid, r_ready;
     wire [31:0] r_data;
-    fb_sdspi #(.CLK_KHZ(60_750), .TX_AW(9), .ROUTE(1'b1)) sdspi (
+    wire [31:0] sd_progress, sd_detail;
+    os_sdcard sdspi (
         .clk(clk_mem), .rst_n(rst_mem_n),
         .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso),
         .ctrl_we(lk_reg && lk_wr_addr[7:0] == 8'h18), .ptr_we(lk_reg && lk_wr_addr[7:0] == 8'h19),
         .cmd_we(lk_reg && lk_wr_addr[7:0] == 8'h1A), .strm_we(lk_reg && lk_wr_addr[7:0] == 8'h1B),
+        .batch_we(lk_reg && lk_wr_addr[7:0] == 8'h1E), .ack_we(lk_reg && lk_wr_addr[7:0] == 8'h1F),
+        .progress(sd_progress), .detail(sd_detail),
         .wdata(lk_wr_data),
         .ctrl_rd(sd_ctrl_rd), .ptr_rd(sd_ptr_rd), .status(sd_stat),
-        .tx_we(lk_wr_stb && lk_wr_addr[17:9] == 9'd4), .tx_waddr(lk_wr_addr[8:0]), .tx_wdata(lk_wr_data),
+        .tx_we(lk_wr_stb && lk_wr_addr[17:9] == 9'd4), .tx_waddr(lk_wr_addr[8:0]), .push(lk_wr_stb && lk_wr_addr[17:9] == 9'd6),
         .rd_clk(link_sck), .rd_addr(lk_rd_addr[8:0]), .rd_q(sd_rx_q),
         .r_valid(r_valid), .r_data(r_data), .r_ready(r_ready)
     );
@@ -449,7 +456,7 @@ module os_core #(
         end else if (lk_rd_addr[11:8] == 4'd0) begin
             case (lk_rd_addr[7:0])
                 8'h00: lk_rd_data = 32'h5644_4334;
-                8'h01: lk_rd_data = {8'h10, 8'h01, 16'h000A};
+                8'h01: lk_rd_data = {8'h10, 8'h01, 16'h000B};
                 8'h02: lk_rd_data = {18'd0, evo_armed, evo_msel, 3'd0, und_seen, size, mode60, ovf_seen, b_err, flip_pend,
                                      blit_idle, mem_ready};
                 8'h03: lk_rd_data = b_mark;
@@ -468,6 +475,9 @@ module os_core #(
                 8'h18: lk_rd_data = sd_ctrl_rd;
                 8'h19: lk_rd_data = sd_ptr_rd;
                 8'h1A: lk_rd_data = {sd_stat[31:1], sd_stat[0] || d_busy};   // занят — и пока поток не в SDRAM
+                8'h1D: lk_rd_data = 32'h5344_0103;   // SD, протокол 1, три блока
+                8'h1E: lk_rd_data = sd_progress;
+                8'h1F: lk_rd_data = sd_detail;
                 8'h1C: lk_rd_data = {11'd0, d_ptr};
                 8'h3C: lk_rd_data = {11'h580, 1'b0, boot_req, 1'b0, 1'b0, 1'b0, BOOT_NEXT, BOOT_SLOT};
                 default: lk_rd_data = 32'd0;

@@ -1,0 +1,14 @@
+name archives
+about Архив открывается как папка
+kind service
+version 0.1.0
+needs files 2.4
+needs archive 1.0
+wants clock 1.0
+right files
+right disk.source
+memory 16M
+stack 24K
+priority 5
+start boot
+restart always

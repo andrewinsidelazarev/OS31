@@ -5,9 +5,9 @@ version 0.1.0
 provides share.smb 1.0
 needs files 2.2
 needs settings 1.0
-needs net 1.3
+needs net 1.6
 wants clock 1.0
-right net
+right net.home
 right net.listen
 right files
 right files.write

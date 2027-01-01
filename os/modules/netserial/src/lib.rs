@@ -3,17 +3,8 @@
 //! Плата в Evo стоит без кабеля USB, поэтому для консоли это ещё одна линия, `serial.net` (`abi/serial.h`): что человек
 //! набрал на компьютере, приходит сюда, а ответ уходит обратно. Вместе с ним уходит и журнал.
 //!
-//! КОГО ПУСКАЮТ. Того, кто знает код платы, — тот же, что для обновлений (`update lan on`). Своего кода здесь нет нарочно:
-//! кто может поставить на плату любую ОС, тому и консоль открыта, второй код ничего бы не защитил. Приём обновлений
-//! выключен — закрыта и консоль; код сменили — разговор обрывается.
-//!
-//! РАЗГОВОР по TCP, порт `SERIAL_NET_PORT`. Сначала строками:
-//!   плата:      vdac4-console 1 / nonce 64 цифры / (пустая строка)      или  error слова
-//!   компьютер:  open его-nonce подпись
-//!   плата:      welcome подпись — компьютер видит, что и плата знает код;  или  error слова
-//! Код по сети не ходит: обе подписи — HMAC от чисел, которые каждый раз новые. Дальше — кадры под шифром (`seal.rs`):
-//!   вид (1 байт), длина (2 байта, LE), текст, печать (16 байтов)
-//! Виды: 0 — текст консоли в обе стороны; 1 — от компьютера: откуда читать журнал (ниже), от платы: номер журнала,
+//! Кого пускают, как знакомятся и чем закрыт разговор — в `modules/common/guest.rs`. Порт — `SERIAL_NET_PORT`.
+//! Виды кадров: 0 — текст консоли в обе стороны; 1 — от компьютера: откуда читать журнал (ниже), от платы: номер журнала,
 //! место после этой порции (по 4 байта, LE) и сам текст; 2 — «я здесь», раз в несколько секунд.
 //!
 //! ОТКУДА ЧИТАТЬ ЖУРНАЛ: номер журнала и место, по 4 байта. Компьютер, который уже читал, называет, где остановился, и
@@ -26,28 +17,23 @@ use core::{
 use os::{
     Call, Error, FOREVER, Message, Mutex, Port, Request, Result, Service,
     abi::*,
-    alloc::{boxed::Box, collections::VecDeque, format, string::String, sync::Arc, vec::Vec},
+    alloc::{boxed::Box, collections::VecDeque, sync::Arc, vec::Vec},
     clock_us,
     net::{Net, Socket},
     thread,
 };
-use seal::Way;
 
-mod seal;
+#[path = "../../common/guest.rs"]
+mod guest;
+use guest::{ALIVE, FRAME, SPEAK, Talk, Way};
 
 os::program!(main);
 
 const TEXT: u8 = 0;
 const JOURNAL: u8 = 1;
-const ALIVE: u8 = 2;
 
-const FRAME: usize = 4096;
 /// Сколько текста консоли ждёт отправки. Компьютер не успевает — лишнее пропадает, как в кабеле, который никто не слушает.
 const WAITING: usize = 64 * 1024;
-const GREETING: Duration = Duration::from_secs(10);
-const SPEAK: Duration = Duration::from_secs(10);
-/// Столько тишины — и разговор окончен: компьютер выключили или он ушёл из сети.
-const SILENCE: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 struct State {
@@ -81,7 +67,12 @@ fn main() -> Result {
     let door = Port::serve("serial.net")?;
     let console = thread::spawn(12 * 1024, 4, move || serve(shared, &door))?;
     while !console.finished() {
-        let _ = welcome(&net, &update, shared, || console.finished()); // служба net запущена заново — откроем порт ещё раз
+        let open = |socket: Arc<Socket>, from, guest| {
+            os::info!("{from}: the console is open");
+            talk(&socket, &update, shared, guest);
+            os::info!("{from}: the console is closed");
+        };
+        let _ = guest::welcome(&net, &update, ("console", SERIAL_NET_PORT), || console.finished(), open); // служба net запущена заново — откроем порт ещё раз
         os::sleep(Duration::from_secs(1));
     }
     Err(Error::STOPPED)
@@ -143,83 +134,8 @@ fn feed(state: &mut State) {
 
 // ---- Сторона сети ----
 
-/// Код платы; `None` — приём с компьютеров выключен.
-fn code(update: &Service) -> Option<String> {
-    let mut text = [0; 64];
-    let ask = |text: &mut [u8]| update.call(Call::new(UPDATE_LAN).args([UPDATE_LAN_SHOW, 0, 0, 0]).receive(text));
-    let answer = match ask(&mut text) {
-        Err(Error::RESTARTED) => ask(&mut text),
-        other => other,
-    };
-    let answer = answer.ok().filter(|answer| answer.ret[0] == 1)?;
-    let code = core::str::from_utf8(&text[..answer.size]).ok()?.trim_end_matches('\0');
-    (!code.is_empty()).then(|| code.into())
-}
-
-/// Принимать компьютеры, по одному. Возвращается, только если с сетью что-то не так.
-fn welcome(net: &Net, update: &Service, shared: &'static Shared, stopped: impl Fn() -> bool) -> Result {
-    let listener = net.listen(SERIAL_NET_PORT as u16, 2)?;
-    while !stopped() {
-        match listener.accept(Duration::from_secs(5)) {
-            Ok((socket, from)) => {
-                let _ = socket.no_delay();
-                let socket = Arc::new(socket);
-                match greet(&socket, update) {
-                    Ok(Some((code, ours, theirs))) => {
-                        os::info!("{from}: the console is open");
-                        talk(&socket, update, shared, &code, &ours, &theirs);
-                        os::info!("{from}: the console is closed");
-                    }
-                    Ok(None) => os::warn!("{from}: a wrong code"),
-                    Err(_) => {}
-                }
-            }
-            Err(Error::TIMEOUT) => {}
-            Err(why) => return Err(why),
-        }
-    }
-    Ok(())
-}
-
-fn say(socket: &Socket, text: &str) -> Result {
-    socket.send(text.as_bytes(), SPEAK)
-}
-fn line(socket: &Socket) -> Result<String> {
-    let (mut text, start) = (Vec::new(), clock_us());
-    while text.len() < 200 && clock_us() - start < GREETING.as_micros() as u64 {
-        let mut byte = [0]; // по байту: дальше в потоке идут уже кадры
-        socket.receive_all(&mut byte, GREETING)?;
-        if byte[0] == b'\n' {
-            return String::from_utf8(text).map_err(|_| Error::BAD_VALUE);
-        }
-        text.push(byte[0]);
-    }
-    Err(Error::TOO_BIG)
-}
-
-/// Познакомиться. Возвращает код и оба числа; `None` — компьютер кода не знает.
-fn greet(socket: &Socket, update: &Service) -> Result<Option<(String, String, String)>> {
-    let Some(code) = code(update) else {
-        say(socket, "error the console over the network is closed; on the board run: update lan on\n")?;
-        return Err(Error::STOPPED);
-    };
-    let ours = seal::nonce()?;
-    say(socket, &format!("vdac4-console 1\nnonce {ours}\n\n"))?;
-    let answer = line(socket)?;
-    let mut words = answer.split(' ');
-    let (word, theirs, sign) = (words.next(), words.next().unwrap_or(""), words.next().unwrap_or(""));
-    let right = seal::hex(&seal::sign(&code, "open", &ours, theirs));
-    if word != Some("open") || theirs.len() != 64 || !seal::same(sign.as_bytes(), right.as_bytes()) {
-        os::sleep(Duration::from_secs(1)); // перебирать коды будет незачем
-        say(socket, "error the code is wrong\n")?;
-        return Ok(None);
-    }
-    say(socket, &format!("welcome {}\n", seal::hex(&seal::sign(&code, "welcome", &ours, theirs))))?;
-    Ok(Some((code, ours, theirs.into())))
-}
-
 /// Разговор: этот поток слушает компьютер, второй — говорит.
-fn talk(socket: &Arc<Socket>, update: &Service, shared: &'static Shared, code: &str, ours: &str, theirs: &str) {
+fn talk(socket: &Arc<Socket>, update: &Service, shared: &'static Shared, guest: Talk) {
     {
         let mut state = shared.state.lock();
         state.typed.clear();
@@ -227,17 +143,18 @@ fn talk(socket: &Arc<Socket>, update: &Service, shared: &'static Shared, code: &
         (state.guest, state.journal) = (true, None);
     }
     let over = Arc::new(AtomicBool::new(false));
-    let (mut way, out) = (Way::new(code, "to board", ours, theirs), Way::new(code, "from board", ours, theirs));
+    let code = guest.code();
+    let Talk { mut hears, speaks, .. } = guest;
     let (mine, stop) = (socket.clone(), over.clone());
     if let Ok(speaker) = thread::spawn(16 * 1024, 4, move || {
-        let _ = speak(&mine, out, shared, &stop);
+        let _ = speak(&mine, speaks, shared, &stop);
         mine.close(); // и слушающий поток узнает, что разговор окончен
     }) {
         let mut checked = clock_us();
-        while hear(socket, &mut way, shared).is_ok() {
+        while hear(socket, &mut hears, shared).is_ok() {
             if clock_us() - checked > 2_000_000 {
                 checked = clock_us();
-                if self::code(update).as_deref() != Some(code) {
+                if !Talk::valid(&code, update) {
                     break;
                 }
             }
@@ -252,19 +169,8 @@ fn talk(socket: &Arc<Socket>, update: &Service, shared: &'static Shared, code: &
 
 /// Принять один кадр от компьютера.
 fn hear(socket: &Socket, way: &mut Way, shared: &Shared) -> Result {
-    let mut head = [0; 3];
-    socket.receive_all(&mut head, SILENCE)?;
-    let size = usize::from(u16::from_le_bytes([head[1], head[2]]));
-    if size > FRAME {
-        return Err(Error::TOO_BIG);
-    }
-    let mut body = os::alloc::vec![0; size + seal::SEAL];
-    socket.receive_all(&mut body, SILENCE)?;
-    let (text, stamp) = body.split_at_mut(size);
-    if !way.open(&head, text, stamp) {
-        return Err(Error::DENIED);
-    }
-    match (head[0], &*text) {
+    let (kind, text) = way.receive(socket)?;
+    match (kind, &*text) {
         (TEXT, text) => {
             for part in text.chunks(256) {
                 while shared.state.lock().typed.len() >= FRAME {

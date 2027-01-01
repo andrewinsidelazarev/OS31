@@ -838,6 +838,18 @@ class MenuTest(CommanderTest):
         self.menu(e)
         self.press(e, "2")
         self.runs(e, 0x6011)
+        for choice, message in (("2", ""), ("1", DAMAGED)):                 # цепочка файла ОС обрывается: это видно ещё до выбора
+            with self.subTest(choice):
+                fat = self.volume()
+                self.commander(fat, self.wc)
+                self.install(fat, self.spg[1], list(range(0x6000, 0x6000 - (-len(self.spg[1]) // 4096))))
+                fat.set_next(0x6001, 0)
+                e = self.evo(fat.blocks)
+                self.bios(e, fat.blocks)
+                e.keys = {"SPACE"}
+                self.menu(e)
+                self.press(e, choice)
+                self.stopped(e, message) if message else self.runs(e, 0x6011)
 
 
 for inherited in [name for name in dir(CommanderTest) if name.startswith("test_") and name not in vars(MenuTest)]:

@@ -3,6 +3,7 @@ start Пуск
 files Файлы
 console Консоль
 wc Wild Commander
+music Музыка
 settings Настройки
 apps Программы
 opened Открытые
@@ -12,15 +13,12 @@ search Начните печатать, чтобы найти
 search.none Ничего не нашлось
 hint.open открыть
 hint.close закрыть
+hint.clear очистить
 kind.app приложение
 kind.window открытое окно
 kind.disk диск
 kind.desk на рабочем столе
 kind.set настройка
-disk.sys Диск ОС
-disk.evo Карта Evo
-disk.part раздел
-disk.tang Карта Tang
 menu.open Открыть
 menu.files Открыть в «Файлах»
 menu.refresh Обновить
@@ -29,6 +27,7 @@ menu.hide Свернуть
 menu.close Закрыть
 menu.desk Рабочий стол
 menu.desk.set Настройки стола
+menu.opened Открытые приложения
 menu.calendar Календарь
 menu.wifi.off Выключить Wi-Fi
 menu.wifi.on Включить Wi-Fi
@@ -36,13 +35,80 @@ menu.here Сделать рабочим столом
 menu.wall Сделать обоями
 menu.loud Включить звук
 menu.air.off Выключить Bluetooth
+menu.air.on Включить Bluetooth
+form.language Язык ввода:
+hint.peek Показать пароль
+lock.on вкл
+lock.off выкл
 input Язык ввода
+weather Погода
+weather.choose Выбрать место…
+weather.none Место не выбрано
+weather.waiting Ждём прогноз…
+weather.wait Ждём…
+weather.mute Нет ответа
+weather.silent Служба не ответила
+weather.refresh Обновить
+weather.forecast Прогноз
+weather.wind Ветер
+weather.pressure Давление
+weather.rain Осадки за час
+weather.wet Осадки
+weather.low Мин.
+weather.high Макс.
+weather.today Сегодня
+playing Сейчас играет
+playing.on Играет
+playing.paused Пауза
+playing.opening Открывается…
+playing.wait Ждём…
+playing.ended Очередь доиграла
+playing.end Конец
+playing.broken Не играет
+playing.error Ошибка
+playing.live Эфир
+playing.dac ЦАП
+playing.ears Наушники
+playing.speaker Колонки
+playing.evo Evo
+playing.pause Пауза
+playing.play Играть
+playing.first С начала очереди
+playing.again Попробовать ещё раз
+playing.prev Предыдущая песня
+playing.next Следующая песня
+playing.seek Перемотка
+playing.back Вернуться к окну
+key.space Пробел
+unit.wind м/с
+unit.wind.by 36
+unit.pressure мм рт. ст.
+unit.pressure.by 1333
+unit.rain мм
+decimal ,
+sky.1 Ясно
+sky.2 Переменная облачность
+sky.3 Пасмурно
+sky.4 Туман
+sky.5 Небольшой дождь
+sky.6 Дождь
+sky.7 Дождь со снегом
+sky.8 Снег
+sky.9 Гроза
 sound Громкость
 sound.mute Без звука
 sound.none Звук вывести некуда
 update.title Вышла новая версия OS31
 update.text Можно поставить версию
 update.show Посмотреть
+core.title Записать новое ядро в Tang?
+core.text Оно пришло с этой версией ОС, а в Tang сейчас другое.
+core.dark Экран погаснет на полминуты, и открытые окна закроются. Сохраните, что не сохранено.
+core.later Откажетесь — сделать это можно и потом: «Настройки», вкладка «Обновление».
+core.done Ядро в Tang записано
+core.done? Экран уже работает на нём.
+core.failed Ядро в Tang не записалось
+core.failed? Экран работает на прежнем. Попробовать ещё раз можно в «Настройках», на вкладке «Обновление».
 back Назад
 cancel Отмена
 ok Понятно
@@ -65,11 +131,42 @@ wifi.why.security Такую защиту радио не умеет
 wifi.why.other Сеть не пустила
 wc.title Отдать Evo коммандеру Wild Commander?
 wc.text Диски, клавиатура и мышь Evo из ОС уйдут. Вернёт их RESET на Evo.
+unsaved.title Не всё сохранено
+unsaved.disk Последнее записанное на «%» не сохранилось.
+unsaved.lost Если запустить сейчас, оно пропадёт.
 ask.title «%» просит разрешения
 ask.text Просит разрешить:
+doubt.moved.title «%» теперь с другого адреса
+doubt.was Раньше:
+doubt.now Теперь:
+doubt.none адрес не указан
+doubt.moved Если программу обновили не вы, её могли подменить.
+doubt.altered.title «%» изменилась
+doubt.altered Версия и сборка прежние, а файл другой. Он испорчен, или его подменили.
+doubt.start Всё равно запустить
+check.do Проверить
+check.now.title Проверяю «%»
+check.now Скачиваю программу у автора и сверяю с той, что на диске.
+check.host Сверено с:
+check.same.title «%»: файл целый
+check.same Он точно такой же, как у автора.
+check.other.title «%»: у автора другая версия
+check.theirs У автора —
+check.ours На диске —
+check.other Сверить можно только одинаковые версии.
+check.differs.title «%»: файл не такой, как у автора
+check.differs Версия та же, а файл другой: он испорчен, или его подменили. Скачайте программу заново.
+check.nothing.title «%»: сверить не с чем
+check.nolink Автор не указал защищённый адрес, откуда её скачивают.
+check.nothing По адресу автора этой программы нет.
+check.failed.title «%»: проверить не вышло
+check.failed Сервер автора не ответил.
+check.gone Программа не прочиталась: вынули диск или убрали папку.
+check.broken ОС не смогла этим заняться. Попробуйте ещё раз.
 first.title «%» запускается в первый раз
 first.add Добавить в программы
 first.theme В какую группу:
+first.net Доступ к сети:
 first.start Запустить
 disk.title Как запустить «%»
 disk.keep Запомнить
@@ -110,14 +207,6 @@ rename.title Новое имя группы «%»
 group.new Новая группа…
 group.name Имя группы
 group.done Готово
-theme.games Игры
-theme.media Музыка и видео
-theme.pictures Картинки
-theme.internet Интернет
-theme.documents Документы
-theme.tools Инструменты
-theme.demo Демо
-theme.other Остальное
 theme.last Последние
 note.disk нет диска
 note.gone не найдено
@@ -142,6 +231,7 @@ error.records Записи перенести не удалось:
 menu.start Запустить
 menu.tune Параметры запуска…
 menu.where Показать в «Файлах»
+menu.locate Открыть расположение файла
 menu.hunt Найти на дисках
 menu.regroup Перенести в группу…
 menu.away Убрать из «Пуска»
@@ -156,7 +246,11 @@ menu.group Показать программы
 menu.all Все программы…
 error.title Не получилось
 error.start Не запускается:
+error.busy Сейчас занято
+error.location Не удалось найти цель ссылки
 error.program Нет программы, которая открывает такой файл:
+with.title Открыть с помощью
+with.more Ещё…
 error.picture Эта картинка не открывается:
 error.media Диска нет на месте:
 error.lost Этого здесь больше нет:
@@ -164,9 +258,18 @@ error.module Это не приложение для этой ОС:
 error.newer Приложению нужна ОС поновее:
 error.memory Не хватает памяти:
 error.denied Нет разрешения:
+error.needs Программе нужно то, чего в этой ОС нет:
+error.never Программа просит то, чего ОС приложениям не разрешает:
+error.changed Пока вы решали, файл программы изменился. Запустите её снова:
+error.taken Программа назвалась именем, которое занято самой ОС:
+error.kept Изменение не записалось: «Пуск» остался таким, каким был
+error.rule Правило сети для программы не прочиталось или не записалось:
+error.unpack Программа лежит в архиве. Сначала распакуйте её:
+error.locked Закрыто паролем:
+error.damaged Испорчено в архиве:
+error.method Сжато способом, которого ОС не знает:
 error.wc.evo Evo не отвечает, или у неё нет загрузочного диска
 error.wc.file На загрузочном диске нет файла /wc/boot.$C
-error.folder Папка рабочего стола не читается
 net Сеть
 share Файлы этой ОС на ваших компьютерах
 share.smb Папки Windows (SMB)
@@ -224,3 +327,69 @@ of9 сентября
 of10 октября
 of11 ноября
 of12 декабря
+folder.title Нет папки %
+folder.formats В ней лежат модули форматов. Без них не открываются картинки и тексты; сами модули привозит обновление ОС.
+folder.fonts В ней лежат шрифты.
+folder.cache В ней ОС держит копии программ с медленных дисков.
+folder.soundfonts В ней лежат банки инструментов — файлы .sf2: ими играют песни MIDI. Положите в неё хотя бы один.
+folder.other Эта папка нужна ОС.
+folder.make Создать
+folder.where Создать на диске
+error.folder Папка не создалась:
+library Библиотека
+library.all Все
+library.files Файлы
+library.programs Программы
+library.themes По категориям
+library.os31 Приложения OS31
+library.evo Программы Evo
+found.here В Пуске
+found.more На дисках · ещё
+found.disks На дисках
+found.of из
+evo.program Программа Evo
+evo.file.1 файл SPG
+evo.file.2 hobeta
+evo.file.3 дискета TRD
+evo.file.4 дискета SCL
+app.program Приложение OS31
+app.version версия
+tags.files папки, диски, проводник, копировать, explorer, folders, file manager
+tags.console терминал, командная строка, команды, terminal, command line, shell
+tags.wc коммандер, wc, spectrum, spg, trd, commander
+tags.music плеер, песни, радио, трекер, player, songs, radio
+tags.settings параметры, options, preferences
+flow.in Приём данных
+flow.out Отправка данных
+flow.from от {}
+flow.to на {}
+flow.update Обновление
+flow.done готово
+flow.broken связь прервана
+flow.full нет места на диске
+flow.failed не удалось
+flow.more и ещё {}
+flow.hide Скрыть. Передача продолжится
+flow.show Показать передачу по сети
+flow.kb КБ
+flow.mb МБ
+flow.gb ГБ
+flow.second /с
+flow.point ,
+flow.title Передача по сети
+guard.all Интернет закрыт
+guard.home Сеть закрыта
+guard.allow Разрешить
+guard.hide Скрыть
+guard.title Доступ к сети
+guard.rules Доступ к сети в «Настройках»
+spare.title Нет файла %
+spare.yrw801 Песне нужны звуки OPL4, файл YRW801.ROM. Скачать с MSX Archive?
+spare.get Скачать
+spare.where На какой диск положить
+spare.space Ни на одном диске не хватает места для этого файла.
+spare.disk Файл не записался:
+spare.net Сервер не отвечает:
+spare.broken Связь оборвалась, файл не скачан:
+spare.gone Файла по этому адресу больше нет:
+spare.other Пришёл не тот файл, контрольная сумма не сошлась:

@@ -50,9 +50,11 @@ class Script {
 };
 
 struct Cards {
-  uint8_t cards;            // EVO_CARD_... SAA1099 здесь не бывает: из неё ничего нельзя прочитать
+  uint8_t blind;            // этих карт не видно, но они могут стоять: прочитать из них нечего
+  uint8_t cards;            // EVO_CARD_...: какую музыку сыграют. SAA1099 здесь не бывает: из неё ничего нельзя прочитать
   uint8_t ay_count;
   uint8_t gs_pages;         // General Sound: страниц памяти по 32 КБ
+  uint8_t old;              // эти карты стоят, но OS.SPG, которая сейчас работает в Evo, говорить с ними ещё не умеет
 };
 // Узнать, какие карты стоят. General Sound после включения Evo просыпается не сразу: первые секунды её ждут.
 uint8_t find_cards(Orders& orders, Cards& found);

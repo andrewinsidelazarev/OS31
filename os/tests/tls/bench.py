@@ -181,6 +181,8 @@ class Net(Service):
                 s.server = self.choose(data.decode(), arg[2])
                 if isinstance(s.server, str):
                     s.failure, s.server = N["E_" + s.server], None
+                    if s.failure == N["E_FORBIDDEN"]:                                   # человек не пускает: ответ сразу, и в нём — чего не хватило
+                        return E["IO"], (s.failure, N["ACCESS_ALL"]), b""
                     return E["TIMEOUT"], (), b""
                 s.state = "dialing" if s.server and getattr(s.server, "slow", False) else "open"
             return E["TIMEOUT"], (), b""

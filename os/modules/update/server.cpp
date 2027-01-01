@@ -271,7 +271,9 @@ Result server_ask(Release& to) {
 Result server_install(const Release& release) {
   Download download = {release.file, release.offer.size};
   download.source = {[](void* self, uint8_t* to, uint32_t size) { return static_cast<Download*>(self)->read(to, size); }, &download, {}};
+  carry(nullptr, release.file.host);
   const Result result = install(download.source, release.offer.size, release.sha256);
+  carried(result);
   http.close();
   return result;
 }

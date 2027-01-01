@@ -3,6 +3,7 @@ use crate::{
     hash::{derive, sha512},
     info::{self, About, Disk},
     login::{Login, Step, hello},
+    moving::{Moving, Part},
     outbox::{Later, SEND, Signer, deliver},
     pipe::Pipe,
     share::{Guest, fits, is_system, system_shown},
@@ -19,8 +20,12 @@ use os::{
     time::Clock,
 };
 
-/// Самое большое чтение, запись и ответ. Windows не согласна меньше чем на 64 КБ, а больше четверти мегабайта Wi-Fi не нужно.
+/// Самое большое чтение и ответ.
 const LARGEST: u32 = 256 * 1024;
+/// Один WRITE с заголовком должен помещаться целиком в окно TCP (128 КиБ).
+/// Пока предыдущий запрос пишет на SD, сеть уже может принять следующий.
+/// Windows требует минимум 64 КиБ. На чтение и на разбор входящих пакетов это не влияет.
+const WRITE_SIZE: u32 = 64 * 1024;
 const LONGEST: usize = LARGEST as usize + 64 * 1024;
 /// Сколько вопросов клиент может прислать, не дожидаясь ответов (по 64 КБ).
 const CREDITS: u32 = 64;
@@ -88,6 +93,8 @@ pub fn talk(guest: &Arc<Guest>) {
         credits: 1,
         last: Last { session: 0, tree: 0, open: Err(FILE_CLOSED) },
         then: Then::Nothing,
+        moving: Moving::default(),
+        carried: BTreeMap::new(),
     };
     if let Err(Over(Some(what))) = connection.run() {
         os::warn!("{}: {what}, disconnected", guest.from);
@@ -106,6 +113,9 @@ struct Connection<'a> {
     dialect: u16,
     /// С чем клиент пришёл договариваться: потом он спросит ещё раз, под подписью, не подменил ли кто его слова.
     client: Vec<u8>,
+    /// Что сейчас передаём — для виджета на экране, и сколько прошло каждого открытого файла.
+    moving: Moving,
+    carried: BTreeMap<u64, u64>,
     /// Подписывать AES, а не SHA-256.
     aes: bool,
     /// Хеш начала разговора (3.1.1).
@@ -468,6 +478,12 @@ impl Connection<'_> {
             What::Pipe(_) => Err(INVALID_DEVICE_REQUEST),
         }
     }
+    /// Рассказать виджету передачи, что прошёл ещё кусок файла.
+    fn moved(&mut self, file: u64, comes: bool, name: &str, total: u64, bytes: usize) {
+        let before = self.carried.get(&file).copied().unwrap_or(0);
+        self.carried.insert(file, before + bytes as u64);
+        self.moving.moved(&self.guest.net, self.guest.from, Part { file, comes, name, total, before, bytes: bytes as u64 });
+    }
     fn drop_opens(&mut self, which: impl Fn(&Open) -> bool, whole: bool) {
         let gone: Vec<u64> = self.opens.iter().filter(|(_, open)| which(open)).map(|(&id, _)| id).collect();
         for id in gone {
@@ -476,6 +492,8 @@ impl Connection<'_> {
     }
     fn end(&mut self, id: u64, whole: bool) -> Done {
         let Some(open) = self.opens.remove(&id) else { return Err(FILE_CLOSED) };
+        self.carried.remove(&id);
+        self.moving.over(id, if whole { NET_FLOW_DONE } else { NET_FLOW_BROKEN });
         if let Some(watch) = &open.watch {
             watch.end();
         }
@@ -525,7 +543,9 @@ impl Connection<'_> {
         out.p16(contexts);
         out.extend_from_slice(&server_number());
         out.p32(self.abilities());
-        [largest; 3].iter().for_each(|&size| out.p32(size));
+        out.p32(largest); // MaxTransactSize
+        out.p32(largest); // MaxReadSize
+        out.p32(WRITE_SIZE); // MaxWriteSize
         out.p64(if now == 0 { 0 } else { filetime(now) });
         out.p64(0);
         out.p16(128);
@@ -680,8 +700,10 @@ impl Connection<'_> {
         }
     }
 
+    /// Что отдаём по сети. Дисков библиотеки (`/media`, `/pictures`…) здесь нет: это не диски, а результат поиска, и положить туда файл
+    /// нельзя. То, что в ней нашлось, лежит на дисках, которые по сети видны целиком.
     fn disks(&self) -> Vec<Disk> {
-        let found = self.guest.files.volumes().unwrap_or_default().into_iter().filter(|volume| volume.state == FILES_VOLUME_READY);
+        let found = self.guest.files.disks().unwrap_or_default().into_iter();
         found
             .map(|v| {
                 let system = is_system(&v.name);
@@ -830,10 +852,11 @@ impl Connection<'_> {
                 let size = out.len() - u32_at(out, start + 64 + 80).unwrap_or(0) as usize - start;
                 out.set32(start + 64 + 84, size as u32);
             }
-            if next == 0 {
-                break;
+            // Следующий вопрос лежит дальше в том же сообщении и начинается с числа, кратного восьми (MS-SMB2 2.2.13.2). Иначе гость завёл бы нас в круг.
+            match (next as usize).checked_add(at) {
+                Some(further) if next != 0 && next.is_multiple_of(8) && further < m.len() => at = further,
+                _ => break,
             }
-            at += next as usize;
         }
     }
 
@@ -869,6 +892,7 @@ impl Connection<'_> {
         out.p16(80); // данные — сразу за этими полями
         out.zeros(12);
         let mut status = SUCCESS;
+        let mut moved = None;
         let got = match &mut open.what {
             What::Pipe(pipe) => {
                 let (part, all) = pipe.read(size as usize)?;
@@ -887,9 +911,13 @@ impl Connection<'_> {
                 if got < least as usize {
                     return Err(END_OF_FILE);
                 }
+                moved = Some((id, node.title(false)));
                 got
             }
         };
+        if let Some((id, (name, size))) = moved {
+            self.moved(id, false, &name, size, got);
+        }
         out.set32(begin + 4, got as u32);
         if got == 0 {
             out.push(0);
@@ -913,6 +941,8 @@ impl Connection<'_> {
             }
             if !data.is_empty() {
                 node.write(files, id, at, data, now)?;
+                let (name, size) = node.title(true);
+                self.moved(id, true, &name, size, data.len());
             }
         } else {
             let (disks, name) = (self.disks(), self.name.clone());

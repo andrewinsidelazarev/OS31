@@ -1,10 +1,12 @@
 #include "memory.hpp"
+#include <cassert>
 #include <cstring>
 #include "esp_attr.h"
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_ipc_isr.h"
 #include "esp_log.h"
+#include "esp_memory_utils.h"
 #include "soc/cpu_apm_reg.h"
 #include "soc/hp_system_reg.h"
 
@@ -104,13 +106,18 @@ void flush_translations() {
   flush_this_core(nullptr);
 }
 
+// Команды процессор берёт через свой кэш, а записаны они были через кэш данных. Поэтому сначала отправляем записанное в память, потом
+// велим кэшу забыть это место: за командами он сходит в память заново.
+//
+// ПОЧЕМУ ПАМЯТЬ — ТОЛЬКО ЦЕЛЫМИ СТРОКАМИ КЭША. Кэш хранит память строками и забывает тоже строками, а ESP-IDF при этом забывает и данные,
+// хотя просим о командах. Если в последней строке лежит начало чужой памяти и второе ядро процессора успело туда что-то записать
+// между двумя шагами, запись пропадала. 29.12.2026 так пропала метка на дне стека потока, который запускался, пока рядом загружался
+// драйвер, и ядро остановилось: «stack overflow in task formats». Поэтому вся строка должна принадлежать тому, кто нас позвал.
 void make_executable(void* memory, uint32_t bytes) {
-  constexpr uint32_t line = 128;
-  const uint32_t begin = reinterpret_cast<uint32_t>(memory) & ~(line - 1);
-  const uint32_t size = (reinterpret_cast<uint32_t>(memory) + bytes + line - 1 & ~(line - 1)) - begin;
-  void* const from = reinterpret_cast<void*>(begin);
-  esp_cache_msync(from, size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
-  esp_cache_msync(from, size, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST);
+  assert(!((reinterpret_cast<uint32_t>(memory) | bytes) & code_line - 1));
+  if (!esp_ptr_external_ram(memory)) return;  // внутренняя память кэша не знает
+  ESP_ERROR_CHECK(esp_cache_msync(memory, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M));
+  ESP_ERROR_CHECK(esp_cache_msync(memory, bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST));
 }
 
 // ---- Адресное пространство ----
@@ -181,7 +188,10 @@ uint32_t* AddressSpace::entry(uint32_t address, bool create) {
 int AddressSpace::map(uint32_t address, uint32_t bytes, uint32_t rights) {
   if (address & page_mask || !bytes || address + bytes < address) return OS_E_BAD_VALUE;
   const uint32_t end = address + (bytes + page_mask & ~page_mask);
+  const uint32_t count = (end - address) / page_size;
   Guard guard(lock_);
+  const bool borrows = left() < count;
+  if (borrows && (!keep_ || !share_borrows(pages.free(), borrowed_, count))) return OS_E_NO_MEMORY;
   uint32_t at = address;
   int result = OS_OK;
   for (; at < end; at += page_size) {
@@ -199,6 +209,8 @@ int AddressSpace::map(uint32_t address, uint32_t bytes, uint32_t rights) {
       drop_page(page_of(*slot));  // страниц ещё никто не видел: сбрасывать TLB не нужно
       *slot = 0;
     }
+  } else if (borrows) {
+    borrowed_ = borrowed_ + count;
   }
   return result;
 }
@@ -227,6 +239,8 @@ void AddressSpace::unmap(uint32_t address, uint32_t bytes) {
     uint32_t* const slot = entry(at, false);
     if (slot && *slot) { drop_page(page_of(*slot)); *slot = 0; }
   }
+  const uint32_t count = (end - address) / page_size;
+  borrowed_ -= borrowed_ < count ? borrowed_ : count;  // первым возвращается то, что было взято сверх доли
 }
 
 void AddressSpace::protect(uint32_t address, uint32_t bytes, uint32_t rights) {

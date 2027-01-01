@@ -1,13 +1,20 @@
 // Каждый вызов, который не кончился сразу, становится ожиданием, и после любого события attempt() пробует довести его
 // до конца. Как ждут — в common/waits.hpp.
+#include "flows.hpp"
 #include "sockets.hpp"
 #include <cstdlib>
 #include <new>
 #include "fair.hpp"
+#include "firewall.hpp"
 #include "light.hpp"
 #include "links.hpp"
 #include "proxy.hpp"
+#include "stranger.hpp"
 #include "lwip/dns.h"
+#include "lwip/etharp.h"
+#include "lwip/icmp.h"
+#include "lwip/inet_chksum.h"
+#include "lwip/ip4.h"
 #include "lwip/igmp.h"
 #include "lwip/priv/tcp_priv.h"
 #include "lwip/sys.h"
@@ -47,7 +54,13 @@ struct Socket {
   tcp_pcb* tcp;
   udp_pcb* udp;
   uint8_t kind, failure;                  // NET_TCP …; NET_E_…, 0 — всё в порядке
-  uint16_t detail;                        // у NET_E_PROXY — что он ответил
+  uint16_t detail;                        // у NET_E_PROXY — что он ответил; у NET_E_FORBIDDEN — какого доступа не хватило
+  uint8_t access;                         // куда его хозяину можно: NET_ACCESS_…
+  uint8_t limit;                          // и дальше чего ему нельзя, что бы ни выбрал человек: так сказано в описании модуля
+  bool came;                              // соединение начали не мы: пришли к нам
+  bool outside;                           // соединён через прокси: собеседник — в интернете, какой бы адрес ни был у прокси
+  uint32_t written[8];                    // UDP: кому писали, последние адреса. Из интернета ответить могут только они
+  uint8_t written_at;
   bool listening, connecting, connected;
   uint32_t finding;                       // узнаём адрес по имени: номер запроса; потом соединимся
   uint16_t port;                          // с этим портом
@@ -62,6 +75,7 @@ struct Socket {
   bool joined;
   Socket* owner;                          // соединение ещё в очереди этого слушающего сокета
   Watch watch;
+  Counter counter;                        // сколько прошло и чьё это соединение: для NET_FLOWS
 };
 Socket* sockets;
 uint32_t next_id;           // начинается со случайного: номер, оставшийся у программы от прежнего запуска службы, к чужому сокету не подойдёт
@@ -70,6 +84,7 @@ struct Lookup : Wait {                    // ждёт клиент; у NET_FIND 
   uint32_t find;                          // номер запроса
   uint8_t found;                          // 0 — ответа ещё нет, 1 — есть, 2 — отказ
   ip_addr_t address;
+  uint32_t sent, took, ttl;               // NET_PING: когда ушла проба; сколько мс шёл ответ и его TTL. find — метка пробы
 };
 Queue<Lookup, OS_CALL_LIMIT> waiting;
 uint32_t next_find = 1;
@@ -105,6 +120,36 @@ Socket* find(uint32_t id, uint32_t client) {
 Socket* find_any(uint32_t id) {
   for (Socket* s = sockets; s; s = s->next) if (s->id == id) return s;
   return nullptr;
+}
+
+// ---- Кому можно ----
+//
+// Правила и память об отказах — в firewall.cpp, здесь только вопросы к ним. Доступ сокет помнит сам: его дают при открытии по имени
+// программы, для которой он открыт, а sockets_judge() обновляет, когда человек сменил правила.
+
+// Докуда пускает право модуля: net — до интернета, net.home — только по дому. NET_ACCESS_NONE — нет ни того, ни другого.
+uint8_t limit_of(const os_request& r) {
+  return os_right(r.token, "net") == 1 ? NET_ACCESS_ALL : os_right(r.token, "net.home") == 1 ? NET_ACCESS_HOME : NET_ACCESS_NONE;
+}
+uint8_t access_within(const char* client, uint8_t limit) {
+  const uint8_t rule = firewall_access(client);
+  return rule < limit ? rule : limit;
+}
+// Человеку говорим об отказе, только если дело в его правиле: предел из описания модуля он сменить не может.
+void note(const char* client, uint8_t wanted, const char* host, const net_address* to) {
+  if (firewall_access(client) < wanted) firewall_note(client, wanted, host, to);
+}
+Answer forbidden(const char* client, uint8_t wanted, const char* host, const net_address* to) {
+  note(client, wanted, host, to);
+  return refused(NET_E_FORBIDDEN, wanted);
+}
+// Нельзя ли сокету к этому адресу. Доступ, которого не хватило; 0 — можно.
+uint8_t barred(const Socket& s, const ip_addr_t& ip, uint16_t port) {
+  const uint8_t wanted = s.outside ? static_cast<uint8_t>(NET_ACCESS_ALL) : firewall_wanted(ip, port);
+  if (s.access >= wanted) return 0;
+  const net_address to = address_of(&ip, port);
+  note(s.counter.client, wanted, s.counter.host, &to);
+  return wanted;
 }
 
 // ---- Доли ----
@@ -292,6 +337,7 @@ void set_window(Socket& s, uint32_t size) {
   s.tcp->rcv_ann_right_edge = s.tcp->rcv_nxt + size;
 }
 void open_window(Socket& s, uint32_t given) {
+  flows_count(s.counter, true, given);
   uint32_t more = TCP_WND_MAX(s.tcp) - s.window;
   if (more > given) more = given;
   if (store_room(s.holder) < s.window + more) more = 0;
@@ -320,9 +366,14 @@ err_t on_connected(void* argument, tcp_pcb*, err_t) {
 err_t on_accept(void* argument, tcp_pcb* pcb, err_t error) {
   Socket* const listener = static_cast<Socket*>(argument);
   if (error != ERR_OK || !pcb || !listener) return ERR_VAL;
+  if (!firewall_home(pcb->remote_ip) || listener->access < NET_ACCESS_HOME) return ERR_VAL;  // из интернета к нам не ходят: lwIP оборвёт
   Socket* const s = add_socket(listener->client, listener->holder, NET_TCP);
   if (!s) return ERR_MEM;                 // lwIP оборвёт соединение
   s->owner = listener;
+  s->limit = listener->limit;
+  s->access = listener->access;
+  s->came = true;
+  flows_name(s->counter, listener->counter.client);  // соединение пришло к той же программе
   s->connected = true;
   attach(*s, pcb);
   if (pcb->rcv_wnd > first_window) set_window(*s, first_window);
@@ -335,17 +386,25 @@ err_t on_accept(void* argument, tcp_pcb* pcb, err_t error) {
 
 void on_datagram(void* argument, udp_pcb*, pbuf* data, const ip_addr_t* from, uint16_t port) {
   Socket& s = *static_cast<Socket*>(argument);
+  // Из интернета слушаем только тех, кому писали сами; кому нельзя в сеть вовсе, тот не слышит никого.
+  bool known = firewall_home(*from);
+  for (const uint32_t ip : s.written) known |= ip && ip == ip4_addr_get_u32(from);
+  if (!known || s.access < NET_ACCESS_HOME) { pbuf_free(data); return; }
   const uint32_t cost = cost_of(data);
   if (s.stored + cost > datagram_store || (s.stored >= socket_least && store_room(s.holder) < cost) || !add_piece(s, data, address_of(from, port))) pbuf_free(data);
 }
 
 uint32_t begin_connect(Socket& s, const ip_addr_t& ip, uint16_t port) {  // 0 — началось, иначе NET_E_...
+  if (s.tunnel && proxy_met(ip)) sockets_judge();  // с этим адресом кто-то мог уже говорить как с домашним
+  if (const uint8_t wanted = barred(s, ip, port)) { s.detail = wanted; return NET_E_FORBIDDEN; }
   if (!links_reach(ip)) return NET_E_NO_WAY;
   if (!s.tcp) return s.failure ? s.failure : static_cast<uint32_t>(NET_E_NOT_CONNECTED);
   const err_t error = tcp_connect(s.tcp, &ip, port, on_connected);
   s.connecting = error == ERR_OK;
   return error == ERR_OK ? 0 : error == ERR_USE ? NET_E_PORT_BUSY : NET_E_NO_WAY;
 }
+
+Answer begun(const Socket& s, uint32_t why) { return why ? refused(why, why == NET_E_FORBIDDEN ? s.detail : 0) : pending; }  // что сказать после begin_connect
 
 void on_found(const char*, const ip_addr_t* address, void* argument) {
   const uint32_t number = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(argument));
@@ -422,6 +481,7 @@ Answer connect_more(Wait&, Socket& s) {
 Answer accept_more(Wait& w, Socket& s) {
   Socket* oldest = nullptr;               // новые сокеты встают в начало списка: последний найденный — самый старый
   for (Socket* child = sockets; child; child = child->next) if (child->owner == &s) oldest = child;
+  if (s.failure) return refused(s.failure, s.detail);
   if (!oldest) return s.listening ? pending : failed(OS_E_BAD_VALUE);
   if (os_store(w.token, 0, &oldest->peer, sizeof oldest->peer) < 0) return failed(OS_E_BAD_HANDLE);
   oldest->owner = nullptr;
@@ -444,6 +504,7 @@ Answer send_more(Wait& w, Socket& s) {
     if (got <= 0) return failed(OS_E_BAD_HANDLE);  // клиент не дождался и ушёл
     if (tcp_write(s.tcp, part, got, TCP_WRITE_FLAG_COPY | (w.done + got < w.size ? TCP_WRITE_FLAG_MORE : 0)) != ERR_OK) break;
     w.done += got;
+    flows_count(s.counter, false, got);
     light.show(LIGHT_SENT);
   }
   tcp_output(s.tcp);
@@ -495,7 +556,10 @@ Answer receive_tcp(Wait& w, Socket& s) {
   return answered;
 }
 Answer receive_udp(Wait& w, Socket& s) {
-  if (!s.first) return pending;
+  if (!s.first) {                          // запретили сеть — ждать больше нечего
+    const uint8_t wanted = s.connected ? firewall_wanted(s.udp->remote_ip, s.udp->remote_port) : static_cast<uint8_t>(NET_ACCESS_HOME);
+    return s.access < wanted ? refused(NET_E_FORBIDDEN, wanted) : pending;
+  }
   const uint32_t head = w.code == NET_RECEIVE_FROM ? sizeof(net_address) : 0;
   const pbuf* const data = s.first->data;
   const uint32_t whole = data->tot_len;
@@ -516,7 +580,70 @@ Answer find_more(Lookup& w) {
   return os_store(w.token, 0, &a, sizeof a) < 0 ? failed(OS_E_BAD_HANDLE) : done(1);
 }
 
+// ---- Проба связи: «эхо» ICMP, то, что делает команда ping ----
+//
+// Плата шлёт машине посылку «эхо» и ждёт её же обратно: вернулась — машина жива и дорога до неё есть, а время в пути видно.
+// В каждой пробе — наш номер (случайный: по нему свои ответы отличаются от чужих) и номер самой пробы; вместе они — метка, по
+// которой ответ находит того, кто его ждёт.
+//
+// Посылка уходит обычным выводом IP (ip4_output). Ответ стек сам никому не отдаёт — он его молча выбрасывает, — поэтому ловим
+// его на входе, крючком LWIP_HOOK_IP4_INPUT (lwip/hooks.h): через net_echo_reply проходит каждая пришедшая посылка IP.
+
+uint16_t echo_id;                         // 0 — проб ещё не было
+
+Answer start_ping(Lookup& w, const os_request& r, const uint8_t* input, uint32_t size) {
+  ip_addr_t to;
+  uint16_t port;
+  const uint8_t limit = limit_of(r);
+  if (!limit) return failed(OS_E_DENIED);
+  if (!address_from(input, size, to, port)) return failed(OS_E_BAD_VALUE);
+  if (const uint8_t wanted = firewall_wanted(to, 0); access_within(r.from, limit) < wanted) {
+    const net_address there = address_of(&to, 0);
+    return forbidden(r.from, wanted, "", &there);
+  }
+  while (!echo_id) os_random(&echo_id, sizeof echo_id);
+  constexpr uint16_t body = 32;           // столько же байтов шлёт ping в Windows
+  const uint16_t sequence = static_cast<uint16_t>(r.arg[1]);
+  pbuf* const p = pbuf_alloc(PBUF_IP, sizeof(icmp_echo_hdr) + body, PBUF_RAM);
+  if (!p) return failed(OS_E_NO_MEMORY);
+  icmp_echo_hdr* const request = static_cast<icmp_echo_hdr*>(p->payload);
+  ICMPH_TYPE_SET(request, ICMP_ECHO);
+  ICMPH_CODE_SET(request, 0);
+  request->chksum = 0;
+  request->id = lwip_htons(echo_id);
+  request->seqno = lwip_htons(sequence);
+  uint8_t* const letters = static_cast<uint8_t*>(p->payload) + sizeof *request;
+  for (uint16_t i = 0; i < body; ++i) letters[i] = static_cast<uint8_t>('a' + i % 23);
+  request->chksum = inet_chksum(request, sizeof *request + body);
+  // Адрес отправителя стек подставит сам — того адаптера, через который лежит дорога.
+  const err_t error = ip4_output(p, IP4_ADDR_ANY4, &to, 64, 0, IP_PROTO_ICMP);
+  pbuf_free(p);
+  if (error != ERR_OK) return error == ERR_MEM ? failed(OS_E_NO_MEMORY) : refused(NET_E_NO_WAY);
+  w.find = static_cast<uint32_t>(echo_id) << 16 | sequence;
+  w.sent = sys_now();
+  return pending;
+}
+
+// Сосед по сети из таблицы ARP: адрес и MAC. Спрашивают по счёту: нулевой, первый… — пока не кончатся.
+Answer neighbour(const os_request& r) {
+  if (stranger(r) && !limit_of(r)) return failed(OS_E_DENIED);  // кто ещё есть в доме, без права на сеть знать незачем
+  uint32_t left = r.arg[0];
+  for (size_t i = 0; i < ARP_TABLE_SIZE; ++i) {
+    ip4_addr_t* ip;
+    netif* card;
+    eth_addr* mac;
+    if (!etharp_get_entry(i, &ip, &card, &mac)) continue;
+    if (left--) continue;
+    net_neighbour n = {};
+    memcpy(n.ip, ip, 4);
+    memcpy(n.mac, mac->addr, 6);
+    return os_store(r.token, 0, &n, sizeof n) < 0 ? failed(OS_E_BAD_ADDRESS) : done();
+  }
+  return failed(OS_E_NOT_FOUND);
+}
+
 Answer attempt(Lookup& w) {
+  if (w.code == NET_PING) return w.found ? done(w.took, w.ttl) : pending;
   if (w.code == NET_READY) return ready_more(w, sys_now(), [&](uint32_t id) {
     const Socket* const s = find(id, w.client);
     return s ? ready(*s) : static_cast<uint32_t>(NET_FAILED);
@@ -534,8 +661,13 @@ Answer attempt(Lookup& w) {
 
 // ---- Операции ----
 
-Answer open(const os_request& r) {
-  if (os_right(r.token, "net") != 1) return failed(OS_E_DENIED);
+Answer open(const os_request& r, const uint8_t* input, uint32_t input_size) {
+  const uint8_t limit = limit_of(r);
+  if (!limit) return failed(OS_E_DENIED);
+  // Посредник — служба tls — открывает соединения для других и говорит, для кого: иначе всё, что зашифровано, принадлежало бы ей одной.
+  char whose[OS_NAME_SIZE] = {};
+  if (input_size && (input_size >= sizeof whose || os_right(r.token, "net.relay") != 1)) return failed(OS_E_DENIED);
+  if (input_size) memcpy(whose, input, input_size); else strncpy(whose, r.from, sizeof whose - 1);
   if (r.arg[0] != NET_TCP && r.arg[0] != NET_UDP) return failed(OS_E_BAD_VALUE);
   Socket* const s = add_socket(r.client, holder_of(r), r.arg[0]);
   if (!s) return failed(OS_E_FULL);
@@ -546,12 +678,80 @@ Answer open(const os_request& r) {
     attach(*s, pcb);
   }
   if (!s->udp && !s->tcp) { close_socket(s); return failed(OS_E_NO_MEMORY); }
+  flows_name(s->counter, whose);
+  s->limit = limit;
+  s->access = access_within(whose, limit);
   return done(s->id);
+}
+
+// ---- Передачи, как их видит человек ----
+
+Answer tell_flow(const os_request& r, const uint8_t* input, uint32_t input_size) {
+  if (!limit_of(r)) return failed(OS_E_DENIED);
+  net_flow flow;
+  if (input_size != sizeof flow) return failed(OS_E_BAD_VALUE);
+  memcpy(&flow, input, sizeof flow);
+  const int number = flows_tell(r.client, r.from, flow);
+  return number < 0 ? failed(number) : done(static_cast<uint32_t>(number));
+}
+Answer list_flows(const os_request& r) {
+  uint32_t index = 0, count = 0, at = 0;
+  net_flow flow;
+  const auto give = [&] {
+    if (index++ < r.arg[0]) return true;
+    if (at + sizeof flow > r.out_size) return false;
+    if (os_store(r.token, at, &flow, sizeof flow) < 0) return false;
+    at += sizeof flow;
+    ++count;
+    return true;
+  };
+  bool all = true;
+  for (uint32_t i = 0; all && flows_at(i, flow); ++i) all = give();
+  // Своя же плата, разговоры внутри неё — не сеть.
+  for (Socket* s = sockets; all && s; s = s->next) {
+    if (!s->connected || s->peer.ip[0] == 127 || flows_explained(s->counter.client)) continue;
+    if (flows_guess(s->counter, s->id & 0x7FFFFFFF, s->peer, flow)) all = give();
+  }
+  Answer answer = done(count);
+  answer.ret[1] = all ? 0 : r.arg[0] + count;
+  return answer;
+}
+
+// Два списка для «Настроек» и панели отдаются одинаково: сколько поместилось и с какого продолжить. one(номер, запись) — false, если больше нет.
+template <class Record, class One> Answer list_all(const os_request& r, One one) {
+  if (os_right(r.token, "settings.write") != 1) return failed(OS_E_DENIED);
+  Record record;
+  uint32_t count = 0;
+  for (; one(r.arg[0] + count, record); ++count) {
+    if ((count + 1) * sizeof record > r.out_size) {
+      Answer part = done(count);
+      part.ret[1] = r.arg[0] + count;
+      return part;
+    }
+    if (os_store(r.token, count * sizeof record, &record, sizeof record) < 0) return failed(OS_E_BAD_ADDRESS);
+  }
+  return done(count);
+}
+bool talk_at(uint32_t index, net_talk& talk) {
+  const Socket* s = sockets;
+  while (s && index) { s = s->next; --index; }
+  if (!s) return false;
+  talk = {};
+  memcpy(talk.client, s->counter.client, sizeof talk.client);
+  memcpy(talk.host, s->counter.host, sizeof talk.host);
+  talk.own = s->own;
+  talk.peer = s->peer;
+  talk.kind = s->kind;
+  talk.state = s->listening ? NET_TALK_LISTENS : s->connecting ? NET_TALK_CONNECTS : s->connected && !s->failure ? NET_TALK_RUNS : NET_TALK_OPEN;
+  talk.came = s->came;
+  talk.access = s->access;
+  return true;
 }
 
 Answer bind(const os_request& r, Socket& s) {
   if (r.arg[1] > 0xFFFF) return failed(OS_E_BAD_VALUE);
   if (r.arg[1] && os_right(r.token, "net.listen") != 1) return failed(OS_E_DENIED);
+  if (s.access < NET_ACCESS_HOME) return forbidden(s.counter.client, NET_ACCESS_HOME, "", nullptr);
   if (s.connected || s.connecting || s.listening || (s.kind == NET_TCP && !s.tcp)) return failed(OS_E_BAD_VALUE);
   if (s.tcp) ip_set_option(s.tcp, SOF_REUSEADDR);  // порт прежнего сервера, чьи соединения ещё закрываются
   const err_t error = s.udp ? udp_bind(s.udp, IP4_ADDR_ANY, r.arg[1]) : tcp_bind(s.tcp, IP4_ADDR_ANY, r.arg[1]);
@@ -567,6 +767,7 @@ Answer connect(Socket& s, const uint8_t* input, uint32_t size) {
   if (!address_from(input, size, ip, port) || !port || s.listening) return failed(OS_E_BAD_VALUE);
   if (s.connected && s.kind == NET_TCP) return failed(OS_E_EXISTS);
   if (s.udp) {
+    if (const uint8_t wanted = barred(s, ip, port)) return refused(NET_E_FORBIDDEN, wanted);
     if (!links_reach(ip)) return refused(NET_E_NO_WAY);
     if (udp_connect(s.udp, &ip, port) != ERR_OK) return refused(NET_E_NO_WAY);
     s.connected = true;
@@ -574,8 +775,8 @@ Answer connect(Socket& s, const uint8_t* input, uint32_t size) {
     s.own = address_of(&s.udp->local_ip, s.udp->local_port);
     return done();
   }
-  const uint32_t why = begin_connect(s, ip, port);
-  return why ? refused(why) : pending;
+  s.outside = false;
+  return begun(s, begin_connect(s, ip, port));
 }
 
 // Узнать адрес по имени. Ответ придёт в on_found() с номером number, а может найтись и сразу: тогда — ERR_OK.
@@ -596,6 +797,12 @@ bool good_name(char (&name)[DNS_MAX_NAME_LENGTH], const os_request& r, const uin
   name[size] = 0;
   return true;
 }
+// Домашние имена знает сервер имён в роутере. Назначен сервер из интернета — спрашивать его за программу, которой в интернет нельзя, не будем:
+// имени он всё равно не знает, а в самом вопросе из дома можно вынести что угодно.
+bool asks_home(const char* name) {
+  ip_addr_t ip;
+  return ip4addr_aton(name, &ip) || !strcmp(name, "localhost") || !links_have_dns() || firewall_home(*dns_getserver(0));
+}
 uint32_t why_not_found() { return links_have_dns() ? NET_E_NO_NAME : NET_E_NO_DNS; }
 
 Answer connect_to(const os_request& r, Socket& s, const uint8_t* input, uint32_t size) {
@@ -605,9 +812,14 @@ Answer connect_to(const os_request& r, Socket& s, const uint8_t* input, uint32_t
   if (s.connected) return failed(OS_E_EXISTS);
   if (s.failure) return refused(s.failure, s.detail);
   uint16_t port = r.arg[2];
+  strncpy(s.counter.host, name, sizeof s.counter.host - 1);
   free(s.tunnel);
   s.tunnel = nullptr;
-  if (proxy_for(name)) {                  // соединяемся с прокси, а к серверу соединит он
+  // По имени видно и то, что спрашивать адрес незачем. К прокси идут только те, кому можно в интернет: туда он и ведёт.
+  s.outside = s.access == NET_ACCESS_ALL && proxy_for(name);
+  if (const uint8_t wanted = firewall_wanted(name); s.access < wanted) return forbidden(s.counter.client, wanted, name, nullptr);
+  if (s.access < NET_ACCESS_ALL && !asks_home(name)) return refused(NET_E_NO_NAME);
+  if (s.outside) {                        // соединяемся с прокси, а к серверу соединит он
     s.tunnel = tunnel_new(name, port);
     if (!s.tunnel) return failed(OS_E_NO_MEMORY);
     strcpy(name, proxy_host());
@@ -616,10 +828,7 @@ Answer connect_to(const os_request& r, Socket& s, const uint8_t* input, uint32_t
   ip_addr_t ip;
   uint32_t number;
   const err_t error = look_up(s.holder, name, &ip, number);
-  if (error == ERR_OK) {
-    const uint32_t why = begin_connect(s, ip, port);
-    return why ? refused(why) : pending;
-  }
+  if (error == ERR_OK) return begun(s, begin_connect(s, ip, port));
   if (error == ERR_MEM) return failed(OS_E_FULL);
   if (error != ERR_INPROGRESS || !links_have_dns()) return refused(links_have_dns() && s.tunnel ? static_cast<uint32_t>(NET_E_PROXY) : why_not_found());
   s.finding = number;
@@ -631,6 +840,7 @@ Answer connect_to(const os_request& r, Socket& s, const uint8_t* input, uint32_t
 Answer listen(const os_request& r, Socket& s) {
   if (os_right(r.token, "net.listen") != 1) return failed(OS_E_DENIED);
   if (!s.tcp || s.connected || s.connecting || s.listening) return failed(OS_E_BAD_VALUE);
+  if (s.access < NET_ACCESS_HOME) return forbidden(s.counter.client, NET_ACCESS_HOME, "", nullptr);
   const uint8_t length = r.arg[1] < 1 ? 1 : r.arg[1] > backlog_limit ? backlog_limit : r.arg[1];
   tcp_pcb* const old = s.tcp;
   err_t error;
@@ -652,6 +862,7 @@ Answer send_datagram(const os_request& r, Socket& s, const uint8_t* input, uint3
   if (head ? !address_from(input, input_size, ip, port) || !port : !s.connected) return head ? failed(OS_E_BAD_VALUE) : refused(NET_E_NOT_CONNECTED);
   const uint32_t size = r.in_size - head;
   if (size > 65507) return failed(OS_E_TOO_BIG);
+  if (const uint8_t wanted = barred(s, ip, port)) return refused(NET_E_FORBIDDEN, wanted);
   if (!links_reach(ip)) return refused(NET_E_NO_WAY);
   pbuf* const data = pbuf_alloc(PBUF_TRANSPORT, size, PBUF_RAM);
   if (!data) return failed(OS_E_NO_MEMORY);
@@ -661,6 +872,9 @@ Answer send_datagram(const os_request& r, Socket& s, const uint8_t* input, uint3
   if (error == ERR_RTE) return refused(NET_E_NO_WAY);
   if (error == ERR_ARG) return failed(OS_E_BAD_ADDRESS);
   s.own = address_of(&s.udp->local_ip, s.udp->local_port);
+  bool written = false;
+  for (const uint32_t one : s.written) written |= one == ip4_addr_get_u32(&ip);
+  if (!written) s.written[s.written_at++ % (sizeof s.written / sizeof *s.written)] = ip4_addr_get_u32(&ip);
   light.show(LIGHT_SENT);
   return done(size);                      // не поместилась в адаптер — пропала, как пропадает и в сети
 }
@@ -684,6 +898,7 @@ Answer set(const os_request& r, Socket& s) {
     ip4_addr_t group;
     group.addr = r.arg[2];
     if (!s.udp || s.joined || !ip4_addr_ismulticast(&group)) return failed(OS_E_BAD_VALUE);
+    if (s.access < NET_ACCESS_HOME) return forbidden(s.counter.client, NET_ACCESS_HOME, "", nullptr);
     if (igmp_joingroup(IP4_ADDR_ANY4, &group) != ERR_OK) return failed(OS_E_IO);  // ни одного адаптера или нет памяти
     s.group = group;
     s.joined = true;
@@ -727,8 +942,12 @@ Answer watch(const os_request& r) {
 
 Answer start_find(Lookup& w, const os_request& r, const uint8_t* input, uint32_t size) {
   char name[DNS_MAX_NAME_LENGTH];
-  if (os_right(r.token, "net") != 1) return failed(OS_E_DENIED);
+  const uint8_t limit = limit_of(r);
+  if (!limit) return failed(OS_E_DENIED);
   if (!good_name(name, r, input, size)) return failed(OS_E_BAD_VALUE);
+  const uint8_t access = access_within(r.from, limit);
+  if (const uint8_t wanted = firewall_wanted(name); access < wanted) return forbidden(r.from, wanted, name, nullptr);
+  if (access < NET_ACCESS_ALL && !asks_home(name)) return refused(NET_E_NO_NAME);
   const err_t error = look_up(holder_of(r), name, &w.address, w.find);
   if (error == ERR_OK) { w.found = 1; return pending; }
   if (error == ERR_INPROGRESS && links_have_dns()) return pending;
@@ -736,6 +955,33 @@ Answer start_find(Lookup& w, const os_request& r, const uint8_t* input, uint32_t
 }
 
 }  // namespace
+
+// Каждая пришедшая посылка IP проходит здесь до того, как её разберёт стек. Наших дел два: не впустить чужих (firewall.cpp) и поймать
+// ответ на пробу связи (ICMP, вид 0, наш номер) — отметить у того, кто ждёт, и забрать посылку. Всё остальное — не трогать: ответ 0
+// значит «разбирай сам».
+extern "C" int net_echo_reply(pbuf* p, netif*) {
+  if (firewall_stranger(p)) { pbuf_free(p); return 1; }  // просятся из интернета: выбросить молча
+  ip_hdr ip;
+  if (!echo_id || p->tot_len < sizeof ip || pbuf_copy_partial(p, &ip, sizeof ip, 0) != sizeof ip) return 0;
+  // Не ICMP или кусок разрезанной посылки — не наше.
+  if (IPH_V(&ip) != 4 || IPH_PROTO(&ip) != IP_PROTO_ICMP || (IPH_OFFSET(&ip) & PP_HTONS(IP_OFFMASK | IP_MF))) return 0;
+  icmp_echo_hdr reply;
+  if (pbuf_copy_partial(p, &reply, sizeof reply, IPH_HL_BYTES(&ip)) != sizeof reply) return 0;
+  if (ICMPH_TYPE(&reply) != ICMP_ER || lwip_ntohs(reply.id) != echo_id) return 0;
+  const uint32_t mark = static_cast<uint32_t>(echo_id) << 16 | lwip_ntohs(reply.seqno);
+  const uint32_t ttl = IPH_TTL(&ip);
+  bool ours = false;
+  waiting.each([&](Lookup& w) {
+    if (w.code != NET_PING || w.find != mark || w.found) return;
+    w.found = 1;
+    w.took = sys_now() - w.sent;
+    w.ttl = ttl;
+    ours = waiting.dirty = true;
+  });
+  if (!ours) return 0;
+  pbuf_free(p);
+  return 1;                               // посылку забрали: стеку она больше не нужна
+}
 
 extern "C" u32_t net_early_limit(const tcp_pcb* pcb) {
   if (!pcb->errf) return 0;               // программа его закрыла: читать это некому
@@ -753,7 +999,7 @@ void sockets_call(const os_request& r, const uint8_t* input, uint32_t input_size
   Answer answer = failed(OS_E_NO_OPERATION);
   bool keep_port = false;
   if (r.code == NET_OPEN) {
-    answer = open(r);
+    answer = open(r, input, input_size);
   } else if (r.code == NET_WATCH) {
     answer = watch(r);
     keep_port = answer.status == OS_OK;
@@ -763,6 +1009,19 @@ void sockets_call(const os_request& r, const uint8_t* input, uint32_t input_size
   } else if (r.code == NET_READY) {
     ms = r.arg[0];
     answer = start_ready(w, r);
+  } else if (r.code == NET_PING) {
+    ms = r.arg[0];
+    answer = start_ping(w, r, input, input_size);
+  } else if (r.code == NET_NEIGHBOUR) {
+    answer = neighbour(r);
+  } else if (r.code == NET_FLOW) {
+    answer = tell_flow(r, input, input_size);
+  } else if (r.code == NET_FLOWS) {
+    answer = list_flows(r);
+  } else if (r.code == NET_BLOCKS) {
+    answer = list_all<net_block>(r, firewall_block);
+  } else if (r.code == NET_TALKS) {
+    answer = list_all<net_talk>(r, talk_at);
   } else if (r.code == NET_INFO) {
     net_info info;
     answer = !links_info(r.arg[0], info) ? failed(OS_E_NOT_FOUND) : os_store(r.token, 0, &info, sizeof info) < 0 ? failed(OS_E_BAD_ADDRESS) : done();
@@ -778,7 +1037,7 @@ void sockets_call(const os_request& r, const uint8_t* input, uint32_t input_size
         case NET_CONNECT: answer = connect(s, input, input_size); break;
         case NET_CONNECT_TO: answer = connect_to(r, s, input, input_size); break;
         case NET_LISTEN: answer = listen(r, s); break;
-        case NET_ACCEPT: answer = s.listening ? pending : failed(OS_E_BAD_VALUE); break;
+        case NET_ACCEPT: answer = s.listening || s.failure ? pending : failed(OS_E_BAD_VALUE); break;
         case NET_SEND: w.size = r.in_size; answer = s.kind == NET_UDP ? send_datagram(r, s, input, input_size) : pending; break;
         case NET_SEND_TO: answer = send_datagram(r, s, input, input_size); break;
         case NET_RECEIVE: case NET_RECEIVE_FROM:
@@ -802,6 +1061,7 @@ void sockets_call(const os_request& r, const uint8_t* input, uint32_t input_size
 }
 
 void sockets_forget(uint32_t client) {
+  flows_forget(client);
   for (Socket* s = sockets; s; ) {
     if (s->client == client && !s->owner) { close_socket(s); s = sockets; }
     else s = s->next;
@@ -809,11 +1069,45 @@ void sockets_forget(uint32_t client) {
   for (Watcher& w : network_watchers) if (w.port && w.client == client) { os_close(w.port); w = {}; }
 }
 
+// Соединение, которого новое правило не разрешает, обрываем: собеседник узнает об этом сразу, а программа — из отказа NET_E_FORBIDDEN.
+// Ждущий гостей больше никого не ждёт. Пришедшее раньше программа дочитает: оно уже здесь.
+void sockets_judge() {
+  for (Socket* s = sockets; s; s = s->next) {
+    s->access = access_within(s->counter.client, s->limit);
+    if (s->kind == NET_UDP) {              // сам сокет цел: правило сменят снова — и он опять при деле. А ответов из интернета больше не ждём
+      if (s->access < NET_ACCESS_ALL) for (uint32_t& ip : s->written) { ip_addr_t to; ip4_addr_set_u32(&to, ip); if (!firewall_home(to)) ip = 0; }
+      waiting.dirty = true;
+      continue;
+    }
+    if (s->kind != NET_TCP || s->failure || !(s->listening || s->connecting || s->connected)) continue;
+    uint8_t wanted = NET_ACCESS_HOME;
+    if (s->outside) wanted = NET_ACCESS_ALL;
+    else if (s->finding) wanted = firewall_wanted(s->counter.host);
+    else if (!s->listening && s->tcp) wanted = firewall_wanted(s->tcp->remote_ip, s->came ? 0 : s->tcp->remote_port);
+    if (s->access >= wanted) continue;
+    if (tcp_pcb* const pcb = s->tcp) {
+      const bool listened = s->listening;
+      let_go(*s);
+      if (listened) tcp_close(pcb); else tcp_abort(pcb);
+    }
+    free(s->tunnel);
+    s->tunnel = nullptr;
+    s->finding = 0;
+    s->listening = s->connecting = s->connected = false;
+    s->failure = NET_E_FORBIDDEN;
+    s->detail = wanted;
+    waiting.dirty = true;
+  }
+}
+
 void sockets_advance(bool network_changed, bool online) {
   if (network_changed) {
     const uint32_t arg[4] = {online ? static_cast<uint32_t>(NET_ONLINE) : 0};
     for (const Watcher& w : network_watchers) if (w.port) os_post(w.port, NET_CHANGED, arg);
   }
+  const uint32_t none[4] = {};
+  if (flows_news()) for (const Watcher& w : network_watchers) if (w.port) os_post(w.port, NET_FLOWING, none);
+  if (firewall_news()) for (const Watcher& w : network_watchers) if (w.port) os_post(w.port, NET_BLOCKED, none);
   if (tight) waiting.dirty = true;        // место могло появиться и само: соединение, которое закрыли, дошло до конца
   while (waiting.dirty) {
     tight = count_stored(0).all > store_limit / 4;  // пока меньше, места хватает любому
@@ -826,6 +1120,6 @@ void sockets_advance(bool network_changed, bool online) {
 }
 
 uint32_t sockets_wait() {
-  const uint32_t least = waiting.left(sys_now());
-  return waiting.dirty && least > 20 ? 20 : least;
+  const uint32_t least = waiting.left(sys_now()), news = firewall_wait(), soon = news < least ? news : least;
+  return waiting.dirty && soon > 20 ? 20 : soon;
 }

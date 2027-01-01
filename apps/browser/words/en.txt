@@ -1,0 +1,93 @@
+title TSafari
+bar.hint Address or words to search for
+tip.back Back
+tip.forward Forward
+tip.stop Stop loading
+tip.reload Reload
+tip.address Address
+menu.open Open the link
+menu.copy.link Copy the link address
+menu.save.link Download by the link
+menu.picture Picture
+menu.open.picture Open the picture
+menu.save.picture Download the picture
+menu.mark Bookmark
+menu.copy.address Copy the page address
+menu.languages Page language
+menu.home Start page
+menu.marks Bookmarks
+menu.past Visited pages
+menu.help Help
+menu.full Full screen
+menu.window In a window
+home.search Search with %
+home.find Search
+list.empty Nothing here yet.
+kb KB
+mb MB
+saved Saved in the folder “%”. Click to show it
+fail.title The page did not open
+fail.silent The server did not answer in time or broke the connection. Try again a little later.
+fail.offline The board is not connected to the Internet. Check the network in Settings.
+fail.name There is no site with this address. Check that it is typed correctly.
+fail.secure A secure connection could not be made: the site is unavailable or its certificate is not trusted.
+fail.closed You have not allowed TSafari to go there. This can be changed in Settings, on the Network tab.
+fail.memory There is not enough memory for the response. Close other programs and try again.
+fail.limit The response exceeds the 6 MiB limit in TSafari.
+fail.worker The network worker could not start. Try again.
+fail.again Try again
+fail.big This page is too big
+fail.room It did not fit into the memory. Close other programs and try again.
+help.about Move the pointer into the very top left corner of the screen, and the buttons slide out. Click the globe to type an address.
+help.1 Alt — type an address or words to search for
+help.2 Alt+← — back
+help.3 Alt+→ — forward
+help.4 F5 — reload the page
+help.5 Esc — stop loading
+help.6 Ctrl+D — add a bookmark or remove it
+help.7 Ctrl+Shift+O — bookmarks
+help.8 Ctrl+H — visited pages
+help.9 Alt+Home — start page
+help.10 F11 — full screen or a window
+help.11 Right button — everything that can be done with a link, a picture and the page
+help.12 Space, PageDown — scroll down, with Shift — up
+tip.go Open
+tip.settings Settings
+settings Settings
+settings.about Settings of the browser. The network, the language and the theme are changed in Settings of the system.
+settings.search Search engine
+settings.search.about The browser puts the words to search for in place of {query}.
+settings.save Save
+settings.saved Saved.
+settings.trouble Not saved. Check the disk and try again.
+settings.bad.home The start page is an address, for example zxart.ee.
+settings.bad.search The address of the search engine must have {query} in it: the words go there.
+settings.cache Styles, scripts and pictures of sites are kept on the disk, so that pages open faster. They take no more than 100 MB.
+settings.clear Clear the cache
+settings.clear.ask Styles, scripts and pictures of sites will be erased from the disk. Bookmarks, history and logins stay.
+settings.cleared The cache is empty.
+yes Yes
+no No
+cancel Cancel
+home.more All bookmarks
+tile.favorites Favorites
+tile.edit Edit
+tile.heading Edit shortcut
+tile.title Name
+tile.url Website address
+tile.reset Restore original name and address
+tile.bad.title Enter a name of up to 48 characters.
+tile.bad.url Enter a website address such as zxart.ee.
+home.keys Alt
+home.address Open the address line
+fail.mend Correct the address
+card.cancel Cancel the download
+card.cancelled The download is cancelled
+card.got % received
+card.of % of %
+card.full There is no room on the disk
+card.disk The disk did not write the file
+card.net The connection to the site was lost
+snapshot Page from cache
+reading Low memory. You can still read this page with scripts stopped
+stopped The scripts of this page are stopped: not enough memory

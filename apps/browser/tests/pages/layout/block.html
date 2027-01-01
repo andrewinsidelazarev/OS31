@@ -1,0 +1,20 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><script src="rects.js"></script><style>
+body { font: 16px/20px "Liberation Sans"; margin: 8px }
+section { border: 1px solid #888; margin: 0 0 10px; width: 600px }
+.b { background: #cde } p { margin: 16px 0 } .bfc { overflow: hidden }
+</style></head><body>
+<section id="s1"><p>One</p><p style="margin-top:30px">Two</p><div><p>Three nested</p></div><div style="margin-bottom:40px"><p>Four</p></div><p>Five</p></section>
+<section id="s2"><div class="b" style="width:200px;margin:0 auto">centered</div><div class="b" style="width:200px;margin-left:auto">right</div><div class="b" style="width:50%;padding:10px;border:3px solid">half</div><div class="b" style="width:50%;padding:10px;border:3px solid;box-sizing:border-box">half border</div></section>
+<section id="s3"><div class="b" style="min-height:50px">min</div><div class="b" style="max-height:30px">max<br>max<br>max</div><div class="b" style="height:25px;margin-bottom:-5px">h</div><div class="b" style="max-width:120px">a longer line of text that wraps</div><div class="b" style="min-width:700px">wide</div></section>
+<section id="s4"><div style="float:left;width:100px;height:60px" class="b"></div><div style="float:right;width:80px;height:90px" class="b"></div>Text that flows around the floated boxes on both sides and goes on long enough to pass below the left one and use the whole width of the section again after that.<p>A paragraph also flows around the right float.</p></section>
+<section id="s5"><div style="float:left;width:300px;height:30px" class="b"></div><div style="float:left;width:200px;height:50px" class="b"></div><div style="float:left;width:200px;height:20px" class="b"></div><div style="float:left;width:120px;height:20px" class="b"></div><div style="clear:both" class="b">cleared</div></section>
+<section id="s6"><div style="float:left;width:100px;height:60px" class="b"></div><div class="b bfc">BFC next to the float takes the rest of the width</div><div style="clear:left" class="b">after</div></section>
+<section id="s7"><div id="empty1" style="margin:20px 0"></div><div class="b">text</div><div style="margin:10px 0 30px"></div><div style="margin:20px 0"></div><div class="b">text</div></section>
+<section id="s8" class="bfc"><p>first margin inside BFC</p><p>last</p></section>
+<section id="s9" style="height:100px"><div class="b" style="height:50%">half</div><div class="b" style="height:25%;margin-top:5%">quarter</div></section>
+<section id="s10"><ul><li>one</li><li>two<ul><li>nested</li></ul></li></ul><ol><li>first</li><li>second</li></ol><dl><dt>term</dt><dd>definition</dd></dl><blockquote>quote</blockquote><h1>H1</h1><h2>H2</h2><h3>H3</h3><hr><pre>pre
+  text</pre></section>
+<section id="s11"><div class="b" style="aspect-ratio:2/1;width:200px"></div><div class="b" style="aspect-ratio:16/9;max-width:160px">x</div><div class="b" style="width:min-content">min content here</div><div class="b" style="width:max-content">max content here</div><div class="b" style="width:fit-content">fit content here</div><div class="b" style="width:calc(100% - 50px)">calc</div></section>
+<section id="s12"><div style="float:left" class="b">shrink to fit float</div><div style="float:right;margin:5px" class="b"><div>block in float</div><div>second</div></div><div style="padding-top:1px"><div style="margin-top:20px" class="b">m</div></div></section>
+<section id="s13"><div class="b" style="margin-top:10px"><div style="margin-top:30px"><div style="margin-top:-10px">neg</div></div></div><div class="b" style="margin-top:-8px">overlap</div></section>
+</body></html>

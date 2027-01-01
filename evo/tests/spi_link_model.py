@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+import struct
+
 REQUEST, RESPONSE = 0xC3, 0x3C
 HEADER, CHUNK, TURN_SIZE, STATE_ADDR, BUFFER_SIZE = 5, 54, 60, 60, 64
 STATE_EMPTY, STATE_PENDING, MAGIC, VERSION = 0x5A, 0xA5, 0xD7, 3
@@ -33,8 +35,12 @@ STATUS_PUT_READY, STATUS_PUT_OK, STATUS_PUT_BAD, STATUS_PUT_CAPABLE = 0x10, 0x20
 BULK_OFF, BULK_FREE, BULK_LOADED, BULK_ECHOED = 0, 1, 2, 3
 # Секторы SD2 для резидента VDAC4 VFS (0.1.128): флаг запроса и секторов наперёд в очереди.
 FLAG_SECTOR, SECTOR_SLOTS = 0x20, 4
+# Блок по просьбе Evo — у службы evo ОС OS31 (os/modules/evo/src/channel.rs): данные запроса — [номер приказа][номер блока].
+# У прошивки ESP32-S3 тот же разряд — FLAG_SECTOR; модель считает его просьбой, только когда задано EspSide.give.
+FLAG_GIVE = 0x20
 # Окно наружу сырым DMA (0.1.134, SpiLink::handleRawAsk): флаг запроса и наибольшая порция.
 FLAG_RAWOUT, RAW_PART = 0x40, 8192
+SD_WINDOW = 32 * BULK_SIZE              # OS.SPG 0.9: STORE_SD занимает полную страницу #C000…#FFFF
 
 CMD_WRBUF, CMD_RDBUF = 0x01, 0x02
 # Передача блоков через DMA ведомого: ведущий пишет, читает, завершает запись и чтение.
@@ -162,7 +168,8 @@ class LinkCore:
             size = int.from_bytes(data[HEADER+1:HEADER+3],'little') if valid else 0
             prefix = (data[HEADER+3:HEADER+7] if resource else data[HEADER+3:HEADER+length] if app else
                       data[HEADER+3:HEADER+9] if vfs else data[HEADER+3:HEADER+8] if piece else b'')
-            if put_available and 0 < size <= 8192 and self.from_capacity-len(self.from_z80) >= size+len(prefix)+4:
+            limit = SD_WINDOW if app and command == 0x4B else RAW_PART
+            if put_available and 0 < size <= limit and self.from_capacity-len(self.from_z80) >= size+len(prefix)+4:
                 self.put_armed = True
                 self.put_media = True
                 self.put_size = size
@@ -396,6 +403,15 @@ class EspSide:
         self.raw_last: bytes | None = None
         self.raw_last_tid = -1
         self.raw_parts = 0              # сколько порций выставлено
+        # Блок по просьбе (OS31): кто даёт блок — give(номер приказа, номер блока) -> 512 байтов или None; выданный и ещё
+        # не подтверждённый блок; сколько раз он не сошёлся; последний ответ — на повтор запроса.
+        self.give = None
+        self.store_window = None        # STORE_SD: (приказ, данные) ожидающей подтверждения службы
+        self.window_sent = None
+        self.given: tuple[int, int] | None = None
+        self.give_tries = 0
+        self.give_last: bytes | None = None
+        self.give_last_tid = -1
         self.rx = bytearray()           # приложение -> Z80 (ещё не в очереди)
         self.tx = bytearray()           # Z80 -> приложение
         self.requests_seen = 0
@@ -464,6 +480,65 @@ class EspSide:
         response += bytes([checksum(response)])
         self.raw_last, self.raw_last_tid = response, tid
         self.core.last_tid = None       # обмен мимо ядра (SpiLinkCore::forgetLastTurn)
+        return response
+
+    def _give_ask(self, data: bytes) -> bytes | None:
+        """Просьба о блоке данных приказа — как у службы evo (channel.rs, Exchange::give)."""
+        length = data[3]
+        window = self.store_window is not None and data[2] == FLAG_RAWOUT and length == 7
+        if (self.give is None or data[0] != REQUEST or not (window or data[2] & FLAG_GIVE) or data[2] & FLAG_SESSION or
+                length > CHUNK or checksum(data[:HEADER + length]) != data[HEADER + length]):
+            self.give_last = None
+            return None
+        tid = data[1]
+        if self.give_last is not None and tid == self.give_last_tid:
+            return self.give_last
+        ask, status = bytes(data[HEADER:HEADER + length]), 0
+        if window:
+            order, block = self.store_window()
+            request = struct.unpack("<BBIB", ask)
+            sent, self.window_sent = self.window_sent, None
+            self.given = None
+            status = STATUS_ECHO_BAD
+            if order and request[:3] == order[:3] and 1 <= order[3] <= SD_WINDOW // BULK_SIZE and len(block) == order[3] * BULK_SIZE:
+                if request == order:
+                    self.give_tries, status = 0, STATUS_BULK
+                elif not request[3] and sent == order:
+                    if self.echo_good:
+                        status = STATUS_PUT_OK
+                    else:
+                        self.give_tries += 1
+                        if self.give_tries < BULK_ATTEMPTS:
+                            status |= STATUS_BULK
+                if status & STATUS_BULK:
+                    self.core.bulk_data, self.window_sent = bytes(block), order
+        elif self.given is not None:
+            (order, index), self.given = self.given, None
+            if ask == bytes([order, (index + 1) & 255]) and not self.echo_good:
+                self.give_tries += 1
+                if self.give_tries >= 3:
+                    status = STATUS_ECHO_BAD
+                else:
+                    self.given = (order, index)
+                    status = STATUS_BULK | STATUS_ECHO_BAD      # прежний блок — ещё раз
+        if not status and len(ask) == 2:
+            block = self.give(ask[0], ask[1])
+            if block is not None:
+                self.core.bulk_data = bytes(block)
+                self.given, self.give_tries, status = (ask[0], ask[1]), 0, STATUS_BULK
+        if status & STATUS_BULK:
+            block = bytearray(self.core.bulk_data)
+            if self.corrupt_blocks:
+                self.corrupt_blocks -= 1
+                block[77] ^= 0x10
+            self.slave.dma_tx = bytes(block) + bytes(4)
+            self.bulk_loaded, self.echo_good, self.receive_is_put = True, False, False
+            self.slave.dma_rx.clear()
+            self.echo_wanted = True
+        response = bytes([RESPONSE, tid, status | STATUS_PUT_CAPABLE, 0, length])
+        response += bytes([checksum(response)])
+        self.give_last, self.give_last_tid = response, tid
+        self.core.last_tid = None       # обмен мимо ядра
         return response
 
     def die(self) -> None:
@@ -546,6 +621,13 @@ class EspSide:
             self.slave.buffer[0:4] = raw[:4]
             self.pump()
             return
+        given = self._give_ask(bytes(self.slave.buffer[:TURN_SIZE]))
+        if given is not None:
+            self.slave.buffer[4:len(given)] = given[4:]
+            self.slave.buffer[0:4] = given[:4]
+            self.pump()
+            return
+        self.given = self.window_sent = None  # пришло не о блоке: выданный по просьбе блок Evo бросила
         response = self.core.handle_request(bytes(self.slave.buffer[:TURN_SIZE]), state,
                                             put_available=self.bulk and self.put,
                                             put_received=self.put_data)

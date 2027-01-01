@@ -5,10 +5,14 @@ use crate::{
     canvas::{Act, Canvas},
     garden::{Kind, Plant},
     places::Item,
-    shelf,
+    playing::{self, Playing},
     sides::{Side, Sound},
 };
 use os::{
+    abi::{
+        SHELL_SONG_NONE, WEATHER_CLEAR, WEATHER_DRIZZLE, WEATHER_FOG, WEATHER_NO_PLACE, WEATHER_PARTLY, WEATHER_RAIN, WEATHER_SILENT, WEATHER_SLEET,
+        WEATHER_SNOW, WEATHER_STORM,
+    },
     alloc::{format, string::String, vec::Vec},
     icons::{self, Icon},
     screen::*,
@@ -40,14 +44,37 @@ pub struct Facts {
     /// Почему папка стола не читается.
     pub trouble: bool,
     pub chosen: Option<usize>,
+    /// Значок, чьё длинное имя сейчас показано целиком на отдельном листе: под значком его имя не рисуем.
+    pub wide: Option<usize>,
     /// На столе картинка, а не ровный цвет: словам на ней нужна подложка.
     pub wall: bool,
+    /// Программа, которая рассказала, что играет; открыта ли раскрытая плитка; что держат мышью; куда тащат ручку времени — место на полосе.
+    pub playing: Option<Playing>,
+    pub playing_open: bool,
+    pub held: Option<Act>,
+    pub seek: Option<i32>,
+    /// Сейчас по Гринвичу, секунды с 1970 года: по нему плита погоды узнаёт, какая строка прогноза — «сегодня».
+    pub clock: Option<u32>,
+    /// Место для погоды из настройки: пока прогноза нет, имя берётся отсюда.
+    pub place: String,
+    /// Плита прогноза открыта: виджет погоды отмечен.
+    pub weather_open: bool,
+    /// Виджет передачи спрятан, а передача идёт; `Some(true)` — к нам. О ней напоминает стрелка у значка сети.
+    pub arrow: Option<bool>,
 }
 #[derive(Default, Clone, PartialEq)]
 pub struct Wifi {
     pub state: u32,
     pub signal: i32,
     pub name: String,
+}
+
+impl Facts {
+    /// Что показывать виджету «Сейчас играет»: песню, пока окно её программы свёрнуто. Окно, закрытое другим, — не свёрнутое.
+    pub fn song(&self) -> Option<&Playing> {
+        let hidden = |number: u32| self.windows.iter().any(|window| window.number == number && window.hidden);
+        self.playing.as_ref().filter(|playing| playing.state() != SHELL_SONG_NONE && hidden(playing.window))
+    }
 }
 
 /// Две службы доступа: начало их настроек, название и как набрать адрес на другом компьютере.
@@ -103,16 +130,17 @@ pub fn sound_icon(sound: &Sound) -> Icon {
 /// Значок и имя встроенной программы.
 pub fn program(name: &str) -> (Icon, &'static str, Act) {
     match name {
-        "files" => (&icons::FOLDER, "files", Act::Files(String::new())),
-        "wc" => (&icons::GAME, "wc", Act::Commander),
-        "settings" => (&icons::GEAR, "settings", Act::Option("")),
-        _ => (&icons::CODE, "console", Act::Console),
+        "files" => (&icons::APP_FILES, "files", Act::Files(String::new())),
+        "wc" => (&icons::EVO_TOOLS, "wc", Act::Commander),
+        "music" => (&icons::APP_MUSIC, "music", Act::Music),
+        "settings" => (&icons::APP_SETTINGS, "settings", Act::Option("")),
+        _ => (&icons::APP_CONSOLE, "console", Act::Console),
     }
 }
 fn small(plant: &Plant) -> bool {
     plant.get("size") == "small"
 }
-fn big(plant: &Plant) -> bool {
+pub fn big(plant: &Plant) -> bool {
     plant.get("size") == "big"
 }
 /// Сторона квадратного виджета и значка в нём.
@@ -132,23 +160,99 @@ fn clock_lines(words: &Words, plant: &Plant, facts: &Facts) -> (String, String) 
     };
     (time(facts, now), day)
 }
+/// Значок неба — по таблице дизайна (`design/DESIGN.md`, «Небо»): у ясного и переменного неба ночью свой значок.
+pub fn sky_icon(sky: u8, day: bool) -> Icon {
+    match (u32::from(sky), day) {
+        (WEATHER_CLEAR, true) => &icons::SUN,
+        (WEATHER_CLEAR, false) => &icons::MOON,
+        (WEATHER_PARTLY, true) => &icons::PARTLY,
+        (WEATHER_PARTLY, false) => &icons::PARTLY_NIGHT,
+        (WEATHER_FOG, _) => &icons::FOG,
+        (WEATHER_DRIZZLE, _) => &icons::DRIZZLE,
+        (WEATHER_RAIN, _) => &icons::RAIN,
+        (WEATHER_SLEET, _) => &icons::SLEET,
+        (WEATHER_SNOW, _) => &icons::SNOW,
+        (WEATHER_STORM, _) => &icons::STORM,
+        _ => &icons::CLOUD,
+    }
+}
+/// Что виджет погоды показывает до нажатия.
+pub struct Seen {
+    pub icon: Icon,
+    /// Слово рядом со значком на панели: градусы, «Погода» или «Ждём…».
+    pub short: String,
+    /// Верхняя и нижняя строка плитки на обоях: градусы и место.
+    pub top: String,
+    pub bottom: String,
+    /// Служба погоды молчит, а на экране прежний прогноз: рядом с градусами — знак предупреждения.
+    pub alert: bool,
+}
+/// Имя места: из прогноза, а пока его нет — из настройки; совсем нет — «Погода».
+pub fn weather_place(words: &Words, facts: &Facts) -> String {
+    let named = facts.side.weather.and_then(|weather| weather.report).map(|report| os::weather::text(&report.place));
+    named.filter(|name| !name.is_empty()).or_else(|| Some(facts.place.clone()).filter(|name| !name.is_empty())).unwrap_or_else(|| words.say("weather").into())
+}
+/// `None` — службы погоды нет: виджет не занимает места.
+pub fn weather_seen(words: &Words, facts: &Facts) -> Option<Seen> {
+    let weather = facts.side.weather.as_ref()?;
+    let place = weather_place(words, facts);
+    let word = |key: &str| String::from(words.say(key));
+    Some(match (weather.report, weather.state) {
+        (Some(report), state) => {
+            let degrees = os::weather::degrees(report.temperature.into());
+            Seen { icon: sky_icon(report.sky, report.day != 0), short: degrees.clone(), top: degrees, bottom: place, alert: state == WEATHER_SILENT }
+        }
+        (None, WEATHER_NO_PLACE) => Seen { icon: &icons::PIN, short: word("weather"), top: word("weather"), bottom: word("weather.choose"), alert: false },
+        (None, WEATHER_SILENT) => Seen { icon: &icons::WARNING, short: word("weather"), top: word("weather.mute"), bottom: place, alert: false },
+        (None, _) => Seen { icon: &icons::CLOCK, short: word("weather.wait"), top: word("weather.wait"), bottom: place, alert: false },
+    })
+}
+/// Размеры виджета погоды на панели: ширина клетки, значок, кегль, зазор и знак предупреждения. Ширина постоянна: градусы
+/// сменились или служба замолчала — соседние кнопки остаются на местах.
+fn weather_cell(plant: &Plant) -> (i32, i32, u32, i32, i32) {
+    if small(plant) { (94, 18, BODY, 6, 18) } else { (108, 24, LABEL, 8, 20) }
+}
+/// Ширина плитки погоды на обоях: по самой длинной из двух строк, но не уже 160 и не шире 268.
+fn weather_tile(screen: &Screen, seen: &Seen) -> i32 {
+    let top = screen.width(TITLE, &seen.top) + if seen.alert { 8 + 22 } else { 0 };
+    (68 + top.max(screen.width(LABEL, &seen.bottom)) + 12).clamp(160, 268)
+}
 const BUTTON: i32 = 176;
+/// Стрелка передачи у значка сети: 20 точек и зазор.
+const ARROW: i32 = 24;
 /// Подложка слов на обоях: картинка сквозь неё видна, но буквам не мешает.
 const VEIL: u32 = 0xA8 << 24;
+/// Подложка под значком программы: непрозрачна на 77 %.
+const PLATE: u32 = 0xC4 << 24;
+/// «Стекло» — подложка виджета, который стоит прямо на обоях: сквозь неё обои видны сильнее, чем сквозь подпись значка.
+/// Число — непрозрачность из 255: 0x70 — меньше половины (решение пользователя 27.12.2026: было 0xA8, просил прозрачнее).
+const GLASS: u32 = 0x70 << 24;
 
 pub fn size(screen: &Screen, words: &Words, plant: &Plant, facts: &Facts) -> (i32, i32) {
     let (side, _) = square(plant);
     match plant.kind {
         Kind::Stretch | Kind::Panel | Kind::Folder => (0, 0),
         Kind::Gap => (plant.number("size", 8), plant.number("size", 8)),
-        Kind::Start | Kind::App | Kind::Wifi => (side, side),
+        Kind::Start | Kind::App => (side, side),
+        Kind::Wifi => (side + if facts.arrow.is_some() { ARROW } else { 0 }, side),
         Kind::Groups if facts.groups.is_empty() => (0, 0),
         Kind::Groups => (facts.groups.len() as i32 * (side + 4) - 4, side),
-        // Этих может и не быть: язык один, вывести звук некуда, Bluetooth выключен.
+        // Этих может и не быть: язык один, вывести звук некуда. Значок Bluetooth стоит всегда (решение пользователя 27.12.2026):
+        // выключенный Bluetooth отсюда же и включают.
         Kind::Language if !facts.side.language.is_empty() => (side.max(screen.width(BODY, &facts.side.language) + 14), side),
         Kind::Sound if facts.side.sound.is_some() => (side, side),
-        Kind::Bluetooth if facts.side.air.is_some() => (side, side),
-        Kind::Language | Kind::Sound | Kind::Bluetooth => (0, 0),
+        Kind::Bluetooth => (side, side),
+        Kind::Language | Kind::Sound => (0, 0),
+        // Погода (вид — дизайн Codex): на панели — значок и градусы в клетке постоянной ширины; большая, на обоях, — плитка
+        // с местом под градусами, как число под большими часами.
+        Kind::Weather => match weather_seen(words, facts) {
+            None => (0, 0),
+            Some(seen) if big(plant) => (weather_tile(screen, &seen), 68),
+            Some(_) => (weather_cell(plant).0, side),
+        },
+        Kind::Playing if facts.song().is_none() => (0, 0),
+        Kind::Playing if big(plant) => playing::SIZE,
+        Kind::Playing => playing::cell_size(small(plant)),
         Kind::Clock => {
             let (time, day) = clock_lines(words, plant, facts);
             if big(plant) {
@@ -170,17 +274,9 @@ pub fn size(screen: &Screen, words: &Words, plant: &Plant, facts: &Facts) -> (i3
 fn front(facts: &Facts) -> Option<&Window> {
     facts.windows.iter().find(|window| window.front)
 }
-/// Значок окна — по имени программы, если мы её знаем.
-pub fn window_icon(words: &Words, window: &Window) -> Icon {
-    if window.title == "Console" {
-        &icons::CODE
-    } else if window.title == words.say("files") {
-        &icons::FOLDER
-    } else if window.title == words.say("settings") {
-        &icons::GEAR
-    } else {
-        &icons::VIEW
-    }
+/// Значок, который назвало само окно; не назвало — общий.
+pub fn window_icon(window: &Window) -> Icon {
+    icons::named(&window.icon).unwrap_or(&icons::APP_OTHER)
 }
 
 pub fn draw(c: &mut Canvas, plant: &Plant, facts: &Facts, at: Rect) {
@@ -189,12 +285,22 @@ pub fn draw(c: &mut Canvas, plant: &Plant, facts: &Facts, at: Rect) {
     let (side, icon) = square(plant);
     let middle = (side - icon) / 2;
     // Прямо на обоях или поверх чужой картинки словам и значкам нужна своя подложка.
-    if (plant.over() || facts.wall && plant.alone()) && !matches!(plant.kind, Kind::Panel | Kind::Start) {
-        c.steps.shape(whole, VEIL | look.bg, 10, 0, 0);
+    if plant.kind == Kind::Playing && big(plant) {
+        // Под цветными подписями стекло плотнее, чем под часами: иначе на пёстрых обоях их не прочесть (дизайн, «Now playing»).
+        c.steps.shape(whole, 0xB8 << 24 | look.bg, 10, 0, 0);
+    } else if (plant.over() || facts.wall && plant.alone()) && !matches!(plant.kind, Kind::Panel | Kind::Start) {
+        c.steps.shape(whole, GLASS | look.bg, 10, 0, 0);
     }
     match plant.kind {
         Kind::Panel => match plant.get("look") {
             "none" => {}
+            // Общая подложка группы виджетов — то же стекло, что у виджета, стоящего отдельно, и нужна там же: на обоях или
+            // поверх чужой картинки. На ровном фоне без обоев слова видны и так.
+            "glass" => {
+                if plant.over() || facts.wall {
+                    c.steps.shape(whole, GLASS | look.bg, 10, 0, 0);
+                }
+            }
             "dock" => {
                 c.steps.shape(whole, 0xE8 << 24 | look.head, 16, 0, 0);
                 c.steps.border(whole, look.line, 16);
@@ -233,7 +339,7 @@ pub fn draw(c: &mut Canvas, plant: &Plant, facts: &Facts, at: Rect) {
                         let letter: String = letter.to_uppercase().collect();
                         c.center(if icon > 30 { TITLE } else { BODY }, plate, &letter, look.deep);
                     }
-                    None => c.icon(shelf::icon(group), button.x + middle, middle, icon, None),
+                    None => c.icon(os::passport::theme_icon(group), button.x + middle, middle, icon, None),
                 }
             }
         }
@@ -267,15 +373,70 @@ pub fn draw(c: &mut Canvas, plant: &Plant, facts: &Facts, at: Rect) {
             if c.zone(whole, Act::Option("bluetooth")) {
                 c.steps.round(whole, look.hover, side / 5 + 2);
             }
-            // Яркий — кто-то на связи.
-            c.icon(&icons::BLUETOOTH, middle, middle, icon, (facts.side.air == Some(0)).then_some(look.dim));
+            // Яркий — кто-то на связи; тусклый — включён, но никого нет; тусклый с крестиком — выключен.
+            let off = facts.side.air.is_none();
+            c.icon(&icons::BLUETOOTH, middle, middle, icon, (off || facts.side.air == Some(0)).then_some(if off { look.muted } else { look.dim }));
+            if off {
+                let size = icon * 5 / 12;
+                c.icon(&icons::CLOSE, middle + icon - size, middle + icon - size, size, Some(look.red));
+            }
         }
         Kind::Wifi => {
-            if c.zone(whole, Act::Networks) {
-                c.steps.round(whole, look.hover, side / 5 + 2);
+            let cell = Rect::new(at.w - side, 0, side, side);
+            if c.zone(cell, Act::Networks) {
+                c.steps.round(cell, look.hover, side / 5 + 2);
             }
-            c.icon(wifi_icon(&facts.wifi), middle, middle, icon, None);
+            c.icon(wifi_icon(&facts.wifi), cell.x + middle, middle, icon, None);
+            if let Some(comes) = facts.arrow {
+                let place = Rect::new(0, (side - ARROW) / 2, ARROW, ARROW);
+                if c.zone(place, Act::Traffic(false)) {
+                    c.steps.round(place, look.hover, 6);
+                }
+                let (icon, tone) = if comes { (&icons::ARRIVE, look.green) } else { (&icons::DEPART, look.blue) };
+                c.icon(icon, 2, place.y + 2, 20, Some(tone));
+            }
         }
+        Kind::Weather => {
+            let Some(seen) = weather_seen(c.words, facts) else { return };
+            let hot = c.zone(whole, Act::Weather);
+            if big(plant) {
+                // Плитка на обоях. Наведение — тонкая рамка изнутри, открытая плита — рамка цвета выбора потолще.
+                if facts.weather_open {
+                    c.steps.border(whole, look.accent, 10);
+                    c.steps.border(whole.inside(1), look.accent, 9);
+                } else if hot {
+                    c.steps.border(whole, look.soft, 10);
+                }
+                c.icon(seen.icon, 34 - 22, 34 - 22, 44, None);
+                let right = at.w - 12;
+                if seen.alert {
+                    c.icon(&icons::WARNING, at.w - 23 - 11, 21 - 11, 22, None);
+                }
+                c.right(TITLE, if seen.alert { at.w - 42 } else { right }, 21 - 15, 30, &seen.top, look.ink);
+                let bottom = c.screen.fit(LABEL, &seen.bottom, right - 68);
+                c.right(LABEL, right, 51 - 15, 30, &bottom, look.ink);
+            } else {
+                // Клетка на панели: значок, слово и, если служба молчит, знак — одной группой посередине.
+                let (_, picture, font, gap, alert) = weather_cell(plant);
+                let radius = if small(plant) { 7 } else { 8 };
+                if facts.weather_open {
+                    c.steps.round(whole, look.lift, radius);
+                    c.steps.round(Rect::new((at.w - 24) / 2, at.h - 2 - 2, 24, 2), look.accent, 1);
+                } else if hot {
+                    c.steps.round(whole, look.hover, radius);
+                }
+                let text = c.screen.width(font, &seen.short);
+                let mut x = (at.w - (picture + gap + text + if seen.alert { gap + alert } else { 0 })) / 2;
+                c.icon(seen.icon, x, (at.h - picture) / 2, picture, None);
+                x += picture + gap;
+                c.text(font, x, 0, at.h, &seen.short, look.ink);
+                if seen.alert {
+                    c.icon(&icons::WARNING, x + text + gap, (at.h - alert) / 2, alert, None);
+                }
+            }
+        }
+        Kind::Playing if big(plant) => playing::draw(c, facts, (0, 0), None),
+        Kind::Playing => playing::draw_cell(c, facts, small(plant)),
         Kind::Clock => {
             let (time, day) = clock_lines(c.words, plant, facts);
             if c.zone(whole, Act::Calendar) {
@@ -312,11 +473,11 @@ pub fn draw(c: &mut Canvas, plant: &Plant, facts: &Facts, at: Rect) {
                     c.steps.round(button, if window.front { look.lift } else { look.hover }, 8);
                 }
                 let ink = if window.front { look.ink } else { look.dim };
-                let picture = window_icon(c.words, window);
+                let picture = window_icon(window);
                 if each < 80 {
                     c.icon(picture, button.x + (each - 24) / 2, (at.h - 24) / 2, 24, None);
                 } else {
-                    c.icon(picture, button.x + 10, (at.h - 20) / 2, 20, None);
+                    c.icon(icons::sized(picture, 20), button.x + 10, (at.h - 20) / 2, 20, None);
                     c.short(BODY, Rect::new(button.x + 38, 0, each - 46, at.h), &window.title, ink);
                 }
                 // Чёрточка снизу: окно открыто; под тем, что впереди, — ярче.
@@ -349,7 +510,7 @@ pub fn cells(home: Rect, right: bool, busy: &[Rect], count: usize) -> Vec<Rect> 
     found
 }
 /// Имя под значком: не поместилось в строку — в две, иначе «Nemo HDD Master» и «Nemo HDD Slave» выглядели бы одинаково. Переносим по
-/// пробелу, а если от этого пропал бы конец — где придётся.
+/// пробелу, а если от этого пропал бы конец — перед расширением («Испорченный» и «.zip», а не «Испорченный.zi» и «p») или где придётся.
 fn name_lines(screen: &Screen, name: &str, width: i32) -> [String; 2] {
     if screen.width(BODY, name) <= width {
         return [name.into(), String::new()];
@@ -364,8 +525,16 @@ fn name_lines(screen: &Screen, name: &str, width: i32) -> [String; 2] {
     let most = starts.get(most).copied().unwrap_or(name.len());
     let space = if name[most..].starts_with(' ') { Some(most) } else { name[..most].rfind(' ') };
     let whole = |at: &usize| screen.width(BODY, name[*at..].trim_start()) <= width;
-    let (first, rest) = name.split_at(space.filter(whole).unwrap_or(most));
+    let tail = || name[..most].rfind('.').filter(|&at| at > 0 && name[at..].chars().count() <= 9);
+    let (first, rest) = name.split_at(space.filter(whole).or_else(tail).unwrap_or(most));
     [first.trim_end().into(), screen.fit(BODY, rest.trim_start(), width)]
+}
+/// Имя значка целиком, если на столе оно обрезано: его покажет подсказка. `None` — имя и так видно всё.
+pub fn long_name(screen: &Screen, words: &Words, item: &Item) -> Option<String> {
+    let title = item.title(words);
+    let shown = name_lines(screen, &title, CELL.0 - 6 - 8);
+    let letters = |text: &str| text.chars().filter(|sign| !sign.is_whitespace() && *sign != '…').count();
+    (letters(&shown[0]) + letters(&shown[1]) < letters(&title)).then_some(title)
 }
 /// Один столбик: лист занимает только его.
 pub fn draw_icons(c: &mut Canvas, facts: &Facts, cells: &[(usize, Rect)], origin: (i32, i32)) {
@@ -378,8 +547,16 @@ pub fn draw_icons(c: &mut Canvas, facts: &Facts, cells: &[(usize, Rect)], origin
         if chosen || hot {
             c.steps.shape(at, if chosen { 0xFF << 24 | look.lift } else { 0xA0 << 24 | look.hover }, 10, 0, 0);
         }
-        c.icon(item.icon(), at.x + (at.w - 44) / 2, at.y + 7, 44, None);
+        let mark = Rect::new(at.x + (at.w - 44) / 2, at.y + 7, 44, 44);
+        // Внутри значка программы — прорези: на пёстрых обоях им нужна своя подложка (design/DESIGN.md, «Значки программ OS31 и Evo»).
+        if facts.wall && item.runs() {
+            c.steps.shape(mark, PLATE | look.bg, 10, 0, 0);
+        }
+        c.icon(item.icon(), mark.x, mark.y, 44, None);
         let mut line = Rect::new(at.x + 4, at.y + 55, at.w - 8, 21);
+        if facts.wide == Some(number) {
+            continue; // имя этого значка показано целиком на своём листе
+        }
         for name in name_lines(c.screen, &item.title(c.words), line.w).iter().filter(|name| !name.is_empty()) {
             if facts.wall && !chosen {
                 let wide = (c.screen.width(BODY, name) + 14).min(at.w);

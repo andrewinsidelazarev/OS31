@@ -1,0 +1,38 @@
+name music
+about Музыка: плеер со своей очередью
+kind program
+version 0.1.0
+theme media
+icon music
+title Музыка
+title.en Music
+title.it Musica
+tags музыка, плеер, проигрыватель, песни, радио, трекер, модули
+tags.en music, player, songs, radio, tracker, audio, chiptune
+tags.it musica, lettore, canzoni, brani
+genre player
+author Andrew Lazarev
+license MIT
+repository https://github.com/andrewinsidelazarev/OS31
+needs screen 1.5
+needs settings 1.0
+needs files 2.2
+needs formats 1.0
+needs music 1.5
+needs text 1.0
+needs audio 1.3
+needs picture 1.2
+wants evo 1.0
+wants evo.sound 1.3
+wants library 1.3
+wants shell 1.7
+wants input 1.1
+wants net 1.1
+wants tls 1.0
+wants clipboard 1.0
+right files
+right input
+right net
+memory 24M
+stack 48K
+priority 5

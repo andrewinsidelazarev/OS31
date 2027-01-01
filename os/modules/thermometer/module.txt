@@ -1,0 +1,5 @@
+name thermometer
+about Датчик температуры в самой микросхеме
+kind driver
+version 0.1.0
+provides thermometer 1.0

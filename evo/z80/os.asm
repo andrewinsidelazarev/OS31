@@ -36,6 +36,8 @@
         device zxspectrum128
         DEFINE ZIFI_SPI                 ; канал до ESP — SPI платы VDAC4
         DEFINE ZIFI_SPI_DMA             ; порции DMA
+        DEFINE ZIFI_OS_SD               ; READ карты в blk_serve.asm через DMA
+        DEFINE ZIFI_OS_NEMO             ; только READ Nemo в буфер агента
         DEFINE ZIFI_SPI_EI              ; прерывания в канале не запрещаются
         DEFINE IDE_SUM                  ; чтение с IDE считает сумму сектора
 WC_PAGE2        equ SpgPage2            ; из этих ячеек DMA узнаёт страницы окон #8000 и #C000
@@ -44,8 +46,17 @@ WC_PAGE3        equ SpgPage3
         INCLUDE "evo_ports.inc"         ; порты TS-Conf (shared/z80)
 
 PROTO_VERSION   equ 1                   ; версия протокола (evo/PROTOCOL.md)
-OS_VERSION_HI   equ 0                   ; версия агента 0.4: 0.2 — приказ TEXT, 0.3 — PUT, FETCH, CALL, START,
-OS_VERSION_LO   equ 4                   ; 0.4 — долгая запись не обрывается (приказ обнуляет счёт пропусков ALIVE)
+OS_VERSION_HI   equ 0                   ; версия агента: 0.2 — приказ TEXT, 0.3 — PUT, FETCH, CALL, START,
+OS_VERSION_LO   equ 16                  ; 0.4 — долгая запись не обрывается (приказ обнуляет счёт пропусков ALIVE),
+                                        ; 0.5 — приказ STORE (записать и сверить) и быстрые циклы диска Nemo,
+                                        ; 0.6 — музыка: «забыть несыгранное»; 0.7 — синтезатор MIDI; 0.8 — STORE_SD,
+                                        ; 0.9 — STORE_SD до 32 секторов; 0.10 — RAM_READ и RAM_WRITE
+                                        ; 0.11 — чтение Nemo IDE через DMA с проверкой против PIO
+                                        ; 0.12 — INFO с чтением S.M.A.R.T. на IDE
+                                        ; 0.13 — READ сериями и поток Nemo для плеера
+                                        ; 0.14 — завершение DMA и раздельные причины перехода на порты
+                                        ; 0.15 — проверка наличия IDE в TS-Conf до первой пробы DMA
+                                        ; 0.16 — STORE_NEMO с записью и обратным чтением сериями
 
 ; --- коды кадров (evo/PROTOCOL.md) -----------------------------------------------------------
 C_HELLO         equ #47                 ; Z80 → ESP
@@ -60,6 +71,11 @@ R_PULL          equ #C9
 E_BLK_READ      equ #CA                 ; приказы
 E_BLK_WRITE     equ #CB
 E_ORDER_1       equ #CC                 ; SYNC — первый из тех, что в таблице Orders
+E_BLK_STORE     equ #DB                 ; записать и сверить одним приказом (0.5)
+E_BLK_STORE_SD  equ #DC                 ; карта SD, вся порция с проверкой одним обменом DMA (0.8)
+E_RAM_READ      equ #DD                 ; страница кэша Evo → ESP (0.10)
+E_RAM_WRITE     equ #DE                 ; страница кэша ESP → Evo (0.10)
+E_BLK_STORE_NEMO equ #DF                ; Nemo IDE, до 32 секторов с полной сверкой (0.16)
 E_RUN_WC        equ #D5
 PULL_BLK        equ 2                   ; вид данных в C_PULL: сектора записи
 
@@ -105,6 +121,7 @@ Start:
         rlca
         rlca
         or CLOCK_14
+        ld (SysClock),a
         ld bc,SYSCONFIG
         out (c),a
         ld a,NV_BOOT_DEVICE
@@ -148,6 +165,7 @@ Connect:
         ld (LastSeq),a                  ; A = 0: приказов ещё не было
         ld (AliveMiss),a
         ld (Ps2Ready),a                 ; очередь клавиатуры начать заново
+        ld (InKept),a
         ld hl,(FrameCount)
         ld (AliveAt),hl
         ld a,(WhyShown)                 ; было сообщение — стереть
@@ -169,6 +187,16 @@ Main:
         jr z,.read
         cp E_BLK_WRITE
         jr z,.write
+        cp E_BLK_STORE
+        jr z,.store
+        cp E_BLK_STORE_SD
+        jr z,.store
+        cp E_BLK_STORE_NEMO
+        jr z,.store
+        cp E_RAM_READ
+        jp z,RamRequest
+        cp E_RAM_WRITE
+        jp z,RamRequest
         sub E_ORDER_1
         cp ORDERS
         jr c,.order
@@ -192,6 +220,12 @@ Main:
         ld (LastSeq),a
         ld (AliveMiss),a
         jp ServeWrite
+.store:
+        ld (StoreCommand),a
+        xor a
+        ld (LastSeq),a
+        ld (AliveMiss),a
+        jp ServeStore
 .served:
         call InputPoll                  ; и среди потока приказов клавиатура не должна ждать
         jr Main
@@ -213,7 +247,7 @@ Main:
         sbc hl,de
         ld de,FRAMES_SECOND
         sbc hl,de
-        jr c,Main
+        jp c,Main
         ld hl,(FrameCount)
         ld (AliveAt),hl
         ld hl,AliveMiss
@@ -227,7 +261,10 @@ Main:
 
 ; HELLO и ответ на него. Выход: A = 0 — ESP приняла, иначе причина WHY_….
 Hello:
-        ld a,(MediaOk)                  ; 1 — порции DMA есть: это и есть разряд 0 возможностей
+        ld a,(RamClosed)                ; разряд 1 — запуск программ закрыл кэш до перезагрузки OS.SPG
+        add a,a
+        ld hl,MediaOk
+        or (hl)                         ; разряд 0 — порции DMA есть
         ld (HelloCaps),a
         ld hl,HelloData
         ld bc,HelloEnd-HelloData
@@ -309,7 +346,7 @@ Explain:
         jp ScreenShow
 
 WhyTexts:       dw MsgSilent,MsgNoOs,MsgVersion
-MsgTitle:       db "OS31: OS.SPG 0.4",0
+MsgTitle:       db "OS31: OS.SPG 0.16",0
 MsgSilent:      db "ESP32 DOES NOT ANSWER!",0
 MsgNoOs:        db "ESP32 FIRMWARE HAS NO OS!",0
 MsgVersion:     db "OS.SPG DOES NOT FIT ESP32!",0
@@ -321,6 +358,8 @@ MsgNoWc:        db "To run WC: RESET, hold SPACE",0
 ; длину; прочитанное кладёт через AnsPut; возвращает A — итог. Повтор прежнего приказа (тот же номер)
 ; не исполняется: ESP не дождалась ответа — ей посылается прежний ответ.
 Order:
+        cp #D7-E_ORDER_1                ; PUT, FETCH, CALL и START отзывают кэш до обработки
+        call nc,RamSeal
         ld e,a
         ld bc,(ProtoRxLen)
         ld a,b
@@ -365,7 +404,7 @@ Order:
 
 Orders:                                 ; по порядку кодов, с E_ORDER_1
         dw DoSync                       ; #CC   os_disk.asm
-        dw DoInfo                       ; #CD
+        dw DoInfoExt                    ; #CD   os_smart.asm, os_disk.asm
         dw DoCellsGet                   ; #CE   os_ports.asm
         dw DoCellsSet                   ; #CF
         dw DoPorts                      ; #D0
@@ -429,6 +468,7 @@ OrderBad:
 ; 0, а то, что должно лечь на место агента, — в тень #F6), и только потом ESP получает «исполнено»: не
 ; прочитался — агент цел и работает дальше.
 RunWc:
+        call RamSeal
         ld a,(ProtoBuf)
         ld (DoneBuf),a
         ld a,(ProtoBuf+2)
@@ -448,17 +488,13 @@ RunWc:
         add hl,hl
         add hl,de
         add hl,hl
-        ld b,h
-        ld c,l
         ld de,3
         add hl,de
         ld de,(ProtoRxLen)
         or a
         sbc hl,de
         jr nz,.bad
-        ld hl,ProtoBuf+3
-        ld de,RunTable
-        ldir
+        ; RunTable уже в ProtoBuf+3. До конца HobRead нет ни одного Proto_Poll.
         ld a,(ProtoBuf+1)
         call BLK_OPEN
         or a
@@ -522,6 +558,11 @@ AnsData:        ds 1+512                ; самый длинный — INFO д�
 AnsEnd:
 
         INCLUDE "os_disk.asm"           ; диски
+        INCLUDE "os_store.asm"          ; порция секторов от ESP с проверкой до записи
+        INCLUDE "os_ram.asm"            ; RAM_READ и RAM_WRITE
+        INCLUDE "os_sd.asm"             ; SD: многосекторные команды и DMA
+        INCLUDE "os_nemo.asm"           ; Nemo IDE: чтение секторов через DMA
+        INCLUDE "os_nemo_store.asm"     ; Nemo IDE: запись и обратное чтение сериями
         INCLUDE "os_ports.asm"          ; часы, NVRAM, сценарии портов
         INCLUDE "os_sound.asm"          ; прерывание и музыка
         INCLUDE "os_text.asm"           ; текстовый экран
@@ -536,10 +577,20 @@ HOB_BUF         equ AnsBuf              ; буфер сектора для hob_l
         INCLUDE "blk_serve.asm"         ; ServeRead, ServeWrite
         INCLUDE "esp_media.asm"         ; порции DMA в ESP
         INCLUDE "evo_input.asm"         ; InputPoll
+        DEFINE RUNS_IN_REQUEST          ; RUN_WC работает прямо со списком в кадре
         INCLUDE "file_runs.asm"         ; чтение файла по списку кусков
         INCLUDE "hob_load.asm"          ; HobRead
         INCLUDE "drv_sd.asm"
         INCLUDE "zifi_link.asm"
         INCLUDE "proto.asm"
 CodeEnd:
+        ASSERT RUNS_MAX*6+3 <= PROTO_MAX
         ASSERT CodeEnd <= INT_TABLE
+        ; IntStart заполняет только 257 байтов IM2 и три байта JP в #BDBD.
+        ds INT_TABLE+257-$              ; между таблицей и JP остаётся 188 байтов
+        INCLUDE "os_smart.asm"
+SmartEnd:
+        ASSERT SmartEnd <= INT_JUMP
+        ds INT_JUMP+3-$                 ; оставить JP обработчика IM2
+        INCLUDE "os_ide_end.asm"
+        ASSERT STACK_TOP-$ >= 448

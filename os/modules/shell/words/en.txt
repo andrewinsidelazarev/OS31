@@ -3,6 +3,7 @@ start Start
 files Files
 console Console
 wc Wild Commander
+music Music
 settings Settings
 apps Programs
 opened Running
@@ -12,15 +13,12 @@ search Type to search
 search.none Nothing found
 hint.open open
 hint.close close
+hint.clear clear
 kind.app application
 kind.window open window
 kind.disk disk
 kind.desk on the desktop
 kind.set setting
-disk.sys OS disk
-disk.evo Evo card
-disk.part partition
-disk.tang Tang card
 menu.open Open
 menu.files Open in Files
 menu.refresh Refresh
@@ -29,6 +27,7 @@ menu.hide Minimize
 menu.close Close
 menu.desk Desktop
 menu.desk.set Desktop settings
+menu.opened Running applications
 menu.calendar Calendar
 menu.wifi.off Turn Wi-Fi off
 menu.wifi.on Turn Wi-Fi on
@@ -36,13 +35,80 @@ menu.here Use as the desktop
 menu.wall Use as wallpaper
 menu.loud Unmute
 menu.air.off Turn Bluetooth off
+menu.air.on Turn Bluetooth on
+form.language Input language:
+hint.peek Show the password
+lock.on on
+lock.off off
 input Typing language
+weather Weather
+weather.choose Choose a place…
+weather.none No place is chosen
+weather.waiting Waiting for the forecast…
+weather.wait Waiting…
+weather.mute No answer
+weather.silent The service did not answer
+weather.refresh Refresh
+weather.forecast Forecast
+weather.wind Wind
+weather.pressure Pressure
+weather.rain Rain in an hour
+weather.wet Rain
+weather.low Min
+weather.high Max
+weather.today Today
+playing Now playing
+playing.on Playing
+playing.paused Paused
+playing.opening Opening…
+playing.wait Wait…
+playing.ended Queue finished
+playing.end End
+playing.broken Not playing
+playing.error Error
+playing.live Live
+playing.dac DAC
+playing.ears Headphones
+playing.speaker Speaker
+playing.evo Evo
+playing.pause Pause
+playing.play Play
+playing.first From the start of the queue
+playing.again Try again
+playing.prev Previous song
+playing.next Next song
+playing.seek Seek
+playing.back Back to the window
+key.space Space
+unit.wind km/h
+unit.wind.by 10
+unit.pressure hPa
+unit.pressure.by 1000
+unit.rain mm
+decimal .
+sky.1 Clear
+sky.2 Partly cloudy
+sky.3 Overcast
+sky.4 Fog
+sky.5 Light rain
+sky.6 Rain
+sky.7 Sleet
+sky.8 Snow
+sky.9 Thunderstorm
 sound Volume
 sound.mute Mute
 sound.none There is nowhere to play sound
 update.title A new version of OS31 is out
 update.text You can install version
 update.show Show
+core.title Write the new core to Tang?
+core.text It came with this version of the OS, and Tang has another one now.
+core.dark The screen goes off for half a minute, and open windows close. Save what is not saved.
+core.later If you say no, you can do it later: Settings, the Update tab.
+core.done The core is written to Tang
+core.done? The screen already runs on it.
+core.failed The core is not written to Tang
+core.failed? The screen runs on the previous one. You can try again in Settings, on the Update tab.
 back Back
 cancel Cancel
 ok OK
@@ -65,11 +131,42 @@ wifi.why.security The radio cannot do this protection
 wifi.why.other The network did not let us in
 wc.title Give the Evo to Wild Commander?
 wc.text The Evo disks, keyboard and mouse will leave the OS. RESET on the Evo brings them back.
+unsaved.title Not everything is saved
+unsaved.disk The last things written to “%” could not be saved.
+unsaved.lost If you start now, they will be lost.
 ask.title “%” asks for permission
 ask.text It asks to:
+doubt.moved.title “%” now comes from another address
+doubt.was Before:
+doubt.now Now:
+doubt.none no address is given
+doubt.moved If you did not update it yourself, it may have been replaced.
+doubt.altered.title “%” has changed
+doubt.altered The version and the build are the same, but the file is not. It is damaged or replaced.
+doubt.start Start anyway
+check.do Verify
+check.now.title Verifying “%”
+check.now Downloading the author's copy and comparing it with yours.
+check.host Compared with:
+check.same.title “%”: the file is intact
+check.same It is exactly the author's file.
+check.other.title “%”: the author has another version
+check.theirs The author has
+check.ours On your disk:
+check.other Only equal versions can be compared.
+check.differs.title “%”: not the author's file
+check.differs The version is the same, but the file is not: it is damaged or replaced. Download it again.
+check.nothing.title “%”: nothing to compare with
+check.nolink The author gives no secure download address.
+check.nothing The author's address does not have this program.
+check.failed.title “%”: could not verify
+check.failed The author's server did not answer.
+check.gone The program could not be read: the disk was removed or the folder is gone.
+check.broken The OS could not do it. Try again.
 first.title “%” is starting for the first time
 first.add Add to programs
 first.theme In this group:
+first.net Network access:
 first.start Start
 disk.title How to start “%”
 disk.keep Remember
@@ -110,14 +207,6 @@ rename.title New name of the group “%”
 group.new New group…
 group.name Name of the group
 group.done Done
-theme.games Games
-theme.media Music and video
-theme.pictures Pictures
-theme.internet Internet
-theme.documents Documents
-theme.tools Tools
-theme.demo Demos
-theme.other Others
 theme.last Recent
 note.disk no disk
 note.gone not found
@@ -142,6 +231,7 @@ error.records The records cannot be moved:
 menu.start Start
 menu.tune Start options…
 menu.where Show in Files
+menu.locate Open file location
 menu.hunt Search the disks
 menu.regroup Move to a group…
 menu.away Remove from Start
@@ -156,7 +246,11 @@ menu.group Show the programs
 menu.all All programs…
 error.title It did not work
 error.start This cannot be started:
+error.busy Currently in use
+error.location Could not find the link target
 error.program There is no program that opens this file:
+with.title Open with
+with.more More…
 error.picture This picture cannot be opened:
 error.media The disk is not in place:
 error.lost It is no longer there:
@@ -164,9 +258,18 @@ error.module This is not an application of this OS:
 error.newer This application needs a newer OS:
 error.memory Not enough memory for:
 error.denied Not permitted:
+error.needs The program needs something this OS does not have:
+error.never The program asks for something the OS never allows to applications:
+error.changed The program file changed while you were deciding. Start it again:
+error.taken The program uses a name that belongs to the OS itself:
+error.kept The change was not saved: Start stays as it was
+error.rule The network rule for the program could not be read or saved:
+error.unpack This program is inside an archive. Unpack it first:
+error.locked Protected with a password:
+error.damaged Damaged in the archive:
+error.method Packed in a way this OS does not know:
 error.wc.evo The Evo does not answer, or it has no boot disk
 error.wc.file There is no /wc/boot.$C on the boot disk
-error.folder The desktop folder cannot be read
 net Network
 share Files of this OS on your computers
 share.smb Windows folders (SMB)
@@ -224,3 +327,69 @@ of9 September
 of10 October
 of11 November
 of12 December
+folder.title There is no folder %
+folder.formats It holds the format modules. Without them pictures and texts do not open; an OS update brings the modules.
+folder.fonts It holds the fonts.
+folder.cache The OS keeps copies of programs from slow disks there.
+folder.soundfonts It holds instrument banks, the .sf2 files that play MIDI songs. Put at least one there.
+folder.other The OS needs this folder.
+folder.make Create
+folder.where Create on disk
+error.folder The folder was not created:
+library Library
+library.all All
+library.files Files
+library.programs Programs
+library.themes By category
+library.os31 OS31 apps
+library.evo Evo programs
+found.here In Start
+found.more On disks · more:
+found.disks On disks
+found.of of
+evo.program Evo program
+evo.file.1 SPG file
+evo.file.2 hobeta
+evo.file.3 TRD disk
+evo.file.4 SCL disk
+app.program OS31 app
+app.version version
+tags.files folders, disks, explorer, copy, file manager
+tags.console terminal, command line, commands, shell
+tags.wc commander, wc, spectrum, spg, trd
+tags.music player, songs, radio, tracker
+tags.settings options, preferences
+flow.in Receiving data
+flow.out Sending data
+flow.from from {}
+flow.to to {}
+flow.update Update
+flow.done done
+flow.broken connection lost
+flow.full the disk is full
+flow.failed failed
+flow.more and {} more
+flow.hide Hide. The transfer goes on
+flow.show Show the network transfer
+flow.kb KB
+flow.mb MB
+flow.gb GB
+flow.second /s
+flow.point .
+flow.title Network transfer
+guard.all Internet blocked
+guard.home Network blocked
+guard.allow Allow
+guard.hide Hide
+guard.title Network access
+guard.rules Network access in Settings
+spare.title No file %
+spare.yrw801 The song needs the OPL4 sounds, the file YRW801.ROM. Download it from MSX Archive?
+spare.get Download
+spare.where Put it on disk
+spare.space No disk has enough room for this file.
+spare.disk The file could not be written:
+spare.net The server does not answer:
+spare.broken The connection was lost, the file is not downloaded:
+spare.gone The file is no longer at this address:
+spare.other A different file came, the checksum does not match:

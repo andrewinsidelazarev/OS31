@@ -1,10 +1,6 @@
 # English: the spare language. A line is a key, a space and the words.
 files Files
 disks Disks
-disk.sys OS disk
-disk.evo Evo card
-disk.part partition
-disk.tang Tang card
 two Two panels
 one One panel
 name Name
@@ -21,8 +17,11 @@ empty Nothing here
 count items:
 marked marked:
 free free
+hint.back Back
+hint.up One level up
 key.open open
 key.up up
+key.button choose a button
 key.other other panel
 key.name rename
 key.copy copy
@@ -30,47 +29,141 @@ key.paste paste
 key.move move
 key.new new folder
 key.delete delete
-key.wall use as wallpaper
+key.cut cut
+key.wall wallpaper
 open Open
+with Open with…
 start Start
 shelf Add to programs
+check Verify
+check.disk Check disk…
 rename Rename
 copy Copy
 cut Cut
 paste Paste here
-copy.over Copy to the other panel
-move.over Move to the other panel
+copy.over Copy
+move.over Move
 delete Delete
 new New folder
 desktop Use as the desktop
 wall Use as wallpaper
 refresh Refresh
-all Mark all
+marks Mark…
+mark.title Mark
+mark.all All
+mark.none Clear marks
+mark.mask By mask…
+mask.title Mark by mask
+mask.text * is any characters, ? is one; several masks go through ;
+mark Mark
 new.title New folder
 new.name New folder
 rename.title Rename
 delete.title Delete?
+copy.title Copy?
+move.title Move?
+into To:
+ask.yes Yes
+ask.no No
 delete.text This cannot be undone.
-exists.title Already there
+delete.shelf The files themselves will be deleted from their disks. This cannot be undone.
+exists.file The file already exists
+exists.folder The folder already exists
+exists.files The files already exist
+exists.folders The folders already exist
+exists.both The files and folders already exist
 exists.text items with the same names are already in this folder:
 replace Replace
 skip Keep the old ones
 cancel Cancel
 yes OK
+close Close
 no Cancel
 copying Copying
 percent #%
 of of
 moving Moving
 deleting Deleting
+part.title Only partly done
 error.title It did not work
 error.space The disk is full
 error.readonly This disk is only for reading
 error.denied Not permitted
 error.media The disk is not in place
 error.lost It is no longer there
-error.exists This name is already taken
+error.exists A file or folder with this name already exists
 error.name Such a name is not possible
 error.busy The file is in use
+error.occupied Currently in use
 error.inside A folder cannot be put inside itself
 error.io The disk did not cope
+unpack Unpack here
+unpack.to Unpack to folder…
+unpack.title Unpack to folder
+unpack.start Unpack?
+unpacking Unpacking
+exists.unpack files with the same names:
+pack Pack into ZIP…
+pack.title Pack into ZIP
+packing Packing
+error.big The archive would exceed 4 GB
+error.many A ZIP cannot hold more than 65,535 files
+error.archive The archive is damaged
+error.locked The archive is protected with a password
+error.nested This archive is inside another one. Unpack it first
+error.crowd There are too many files in the archive
+error.method The archive is packed in a way this OS does not know
+error.part Damaged in the archive, the rest is unpacked:
+error.part.locked Protected with a password, the rest is unpacked:
+error.part.method Packed in an unknown way, the rest is unpacked:
+link.over Copy as a link
+paste.link Paste a shortcut
+link.title Create a link?
+shortcut.title Create a shortcut?
+find Find…
+find.title Find files
+find.text Part of a name or a mask: *.jpg. Subfolders are searched too
+find.shelf Title, artist, album or part of a file name
+find.go Find
+found Found
+finding Searching… found:
+found.none Nothing found
+found.many the first 2000 are shown
+found.unread some folders could not be read
+found.library The library did not answer
+reveal Show in its folder
+locate Open file location
+key.find find
+programs Programs
+files.count Files
+system System
+category Category…
+category.title Category:
+category.folder folder
+category.theme Category
+category.genre Genre
+category.none Not set
+category.app OS31 app
+category.evo Evo program
+category.count Programs
+category.count.evo Evo programs
+category.all For all programs in the folder:
+category.note The OS remembers your choice. The file does not change.
+category.notes The OS remembers your choice. The files do not change.
+category.save Save
+error.nocategory There are no programs in this folder:
+error.library The library has not reached this program yet:
+error.around This folder cannot become a link: what the link leads to is inside it
+error.here It is already here
+get Download from a link…
+get.title Download from a link
+get.go Download
+get.stop Stop the download
+error.link This is not a link
+error.server The server does not answer:
+error.closed Files may not use the network:
+error.broken The connection was lost, the file is not downloaded:
+error.nofile There is nothing at this link:
+error.login The server does not give this file to everyone:
+error.answer The server did not give the file:
+error.open The server sends us to an unprotected address:

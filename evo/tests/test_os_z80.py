@@ -34,9 +34,10 @@ from evo_model import PAGE, Blocks, Fat32, IdeDisk, SdCard, mbr, nvram_for, reco
 from fat32_disk import symbols                                                          # noqa: E402
 from os_model import (AY_DATA, AY_REG, ASK, BAD, CALL, CELLS_GET, CELLS_SET, CLOSED, FETCH, FINISHED, FRAME, INFO, LINE, PAUSE,  # noqa: E402
                       PAUSED, PLAY, PLAYING, PORTS, PUT, READ, R_ALIVE, R_HELLO, RUN_WC, SAA_DATA, SAA_REG, SCREEN, TEXT,
-                      SECOND, SND_CTL, SND_OPEN, SND_PUT, START, STOP, SYNC, WRITE, EvoOs, GeneralSound, OsEsp, frame)
+                      FORGET, SECOND, SND_CTL, SND_OPEN, SND_PUT, START, STOP, STORE, SYNC, WRITE, EvoOs, GeneralSound, OsEsp, frame, midi_bytes)
 
 WORK = Path(os.environ.get("OS_TEST_DIR", r"E:\zx\cache\tmp\osboot\test_os"))
+VERSION = 16                                                                            # OS.SPG 0.16: так она называет себя и на экране, и ESP
 SD1, NEMO_M, NEMO_S, RS232, SMUC_M, SMUC_S, SD2 = range(7)
 DISKS = boot.DISKS
 IDE = (NEMO_M, NEMO_S, SMUC_M, SMUC_S)
@@ -101,7 +102,7 @@ class OsTest(boot.CommanderTest.__base__):         # BootTest: диски, эк�
 
 
 class ConnectTest(OsTest):
-    TITLE, WAIT, HINT = "OS31: OS.SPG 0.4", "Trying again...", "To run WC: RESET, hold SPACE"
+    TITLE, WAIT, HINT = f"OS31: OS.SPG 0.{VERSION}", "Trying again...", "To run WC: RESET, hold SPACE"
 
     def message(self, e: EvoOs, text: str) -> None:
         self.assertEqual(self.screen(e), [self.TITLE, text, self.WAIT, self.HINT])
@@ -116,7 +117,7 @@ class ConnectTest(OsTest):
                 e.nvram[0xB2], e.nvram[0xB3] = device, cache
                 e.start_agent(self.code)
                 e.until(lambda: e.app.hellos)
-                self.assertEqual([h for _, h in e.app.hellos], [bytes([1, 0, 4, device, 1])])
+                self.assertEqual([h for _, h in e.app.hellos], [bytes([1, 0, VERSION, device, 1])])
                 self.assertLess(e.app.hellos[0][0], 0.5 * SECOND)
                 self.assertEqual(e.outs[0x20AF][-1], 2 | cache << 2)
                 e.pass_time(5)
@@ -244,6 +245,117 @@ class ConnectTest(OsTest):
 
 
 class DiskTest(OsTest):
+    def test_external_ide_without_dma(self) -> None:
+        for config in (3, 6, 7):
+            e = self.last = self.agent(NEMO_M, NEMO_S)
+            e.vdac_version = config
+            for drive in (NEMO_M, NEMO_S):
+                image = self.fill(e.disk[drive], 17, 15, 23 + drive)
+                self.assertEqual(e.read(drive, 17, 1), (0, image[:512]))
+                self.assertEqual(e.read(drive, 17, 0x8F), (0, image))
+                self.assertEqual(e.read(drive, 17, 15), (0, image))
+            self.assertEqual(e.order(INFO, b"\xff\xff"), (0, bytes([0x9F, 0x9F])))
+            self.assertFalse(e.nemo_dma)
+
+    def test_nemo_late_drq(self) -> None:
+        """После последнего слова DRQ уходит с задержкой. Повторно читать DATA уже нельзя."""
+        e = self.last = self.agent(NEMO_M)
+        expected = self.fill(e.disk[NEMO_M], 117, 15, 47)
+        self.assertEqual(e.read(NEMO_M, 117, 1), (0, expected[:512]))
+        disk = e.nemo.disks[0]
+        status = disk.status
+        left = 9
+
+        def delayed():
+            nonlocal left
+            value = status()
+            if left and len(e.nemo_dma) == 16 and value == 0x50:
+                left -= 1
+                return value | 8
+            return value
+
+        disk.status = delayed
+        self.assertEqual(e.read(NEMO_M, 117, 0x8F), (0, expected))
+        self.assertEqual(left, 0)
+        self.assertEqual(e.order(INFO, b"\xff\xff"), (0, bytes([0x13, 0])))
+        self.assertEqual(e.read(NEMO_M, 117, 15), (0, expected))
+        self.assertEqual(len(e.nemo_dma), 31)
+
+    def test_nemo_path_info(self) -> None:
+        for fault, probe in (("", 1), ("bad", 0x81), ("absent", 0x85)):
+            e = self.last = self.agent(NEMO_M, NEMO_S)
+            e.nemo_fault = fault
+            def status(master, slave=0):
+                reads = [disk.read_counts[:] for disk in e.nemo.disks]
+                self.assertEqual(e.order(INFO, b"\xff\xff"), (0, bytes([master, slave])))
+                self.assertEqual(reads, [disk.read_counts for disk in e.nemo.disks])
+            status(0)
+            image = self.fill(e.disk[NEMO_M], 17, 15, 43)
+            self.assertEqual(e.read(NEMO_M, 17, 1), (0, image[:512]))
+            status(probe)
+            self.assertEqual(e.read(NEMO_M, 17, 0x8F), (0, image))
+            status(probe | 2)
+            self.assertEqual(e.read(NEMO_M, 17, 15), (0, image))
+            status(probe | 2)
+            self.assertEqual(len(e.nemo_dma), 1 if fault else 31)
+            e.nemo_fault = ""
+            self.assertEqual(e.read(NEMO_S, 17, 0x82)[0], 0)
+            status(probe | 2, 3)
+
+    def test_nemo_stream(self) -> None:
+        e = self.last = self.agent(NEMO_M, NEMO_S, SD1, SMUC_M)
+        for i, dev in enumerate((NEMO_M, NEMO_S)):
+            disk = e.nemo.disks[i]
+            image = self.fill(e.disk[dev], 65534, 15, dev)
+            # Первый сектор сверяется двумя способами, остальные одной командой.
+            self.assertEqual(e.read(dev, 65534, 0x8F), (0, image))
+            self.assertEqual(disk.read_counts, [1, 1, 14])
+            for n in range(1, 16):
+                for flag in (0x80, 0):
+                    disk.read_counts.clear()
+                    self.assertEqual(e.read(dev, 65534, n | flag), (0, image[:512*n]))
+                    self.assertEqual(disk.read_counts, [n])
+        for dev in (SMUC_M, SD1):
+            self.assertNotEqual(e.read(dev, 30, 0x82)[0], 0)
+        for count in (0x80, 0x90, 0xFF):
+            self.assertNotEqual(e.read(NEMO_M, 30, count)[0], 0)
+
+    def test_nemo_fast_without_dma(self) -> None:
+        for fault in ("absent", "bad"):
+            e = self.last = self.agent(NEMO_M)
+            e.nemo_fault = fault
+            image = self.fill(e.disk[NEMO_M], 42, 15, 4711)
+            self.assertEqual(e.read(NEMO_M, 42, 0x8F), (0, image))
+            self.assertEqual(e.read(NEMO_M, 44, 0x85), (0, image[1024:3584]))
+            self.assertEqual(e.nemo.disks[0].read_counts[-2:], [14, 5])
+            self.assertEqual(e.read(NEMO_M, 42, 15), (0, image))
+            self.assertEqual(len(e.nemo_dma), 1)
+            self.assertEqual(e.lost, [])
+
+    def test_nemo_dma(self) -> None:
+        e = self.last = self.agent(NEMO_M, NEMO_S, SMUC_M)
+        for dev in (NEMO_M, SMUC_M, NEMO_S):
+            image = self.fill(e.disk[dev], 65534, 15, dev)
+            e.nemo_dma.clear()
+            self.assertEqual(e.read(dev, 65534, 15), (0, image))
+            self.assertEqual(e.nemo_dma, [] if dev == SMUC_M else [self.os["BUF_PAGE"] * PAGE + 512 * i for i in range(15)])
+            e.nemo_dma.clear()
+            self.assertEqual(e.read(dev, 65536, 1), (0, image[1024:1536]))
+            self.assertEqual(len(e.nemo_dma), int(dev != SMUC_M))
+
+    def test_nemo_pio_fallback(self) -> None:
+        for fault in ("absent", "bad"):
+            e = self.last = self.agent(NEMO_M, NEMO_S)
+            e.nemo_fault = fault
+            image = self.fill(e.disk[NEMO_M], 43, 15, 11)
+            self.assertEqual(e.read(NEMO_M, 43, 15), (0, image))
+            self.assertEqual(e.read(NEMO_M, 45, 1), (0, image[1024:1536]))
+            self.assertEqual(len(e.nemo_dma), 1)
+            e.nemo_fault = ""
+            other = self.fill(e.disk[NEMO_S], 43, 3, 12)
+            self.assertEqual(e.read(NEMO_S, 43, 3), (0, other))
+            self.assertEqual(len(e.nemo_dma), 4)
+
     def fill(self, blocks: Blocks, lba: int, count: int, seed: int) -> bytes:
         data = random.Random(seed).randbytes(512 * count)
         for i in range(count):
@@ -412,7 +524,7 @@ class DiskTest(OsTest):
                            (CELLS_GET, b"\0" * 600), (CELLS_SET, b""), (CELLS_SET, b"\x30"), (CELLS_SET, b"\x30\1\x31"),
                            (SCREEN, b""), (SCREEN, b"\2"), (SCREEN, b"\1\1"), (SND_OPEN, b"\1\x40"),
                            (SND_OPEN, b"\1\x40\1\0"), (SND_OPEN, b"\1\x13\0"), (SND_OPEN, b"\1\x41\1"),
-                           (SND_PUT, b"\0\1"), (SND_CTL, b""), (SND_CTL, b"\4"), (SND_CTL, b"\1"), (SND_CTL, b"\2"),
+                           (SND_PUT, b"\0\1"), (SND_CTL, b""), (SND_CTL, b"\4"), (SND_CTL, b"\5"), (SND_CTL, b"\1"), (SND_CTL, b"\2"),
                            (SND_CTL, b"\0\0"), (PORTS, b"\6"), (PORTS, b"\0"), (PORTS, b"\1\2\3"), (PORTS, b"\2\2"),
                            (PORTS, b"\3\2\3\4"), (PORTS, b"\4\1"), (PORTS, b"\5" + b"\0" * 7),
                            (PORTS, b"\5" + b"\0" * 6 + b"\2\0\7"), (RUN_WC, b""), (RUN_WC, b"\0\0"),
@@ -436,6 +548,107 @@ class DiskTest(OsTest):
         self.assertGreaterEqual(len(app.done), 5)
         self.assertEqual({(number, result) for number, result, _ in app.done}, {(77, 0)})
         self.assertEqual(b"".join(e.disk[SD1].data[500 + i] for i in range(2)), data)
+
+    # --- записать и сверить одним приказом (0.5) ---
+
+    def test_store_every_count_of_sectors(self) -> None:
+        """Секторы приходят блоками по просьбе агента, ложатся на диск, а обратно уходит то, что на диске после записи."""
+        for device in (SD1, NEMO_M, SMUC_S):
+            e = self.last = self.agent(device)
+            for count in range(1, 16):
+                new = random.Random(100 * device + count).randbytes(count * 512)
+                self.assertEqual(e.store(device, 700, new), (0, new))
+                self.assertEqual(b"".join(e.disk[device].data[700 + i] for i in range(count)), new)
+                self.assertEqual(e.disk[device].writes[-count:], list(range(700, 700 + count)))
+                self.assertEqual(e.app.gives, [(i, e.seq) for i in range(count + 1)])   # последняя просьба — «дошёл ли последний»
+                self.assertEqual(e.app.pulls, [])                                       # кадров с секторами здесь нет
+            for count in (0, 16, 255):
+                self.assertEqual(e.order(STORE, struct.pack("<BIB", device, 100, count)), (0xD2, b""))
+            self.assertEqual(e.read(device, 700, 15)[0], 0)                             # и обычное чтение после этого живо
+
+    def test_store_sends_back_what_the_disk_holds(self) -> None:
+        """Сверяет ESP, поэтому обратно должно уйти прочитанное с диска, а не полученное от неё: диск записал не то — это видно."""
+        for device in (SD1, NEMO_M):
+            e = self.last = self.agent(device)
+            blocks, data = e.disk[device], random.Random(8).randbytes(3 * 512)
+            keep = blocks.write
+
+            def spoil(lba: int, sector: bytes, keep=keep) -> bool:                      # второй сектор диск «записывает» с ошибкой
+                return keep(lba, sector if lba != 501 else bytes(a ^ 1 for a in sector))
+            blocks.write = spoil
+            result, back = e.store(device, 500, data)
+            self.assertEqual(result, 0)
+            self.assertEqual((back[:512], back[1024:]), (data[:512], data[1024:]))
+            self.assertEqual(back[512:1024], bytes(a ^ 1 for a in data[512:1024]))
+
+    def test_store_block_damaged_on_the_way(self) -> None:
+        """Блок дошёл до Evo с ошибкой: ESP видит это по обратной посылке и выставляет его снова. Трижды подряд — отказывает, и на
+        диск не идёт ничего."""
+        e = self.last = self.agent(NEMO_M)
+        data = random.Random(3).randbytes(5 * 512)
+        e.link.corrupt_blocks = 2
+        self.assertEqual(e.store(NEMO_M, 300, data), (0, data))
+        self.assertEqual(e.disk[NEMO_M].writes, list(range(300, 305)))
+        self.assertEqual(e.link.echo_results[:3], [False, False, True])
+        e.link.corrupt_blocks = 3
+        self.assertEqual(e.store(NEMO_M, 400, data), (0xD4, b""))
+        self.assertEqual(e.disk[NEMO_M].writes, list(range(300, 305)))
+        self.assertEqual(e.store(NEMO_M, 400, data), (0, data))                         # и после отказа всё работает
+        self.assertEqual(e.read(NEMO_M, 400, 5), (0, data))
+
+    def test_store_of_an_order_nobody_waits_for(self) -> None:
+        """Приказ пришёл второй раз, когда ESP ждёт уже следующего. Блоков для него она не даст: секторы следующего приказа легли бы
+        на чужое место."""
+        e = self.last = self.agent(SD1)
+        data = b"n" * 1024
+        e.app.wdata, e.app.store_seq = data, 50
+        self.assertEqual(e.order(STORE, struct.pack("<BIB", SD1, 40, 2), seq=49), (0xD4, b""))
+        self.assertEqual(e.app.gives, [(0, 49)])
+        self.assertEqual(e.disk[SD1].writes, [])
+        self.assertEqual(e.store(SD1, 40, data, seq=50), (0, data))
+        self.assertEqual(e.store(SD1, 40, data, seq=50), (0, data))                     # тот же номер — исполняется снова, это безвредно
+        self.assertEqual(e.disk[SD1].writes, [40, 41, 40, 41])
+        self.assertEqual(e.order(STORE, struct.pack("<BIB", SD1, 40, 3), seq=50), (0xD4, b""))   # секторов у ESP меньше, чем в приказе
+        self.assertEqual(e.disk[SD1].writes, [40, 41, 40, 41])
+
+    def test_store_errors_of_the_disk(self) -> None:
+        for device, code in ((SD1, 0xE2), (NEMO_S, 0xF2)):
+            e = self.last = self.agent(device)
+            blocks, data = e.disk[device], bytes(range(256)) * 6
+            blocks.fail_write[41] = 1
+            self.assertEqual(e.store(device, 40, data), (code, b""))
+            self.assertEqual(e.store(device, 40, data), (0, data))
+            blocks.fail[41] = 1                                                         # записалось, а обратно не читается
+            self.assertEqual(e.store(device, 40, data), (code, b""))
+            self.assertEqual(e.store(device, 40, data), (0, data))
+        self.assertEqual(e.store(RS232, 40, data), (0xD1, b""))
+        e = self.last = self.agent(SD1)
+        self.assertEqual(e.store(NEMO_M, 40, data), (0xD1, b""))                        # диска нет
+
+    def test_store_without_dma(self) -> None:
+        """Без блоков DMA этого приказа нет: ESP тогда пишет по-прежнему, кадрами."""
+        e = self.disks(SD1)
+        e.link.put = False
+        e.start_agent(self.code)
+        self.last = e
+        e.until(lambda: e.app.hellos)
+        self.assertEqual(e.store(SD1, 1, b"z" * 512), (0xD3, b""))
+        self.assertEqual(e.disk[SD1].writes, [])
+
+    def test_store_and_other_orders_in_turn(self) -> None:
+        """Вперемешку с чтением, прежней записью и вопросами «ESP жива?»: полминуты работы, сеанс один."""
+        e = self.last = self.agent(SD1, NEMO_M)
+        dice, end = random.Random(11), e.time() + 20 * SECOND
+        while e.time() < end:
+            device, lba, count = dice.choice((SD1, NEMO_M)), dice.randrange(1000, 1100), dice.randrange(1, 16)
+            data = dice.randbytes(count * 512)
+            if dice.random() < 0.7:
+                self.assertEqual(e.store(device, lba, data), (0, data))
+            else:
+                self.assertEqual(e.write(device, lba, data), 0)
+            self.assertEqual(e.read(device, lba, count), (0, data))
+        self.assertEqual(len(e.app.hellos), 1)
+        self.assertGreaterEqual(len(e.app.alives), 8)
 
 
 class PortsTest(OsTest):
@@ -495,6 +708,25 @@ class PortsTest(OsTest):
         self.assertLess(len(e.app.blocks), 4)
         e.until(lambda: len(e.app.blocks) == 20)
         self.assertEqual([n for n, _, _ in e.app.blocks], list(range(100, 120)))
+
+    def test_key_released_while_the_link_is_down(self) -> None:
+        """Обмен не удался, а сеанс прежний: байты клавиатуры, уже взятые у AVR, и кнопки мыши уходят, когда связь вернулась."""
+        e = self.last = self.agent()
+        e.app.inputs.clear()
+        e.ps2 += [0x1C]
+        e.until(lambda: e.app.inputs)
+        e.app.inputs.clear()
+        busy, e.link.pump = e.link.pump, lambda: None                                   # прошивка занята: ничего не берёт и не отвечает
+        written, e.slave.on_written = e.slave.on_written, lambda: None
+        e.ps2 += [0xF0, 0x1C]
+        e.mouse[0] = 0xFE
+        e.pass_time(1.6)
+        self.assertEqual((e.app.inputs, len(e.ps2)), ([], 0))
+        e.link.pump, e.slave.on_written = busy, written
+        e.until(lambda: e.app.inputs)
+        self.assertEqual((len(e.app.hellos), e.app.inputs[0]), (1, bytes([0, 0xFE, 255, 255, 0xF0, 0x1C])))
+        e.pass_time(0.1)
+        self.assertEqual(b"".join(one[4:] for one in e.app.inputs), b"\xF0\x1C")
 
     def test_mouse_and_joystick(self) -> None:
         e = self.last = self.agent()
@@ -850,6 +1082,11 @@ def rec_wait(ticks: int) -> bytes:
     return bytes([0, ticks])
 
 
+def rec_midi(*data: int) -> bytes:
+    """Байты синтезатору MIDI; YM1 перед ними выбирает своя запись."""
+    return bytes([3, 0xFD, 0xFF, 0xFE, 8, len(data), *data])
+
+
 def status(answer: bytes) -> tuple[int, int, int, int]:
     """(состояние, пропуски, сыграно тиков, свободно)."""
     return struct.unpack("<BHIH", answer)
@@ -958,6 +1195,29 @@ class MusicTest(MusicBase):
         e.until(lambda: len(e.sound) == 4, 0.1)
         self.check_state(e, PLAYING)
 
+    def test_forget_what_is_not_played(self) -> None:
+        """Несыгранное забыто сразу, начатое ожидание тоже; звук не трогают. Новое играет с ближайшего тика."""
+        for state in (PLAYING, PAUSED):
+            with self.subTest(state=state):
+                e = self.music(160)
+                self.put(e, (rec_ay((8, 9)) + rec_wait(5)) * 150)
+                self.ctl(e, PLAY)
+                e.until(lambda: len(e.sound) >= 22)
+                if state == PAUSED:
+                    self.ctl(e, PAUSE)
+                count = len(e.sound)
+                now, missed, ticks, free = self.ctl(e, FORGET)
+                self.assertEqual((now, missed, free), (state, 0, 16383))
+                self.assertLessEqual(ticks - 50, 5)
+                e.pass_time(0.2)
+                self.assertEqual(len(e.sound), count)
+                self.assertEqual(self.check_state(e, state)[2], ticks)
+                self.put(e, rec_ay((0, 77)) + rec_wait(7) + b"\xFF")
+                self.ctl(e, PLAY)
+                e.until(lambda: len(e.sound) == count + 2, 0.02)
+                e.until(lambda: self.cell(e, "SndState") == FINISHED, 0.2)
+                self.assertEqual(self.check_state(e, FINISHED)[2], ticks + 7)
+
     def test_pause_and_go_on(self) -> None:
         e = self.music(160, mask=0b11111)
         self.put(e, (rec_ay((0, 9)) + rec_wait(1)) * 100 + b"\xFF")
@@ -981,8 +1241,8 @@ class MusicTest(MusicBase):
         self.assertEqual(self.ctl(e, PLAY)[0], FINISHED)
         self.assertEqual(self.ctl(e, STOP)[0], CLOSED)
 
-    def silence(self, outs: list[tuple[int, int]], mask: int) -> None:
-        """Записи в порты outs заглушили карты mask — и только их."""
+    def silence(self, outs: list[tuple[int, int]], mask: int, whole: list = ()) -> None:
+        """Записи в порты outs заглушили карты mask — и только их. whole — они же вместе со временем."""
         chip, reg = None, {}
         done: dict[object, set] = {}
         for port, value in outs:
@@ -1009,25 +1269,32 @@ class MusicTest(MusicBase):
             want |= {"opl0": notes | {(0xBD, 0)}, "opl1": notes, "wave": {(r, 0x40) for r in range(0x68, 0x80)}}
         if mask & 16:
             want["gs"] = {0xF3}
+        if mask & 32:
+            self.assertEqual([value for _, value in midi_bytes(whole)], [v for c in range(16) for v in (0xB0 | c, 120, 0)])
+            done[0xFE] -= {pair for pair in done[0xFE] if pair[0] == 14}
+            done = {key: value for key, value in done.items() if value}
         self.assertEqual(done, want)
-        if mask & 7:
+        if mask & 0x27:
             self.assertEqual(chip, 0xFF, "TurboSound остался не на первой микросхеме")
 
     def test_stop_silences_the_cards_in_use(self) -> None:
-        for mask in (0, 1, 2, 4, 8, 16, 0b10101, 0b11111):
+        for mask in (0, 1, 2, 4, 8, 16, 32, 0b10101, 0b11111, 0b111111):
             with self.subTest(mask=mask):
                 e = self.music(160, mask=mask)
                 self.put(e, rec_wait(200))
                 self.ctl(e, PLAY)
                 self.assertEqual(self.ctl(e, STOP)[0], CLOSED)
-                self.silence([(p, v) for _, p, v in e.sound], mask)
+                self.silence([(p, v) for _, p, v in e.sound], mask, e.sound)
+                if mask & 32:               # 48 байтов подряд — это 15 мс: одно прерывание за них может пропасть, но музыка уже стоит
+                    self.assertLessEqual(len(e.lost), 1)
+                    e.lost.clear()
                 self.assertEqual(e.order(SND_PUT, rec_wait(1))[0], 0xD5)
                 e.sound.clear()
                 e.order(SND_OPEN, struct.pack("<BH", 1, 320))
                 self.assertEqual(e.sound, [], "закрытое второй раз не глушится")
 
     def test_bad_record_stops_the_music(self) -> None:
-        for bad in (b"\x08\1\1\1", b"\xFE", bytes([0, 0])):
+        for bad in (b"\x09\1\1\1", b"\xFE", bytes([0, 0])):
             e = self.music(320)
             self.put(e, rec_ay((8, 3)) + rec_wait(1) + bad + rec_ay((8, 4)))
             self.ctl(e, PLAY)
@@ -1036,6 +1303,60 @@ class MusicTest(MusicBase):
             self.assertEqual([(p, v) for _, p, v in e.sound], [(AY_REG, 8), (AY_DATA, 3)])
             self.assertEqual(e.order(SND_OPEN, struct.pack("<BH", 1, 320))[0], 0)
             self.check_state(e, PAUSED, 0, 0, 16383)
+
+
+class MidiTest(MusicBase):
+    """Синтезатор MIDI: байты уходят по одному проводу, и время каждого разряда отмеряют команды Z80."""
+
+    def test_every_byte(self) -> None:
+        """Все 256 байтов — по одному и пачками: дошли целыми, каждый разряд — вовремя."""
+        e = self.music(320, mask=32)
+        data = [*range(256), *(b for i in range(128) for b in (0xFF, i))]
+        records = [rec_midi(*data[i:i + 7]) + rec_wait(1) for i in range(0, len(data), 7)] + [b"\xFF"]
+        for i in range(0, len(records), 40):
+            self.put(e, b"".join(records[i:i + 40]))
+        self.ctl(e, PLAY)
+        e.until(lambda: self.cell(e, "SndState") == FINISHED, 5)
+        self.assertEqual([value for _, value in midi_bytes(e.sound)], data)
+        self.assertEqual(e.lost, [], "байты съели прерывание")
+
+    def test_full_stream(self) -> None:
+        """Столько байтов, сколько даёт ESP самое большее, — 6 на тик в 40 строк, и рядом читают диск: ни один тик не
+        пропал и не опоздал, а сам диск читается верно."""
+        e = self.music(40, mask=33)
+        rng = random.Random(3)
+        ticks, data, records = 1000, [], []
+        for i in range(ticks):
+            six = [rng.randint(0, 255) for _ in range(6)]
+            data += six
+            records.append(rec_midi(*six) + rec_wait(1))
+        records = [b"".join(records[i:i + 60]) for i in range(0, ticks, 60)] + [b"\xFF"]
+        for one in records[:12]:
+            self.put(e, one)
+        self.ctl(e, PLAY)
+        late = records[12:]
+        while self.cell(e, "SndState") == PLAYING:
+            if late:
+                self.put(e, late.pop(0))
+            result = e.read(SD1, 7, 15)
+            self.assertEqual(result[0], 0)
+        heard = midi_bytes(e.sound)
+        self.assertEqual([value for _, value in heard], data)
+        self.assertEqual(e.lost, [], "байты съели прерывание")
+        starts = [at for at, _ in heard[::6]]
+        late = [at - starts[0] - i * 40 * LINE for i, at in enumerate(starts)]
+        self.assertLess(max(map(abs, late)), SECOND // 2000, "тик сдвинулся больше чем на полмиллисекунды")
+        self.check_state(e, FINISHED, 0, ticks)
+
+    def test_clock_comes_back(self) -> None:
+        """После байта процессор снова идёт на 14 МГц."""
+        e = self.music(320, mask=32)
+        self.put(e, rec_midi(0x90, 60, 100) + rec_wait(1) + b"\xFF")
+        self.assertEqual(e.scale, 1)
+        self.ctl(e, PLAY)
+        e.until(lambda: self.cell(e, "SndState") == FINISHED, 1)
+        self.assertEqual([value for _, value in midi_bytes(e.sound)], [0x90, 60, 100])
+        self.assertEqual(e.scale, 1)
 
 
 class EdgeTest(MusicBase):
@@ -1257,12 +1578,13 @@ class ChainTest(OsTest):
         e.nvram[:] = nvram_for(device, *nvram)
         e.go([0x8000], 200_000_000)
         e.bios_left = e.page(5)[0x1C00:0x1FF0]                  # системные переменные — от TS-BIOS, до загрузчика
+        # Адрес метки Connect есть и внутри самого загрузчика: сначала дождёмся, пока на его место встанет код агента.
+        e.until(lambda: bytes(e.memory[0x8000:0x8000 + 16]) == self.code[:16], 60)
         e.go([self.os["Connect"]], 200_000_000)
-        self.assertEqual(bytes(e.memory[0x8000:0x8000 + 16]), self.code[:16])
         self.assertEqual(fat.blocks.reads[-len(lbas):], lbas)
         e.watch_ints = True
         e.until(lambda: e.app.alives, 10)
-        self.assertEqual(e.app.hellos[0][1], bytes([1, 0, 3, device, 1]))
+        self.assertEqual(e.app.hellos[0][1], bytes([1, 0, VERSION, device, 1]))
         return e, fat, wc
 
     @staticmethod

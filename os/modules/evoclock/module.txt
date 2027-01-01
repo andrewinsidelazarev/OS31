@@ -1,7 +1,7 @@
 name evoclock
 about Часы ZX Evolution
 kind service
-version 0.3.0
+version 0.4.0
 needs evo 1.0
 needs clock 1.1
 needs settings 1.0

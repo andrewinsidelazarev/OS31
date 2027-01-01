@@ -1,4 +1,6 @@
-"""Карта microSD Tang: служба tangdisk против строгой модели моста и карты."""
+"""Карта microSD Tang: служба tangdisk против строгой модели моста и карты.
+
+Мостов два: старый передаёт по блоку за просьбу, новый ведёт серию сам и умеет двойную скорость. Одни и те же проверки проходят оба."""
 import random
 
 from cardbench import ABI, SECTORS, CardTest, Files, Module, host
@@ -14,7 +16,7 @@ class PlainTest(CardTest):
         (size, blocks, step, flags), name = self.about
         self.assertEqual((size, blocks, step, name, self.files.name), (512, SECTORS, 512, "PHSD16G", "tang"))
         self.assertEqual((flags & 0xFFFF, flags >> 16), (ABI["BLOCK_FLAG_REMOVABLE"], 1))
-        self.assertEqual(self.card["divider"], 1)                                       # 60,75 МГц / 4 — самая большая скорость
+        self.assertEqual(self.card["divider"], 0 if self.core else 1)                   # 60,75 МГц: на 2 или на 4 — самая большая скорость
         self.wait(lambda: self.said("microSD in Tang: \"PHSD16G\", 8 MB"))
 
     def test_read_and_write(self) -> None:
@@ -123,6 +125,19 @@ class SwapTest(CardTest):
         self.files.write(164, noise(11, 64))
         self.clean()
 
+    def test_nameless_card(self) -> None:
+        """Паспорт карты не прочитался. После обрыва связи не доказать, что в гнезде она же: начатое на ней не продолжают."""
+        self.start(no_name=1)
+        self.files.write(100, noise(10, 64))
+        self.card.dll.model_reboot()
+        self.card["serial"] = 0x99999999
+        self.card["no_name"] = 0
+        before = self.card.written()
+        self.refused("IO", self.files.write, 164, noise(11, 64))
+        self.refused("NO_MEDIA", self.files.write, 164, noise(11, 64))
+        self.assertEqual(self.card.written(), before)
+        self.wait(lambda: self.files.port and self.files.attached == 2)
+
     def test_another_core(self) -> None:
         self.start()
         self.files.write(100, noise(12, 64))
@@ -211,6 +226,12 @@ class FaultTest(CardTest):
         self.card["wear_fault"] = 5
         self.files.write(100, noise(19, 64))
         self.wait(self.card.dll.model_quiet)                                            # серия закрылась сама, сказать было некому
+        self.files.read(1)
+        self.refused("IO", self.files.sync)
+        self.card["wear_fault"] = 5
+        self.files.write(100, noise(19, 64))
+        self.wait(self.card.dll.model_quiet)
+        self.card.dll.model_reboot()                                                    # а тут карта ещё и моргнула: включили заново, но долг за ней
         self.files.read(1)
         self.refused("IO", self.files.sync)
 
@@ -315,3 +336,102 @@ class FaultTest(CardTest):
 
     def test_random_work_3(self) -> None:
         self.random_work(3)
+
+
+class RingPlainTest(PlainTest):
+    core = {"rings": 1}
+
+
+class RingSwapTest(SwapTest):
+    core = {"rings": 1}
+
+
+class RingFaultTest(FaultTest):
+    core = {"rings": 1}
+
+
+class QuickTest(CardTest):
+    """Двойная скорость: когда включается, когда нет и как с неё уходят."""
+    core = {"rings": 1}
+
+    def work(self) -> None:
+        self.card.load(noise(30, 300), 1000)
+        self.assertEqual(self.files.read(1000, 300), noise(30, 300))
+        self.files.write(3000, noise(31, 100))
+        self.files.sync()
+        self.assertEqual(self.card.blocks(3000, 100), noise(31, 100))
+        self.clean()
+
+    def test_the_middle_of_the_good_moments(self) -> None:
+        for eye, probe in ((0b0110, 1), (0b1110, 2), (0b1100, 2), (0b0011, 0), (0b1111, 1), (0b1011, 0)):
+            with self.subTest(eye=eye):
+                self.start(eye=eye)
+                self.assertEqual((self.card["divider"], self.card["probe"]), (0, probe))
+                self.wait(lambda: self.said("8 MB, 30 MHz"))
+                self.work()
+
+    def test_card_that_answers_from_the_rising_edge(self) -> None:
+        """Так по стандарту на двойной скорости. Рано сменила бит — верно читается только нулевой миг, а сосед его виден по сдвинутым данным."""
+        for eye, following in ((0b0001, 0b1110), (0b0001, 0b1100), (0b0001, 0b1000), (0b0011, 0b1100), (0b0011, 0b1000)):
+            with self.subTest(eye=eye, following=following):
+                self.start(eye=eye, next=following)
+                self.assertEqual((self.card["divider"], self.card["probe"]), (0, 0))
+                self.wait(lambda: self.said("8 MB, 30 MHz"))
+                self.work()
+        for eye, following in ((0b0001, 0b0110), (0, 0b1111), (0, 0b1100)):              # соседа нет, или самим читать нечем
+            with self.subTest(eye=eye, following=following):
+                self.start(eye=eye, next=following)
+                self.assertEqual(self.card["divider"], 1)
+                self.wait(lambda: self.said("8 MB, 15 MHz: its faster mode is not reliable ("))
+                self.work()
+
+    def test_card_that_cannot(self) -> None:
+        for faults in ({"quick_card": 0}, {"quick_card": 2}, {"eye": 0}, {"eye": 0b0100}, {"eye": 0b1010}):
+            with self.subTest(**faults):
+                self.start(**faults)
+                self.assertEqual((self.card["divider"], self.card["probe"]), (1, 0))
+                why = "its faster mode is not reliable (" if "eye" in faults else "the card has no faster mode"
+                self.wait(lambda: self.said(f"8 MB, 15 MHz: {why}"))
+                self.work()
+
+    def test_wires_got_worse(self) -> None:
+        """На двойной скорости пошли сбой за сбоем: читаем дальше на обычной и больше не торопимся."""
+        self.start()
+        self.card.load(noise(32, 300), 1000)
+        self.assertEqual(self.files.read(1000, 100), noise(32, 100))
+        self.card["eye"] = 0
+        for at in range(100, 300, 50):
+            for attempt in range(4):
+                try:
+                    self.assertEqual(self.files.read(1000 + at, 50), noise(32, 300)[at * 512:(at + 50) * 512])
+                    break
+                except host.OsError:
+                    self.assertLess(attempt, 3)
+                    self.wait(lambda: self.files.port)
+                    self.files.info()
+        self.assertEqual(self.card["divider"], 1)
+        self.work()
+
+    def test_series_is_not_opened_again(self) -> None:
+        """Кольцо держит серию открытой и после чтения: следующий кусок файла читается без новой команды."""
+        self.start()
+        self.card.load(noise(33, 900), 100)
+        before = self.card["cmd18"]
+        for at in range(0, 900, 60):
+            self.assertEqual(self.files.read(100 + at, 60), noise(33, 900)[at * 512:(at + 60) * 512])
+        self.assertEqual(self.card["cmd18"], before + 1)
+        self.clean()
+
+    def test_fewer_exchanges(self) -> None:
+        """Ради этого всё и затевалось: на блок — меньше разговоров по линии."""
+        spent = {}
+        for rings in (0, 1):
+            self.start(rings=rings, hurry=0)
+            self.card.load(noise(34, 640), 100)
+            self.files.read(100, 64)
+            before = self.card["link"]
+            for at in range(64, 640, 64):
+                self.card["hurry"] = 0
+                self.files.read(100 + at, 64)
+            spent[rings] = (self.card["link"] - before) / 576
+        self.assertLess(spent[1], spent[0], spent)

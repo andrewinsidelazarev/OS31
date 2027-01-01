@@ -71,15 +71,64 @@ static int sleep(uint32_t ms) {
   return OS_OK;
 }
 
-static int map_memory(Process& process, uint32_t bytes) {
-  if (!bytes || bytes > map_end - map_begin) return OS_E_BAD_VALUE;
-  for (;;) {
-    const uint32_t address = process.space.find_free(bytes, map_begin, map_end);
-    if (!address) return OS_E_NO_MEMORY;
-    const int result = process.space.map(address, bytes, Read | Write);
-    if (result == OS_E_EXISTS) continue;  // место успел занять другой поток
-    return result == OS_OK ? static_cast<int>(address) : result;
+// ---- Память по просьбе ----
+// Свободных страниц не хватило, но кто-то из программ, может быть, обещал отдать лишнее (OS_SYS_LEND): просим и пробуем снова, пока не
+// выйдет срок. Не дождались — ближайшие секунды никого не спрашиваем: иначе песня, которая берёт память сотней кусков, ждала бы сто раз.
+constexpr uint32_t lend_wait_ms = 1500, lend_step_ms = 20;
+constexpr int64_t lend_rest_us = 3000000;
+static int64_t lend_quiet_until;  // под замком
+
+static bool ask_lenders(const Process& process, uint32_t bytes) {
+  Guard guard(kernel);
+  if (esp_timer_get_time() < lend_quiet_until) return false;
+  const uint32_t arg[4] = {bytes};
+  bool asked = false;
+  uint32_t id = 0;
+  while (const Process* const one = program_after(id)) {
+    id = one->id;
+    if (one == &process || one->stopping || !one->lend_port) continue;
+    Port* const port = static_cast<Port*>(one->find(one->lend_port, Handle::Receive));
+    if (port && port_tell(port, one->lend_code, arg) != OS_E_STOPPED) asked = true;  // очередь полна — значит, просьба там уже есть
   }
+  return asked;
+}
+
+// take берёт память и отвечает, вышло ли.
+template <class Take> static int take_or_ask(Process& process, uint32_t bytes, Take take) {
+  int result = take();
+  if (result != OS_E_NO_MEMORY || process.space.over_limit(bytes) || !ask_lenders(process, bytes)) return result;
+  for (uint32_t waited = 0; waited < lend_wait_ms && !process.stopping; waited += lend_step_ms) {
+    sleep(lend_step_ms);
+    if ((result = take()) != OS_E_NO_MEMORY) return result;
+  }
+  Guard guard(kernel);
+  lend_quiet_until = esp_timer_get_time() + lend_rest_us;
+  return result;
+}
+
+static int lend(Process& process, int handle, uint32_t code) {
+  if (process.module->description.kind != OS_KIND_PROGRAM) return OS_E_DENIED;  // службы доли не касаются
+  if (code == OS_CODE_DISCONNECT) return OS_E_BAD_VALUE;
+  Guard guard(kernel);
+  if (!process.find(handle, Handle::Receive)) return OS_E_BAD_HANDLE;
+  process.lend_port = handle;
+  process.lend_code = code;
+  process.space.lend();
+  return OS_OK;
+}
+
+static int map_memory(Process& process, uint32_t bytes, uint32_t how) {
+  if (!bytes || bytes > map_end - map_begin) return OS_E_BAD_VALUE;
+  const auto take = [&process, bytes] {
+    for (;;) {
+      const uint32_t address = process.space.find_free(bytes, map_begin, map_end);
+      if (!address) return static_cast<int>(OS_E_NO_MEMORY);
+      const int result = process.space.map(address, bytes, Read | Write);
+      if (result == OS_E_EXISTS) continue;  // место успел занять другой поток
+      return result == OS_OK ? static_cast<int>(address) : result;
+    }
+  };
+  return how & OS_MAP_NOW ? take() : take_or_ask(process, bytes, take);
 }
 
 static int unmap_memory(Process& process, uint32_t address, uint32_t bytes) {
@@ -283,6 +332,8 @@ static int spawn(Process& process, uint32_t image, uint32_t size, uint32_t argum
   os_launch launch = {};
   if (launch_address && !read(process, launch_address, launch)) return OS_E_BAD_ADDRESS;
   if (launch_address && launch.size < sizeof launch) return OS_E_BAD_VALUE;
+  if (launch.flags & ~(OS_LAUNCH_URGENT | OS_LAUNCH_ALONE)) return OS_E_BAD_VALUE;
+  if (launch.flags && process.module->description.kind == OS_KIND_PROGRAM) return OS_E_DENIED;
   char granted[sizeof(Module::granted)] = {};
   const int good = read_grant(process, launch, granted);
   if (good != OS_OK) return good;
@@ -301,6 +352,7 @@ static int spawn(Process& process, uint32_t image, uint32_t size, uint32_t argum
     Guard guard(kernel);
     // По имени служба узнаёт клиента: settings отдаёт модулю wifi пароли сетей. Чужим именем программа назваться не может.
     if (name_is_taken(module->description.name)) status = OS_E_EXISTS;
+    else if (launch.flags & OS_LAUNCH_ALONE && needs_others(module->description, process.module)) status = OS_E_DENIED;
   }
   if (status == OS_OK) {
     kernel.lock();
@@ -316,7 +368,10 @@ static int spawn(Process& process, uint32_t image, uint32_t size, uint32_t argum
   }
   if (status == OS_OK) status = read_place(process, launch, module);
   Process* child = nullptr;
-  if (status == OS_OK) status = Process::start(module, file, user(process, arguments, arguments_size), &child);
+  // Места новой программе нет — просим его у тех, кто обещал отдать. Просим от имени запускающего: сама она ещё не существует.
+  if (status == OS_OK) {
+    status = take_or_ask(process, size, [&] { return Process::start(module, file, user(process, arguments, arguments_size), &child, launch.flags & OS_LAUNCH_URGENT); });
+  }
   if (status != OS_OK) {
     module_delete(module);
     return status;
@@ -482,8 +537,19 @@ static int module_info(Process& process, uint32_t index, uint32_t address) {
   return write(process, address, info) ? OS_OK : OS_E_BAD_ADDRESS;
 }
 
+static int load_info(Process& process, uint32_t index, uint32_t address) {
+  os_load row = {};
+  {
+    Guard guard(kernel);
+    if (!process.module->listed) return OS_E_DENIED;
+    const int status = processor_load(index, &row);
+    if (status != OS_OK) return status;
+  }
+  return write(process, address, row) ? OS_OK : OS_E_BAD_ADDRESS;
+}
+
 static int memory_info(Process& process, uint32_t address) {
-  const os_memory_info info = {page_size, pages.total(), pages.free(), heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+  const os_memory_info info = {page_size, pages.total(), process.space.left(), heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                                internal_free()};
   return write(process, address, info) ? OS_OK : OS_E_BAD_ADDRESS;
 }
@@ -526,9 +592,9 @@ void run_system_call(Thread& thread) {
       break;
     }
     case OS_SYS_SLEEP: result = sleep(a0); break;
-    case OS_SYS_MAP: result = map_memory(p, a0); break;
+    case OS_SYS_MAP: result = map_memory(p, a0, a1); break;
     case OS_SYS_UNMAP: result = unmap_memory(p, a0, a1); break;
-    case OS_SYS_THREAD: result = p.add_thread(a0, a1, a2, a3, a4); break;
+    case OS_SYS_THREAD: result = take_or_ask(p, a2, [&] { return p.add_thread(a0, a1, a2, a3, a4); }); break;
     case OS_SYS_THREAD_EXIT: ask_stop(c, Leave); result = OS_OK; break;
     case OS_SYS_WAIT_WORD: result = wait_word(p, a0, a1, a2); break;
     case OS_SYS_WAKE_WORD: result = wake_word(p, a0, a1); break;
@@ -558,6 +624,8 @@ void run_system_call(Thread& thread) {
     case OS_SYS_PLACE: result = place_of(p, a0, a1, a2); break;
     case OS_SYS_PROGRAM: result = program_info(p, a0, a1, a2, a3); break;
     case OS_SYS_TAKE: result = take_program(p, a0); break;
+    case OS_SYS_LOAD: result = load_info(p, a0, a1); break;
+    case OS_SYS_LEND: result = lend(p, a0, a1); break;
   }
   c.a(0) = result;
 }

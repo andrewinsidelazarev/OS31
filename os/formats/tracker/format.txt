@@ -1,0 +1,28 @@
+kind sound
+format it Impulse Tracker
+mime audio/x-it
+names it
+starts 49 4D 50 4D
+format xm FastTracker 2
+mime audio/x-xm
+names xm
+starts 45 78 74 65 6E 64 65 64 20 4D 6F 64 75 6C 65 3A 20
+format s3m Scream Tracker 3
+mime audio/x-s3m
+names s3m
+at 44 53 43 52 4D
+format mod MOD
+mime audio/x-mod
+names mod
+at 1080 4D 2E 4B 2E
+or
+at 1080 4D 21 4B 21
+or
+at 1080 4D 26 4B 21
+or
+at 1080 46 4C 54 34
+or
+at 1080 ?? 43 48 4E
+or
+at 1080 ?? ?? 43 48
+trust name

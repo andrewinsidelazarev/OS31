@@ -1,0 +1,11 @@
+[package]
+name = "run"
+version = "0.1.0"
+edition = "2024"
+description = "Исполнить файл JavaScript на ПК движком браузера"
+
+[dependencies]
+js = { path = "../../js" }
+
+[profile.release]
+debug = 1

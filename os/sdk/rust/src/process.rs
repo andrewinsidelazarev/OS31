@@ -55,6 +55,10 @@ pub struct Launch<'a> {
     pub rights: &'a str,
     /// Где лежит приложение: этот текст ядро хранит, но не читает (`abi/programs.h`). Назвать его может только служба.
     pub place: &'a str,
+    /// Её работу человек слышит, и опаздывать ей нельзя (`OS_LAUNCH_URGENT`). Поручиться так может только служба.
+    pub urgent: bool,
+    /// Она работает только на того, кто её запустил: чужие интерфейсы ей закрыты (`OS_LAUNCH_ALONE`).
+    pub alone: bool,
 }
 /// Отказ ядра и слово к нему: при `ABSENT` — какого интерфейса нет.
 pub type Refusal = (Error, String);
@@ -77,7 +81,7 @@ pub enum Exit {
 impl Process {
     /// Запустить программу из памяти. Нужно право `spawn`. `rights` — как в [`Launch`].
     pub fn spawn(image: &[u8], arguments: &[u8], rights: &str) -> Result<Process> {
-        Process::launch(image, &Launch { arguments, rights, place: "" }).map(|done| done.0).map_err(|refusal| refusal.0)
+        Process::launch(image, &Launch { arguments, rights, ..Launch::default() }).map(|done| done.0).map_err(|refusal| refusal.0)
     }
     /// То же, но с местом приложения. Возвращает и номер процесса, под которым её знает ядро.
     pub fn launch(image: &[u8], how: &Launch) -> core::result::Result<(Process, u32), Refusal> {
@@ -87,6 +91,7 @@ impl Process {
             rights_size: how.rights.len() as u32,
             place: how.place.as_ptr().cast(),
             place_size: how.place.len() as u32,
+            flags: if how.urgent { abi::OS_LAUNCH_URGENT } else { 0 } | if how.alone { abi::OS_LAUNCH_ALONE } else { 0 },
             ..Default::default()
         };
         let words = [image.as_ptr() as usize, image.len(), how.arguments.as_ptr() as usize, how.arguments.len(), ptr::from_mut(&mut order) as usize];
@@ -162,6 +167,18 @@ pub fn module(index: u32) -> Option<abi::os_module_info> {
     unsafe { ask(abi::OS_SYS_MODULE, [index as usize, ptr::from_mut(&mut info) as usize, 0, 0, 0]) }.ok().map(|_| info)
 }
 impl abi::os_module_info {
+    pub fn name(&self) -> &str {
+        word(&self.name)
+    }
+}
+
+/// Кто сколько времени занимал процессор, строка с этим номером; `None` — строки кончились. Первые две — простой и само ядро. Отвечают
+/// только модулям ОС.
+pub fn load(index: u32) -> Option<abi::os_load> {
+    let mut row = abi::os_load::default();
+    unsafe { ask(abi::OS_SYS_LOAD, [index as usize, ptr::from_mut(&mut row) as usize, 0, 0, 0]) }.ok().map(|_| row)
+}
+impl abi::os_load {
     pub fn name(&self) -> &str {
         word(&self.name)
     }

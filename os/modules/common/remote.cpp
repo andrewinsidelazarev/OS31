@@ -38,6 +38,13 @@ uint8_t Remote::write(uint8_t device, uint32_t sector, uint32_t count, const uin
   call.in = data; call.in_size = count * EVO_SECTOR;
   return run(call);
 }
+uint8_t Remote::store(uint8_t device, uint32_t sector, uint32_t count, const uint8_t* data, uint32_t session) {
+  os_call call = {};
+  call.code = EVO_STORE;
+  call.arg[0] = device; call.arg[1] = sector; call.arg[2] = count; call.arg[3] = session;
+  call.in = data; call.in_size = count * EVO_SECTOR;
+  return run(call);
+}
 
 Orders::State Remote::state() {
   os_call call = {};

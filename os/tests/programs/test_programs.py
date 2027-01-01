@@ -1,25 +1,29 @@
 """Служба programs: приложения с дисков. Под ней — настоящая служба files, а запущенную программу изображает проверка."""
 import ctypes as ct
 import hashlib
+import io
 import random
 import struct
 import sys
 import threading
 import time
 import unittest
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "files"), str(HERE.parent / "host")]
 
 from bench import ABI, CREATE, E, F, WRITE, App, FilesTest, Module, OsError, advance, host, images, text_time   # noqa: E402
-from fakes import Clock                                                                 # noqa: E402
+from fakes import Clock, Settings                                                                 # noqa: E402
+import winnet                                                                           # noqa: E402
 from images import File                                                                 # noqa: E402
 
 P = {name[9:]: value for name, value in ABI.items() if name.startswith("PROGRAMS_")}
 NOW = text_time((2026, 12, 23, 12, 0, 0))
 SLOW = ABI["BLOCK_FLAG_REMOVABLE"] | ABI["BLOCK_FLAG_SLOW"]
-CACHE = "/usb/SYSTEM/CACHE"
+CACHE = "/usb/SYSTEM31/CACHE"
 
 
 def program_file(name: str = "hello", needs=("files",), **more) -> bytes:
@@ -41,6 +45,10 @@ class Shell(host.Client):
         data = self.call(self.link, P[how], data=path.encode(), room=1000)[1]
         mark, version, size, memory, answer, name, rights, about, theme = struct.unpack("<32sIIII24s256s128s16s", data)
         return dict(mark=mark, version=version, size=size, memory=memory, answer=answer, name=text(name), rights=text(rights), about=text(about), theme=text(theme))
+
+    def passport(self, path: str, room: int = 12288) -> dict:
+        lines = self.call(self.link, P["PASSPORT"], data=path.encode(), room=room)[1].decode().splitlines()
+        return dict(line.split(" ", 1) for line in lines)
 
     def allow(self, path: str, mark: bytes) -> None:
         self.call(self.link, P["ALLOW"], data=mark + path.encode())
@@ -79,6 +87,15 @@ class Shell(host.Client):
 
     def forget(self, mark: bytes) -> None:
         self.call(self.link, P["FORGET"], data=mark)
+
+    def origin(self, path: str) -> dict:
+        lines = self.call(self.link, P["ORIGIN"], data=path.encode(), room=2048)[1].decode().splitlines()
+        return dict(line.split(" ", 1) for line in lines)
+
+    def check(self, path: str) -> tuple:
+        """Сверить с тем, что выложил автор: ответ и что служба об этом рассказала."""
+        ret, out = self.call(self.link, P["CHECK"], data=path.encode(), room=2048, timeout=20000)[:2]
+        return ret[0], dict(line.split(" ", 1) for line in out.decode().splitlines())
 
 
 class Running(App):
@@ -150,6 +167,41 @@ class ProgramsTest(FilesTest):
 
 
 class LaunchTest(ProgramsTest):
+    def test_simultaneous_video(self) -> None:
+        self.insert(images.make("fat32", {"Video.app": {"program.elf": File(program_file("video"))}}))
+        ready = threading.Barrier(2)
+        results = []
+
+        def launch(client):
+            ready.wait(timeout=10)
+            try:
+                results.append((0, client.start("/evo/Video.app")))
+            except OsError as error:
+                results.append((error.status, None))
+
+        workers = [threading.Thread(target=launch, args=(self.new_shell(),)) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(20)
+        running = self.shell.running()
+        self.assertEqual(len(running), 1)
+        self.assertCountEqual(results, [(0, running[0]["number"]), (E["EXISTS"], None)])
+
+    def test_one_video(self) -> None:
+        image = program_file("video")
+        self.insert(images.make("fat32", {name: {"program.elf": File(image)} for name in ("Video.app", "Copy.app")}))
+        path, copy = "/evo/Video.app", "/evo/Copy.app"
+        first = self.shell.start(path, b"/evo/a.avi")
+        self.assertEqual(self.answer(copy), ("EXISTS", first, ""))
+        self.assertEqual(self.answer(path), ("EXISTS", first, ""))
+        self.restart_service()
+        self.shell = self.new_shell()
+        self.assertEqual(self.answer(path), ("EXISTS", first, ""))
+        self.assertEqual([p["number"] for p in self.shell.running()], [first])
+        self.shell.kill(first)
+        self.assertNotEqual(self.shell.start(copy), first)
+
     def test_life(self) -> None:
         """Запустить, увидеть в списке, дождаться конца."""
         self.insert(images.make("fat32", {"GAMES": {"Hello.app": {"program.elf": File(program_file(version="1.2.3")), "res": {"a.txt": File(b"aaa")}}}, "secret": File(b"s")}))
@@ -254,6 +306,7 @@ class LaunchTest(ProgramsTest):
 
     def test_random_files(self) -> None:
         """Испорченный ELF служба не валит."""
+        self.clock.run()
         self.insert(images.make("fat16", {"A.app": {"program.elf": File(b"")}}))
         dice, good = random.Random(5), program_file(rights=("files", "net"), more="about text\nmemory 2M\n")
         for _ in range(250):
@@ -271,6 +324,26 @@ class LaunchTest(ProgramsTest):
             self.assertEqual(*seen)                                                     # быстрый взгляд видит то же, что и полный
         self.app.put("/evo/A.app/program.elf", good)
         self.assertEqual(self.shell.look("/evo/A.app")["rights"], "files net")
+
+    def test_passport(self) -> None:
+        """Паспорт: имена, теги, адреса. Лежит он в своём разделе файла, и что бы в нём ни было, запуску программы это не мешает."""
+        full = "title Терминал\ntitle.en Terminal\ntags терминал, консоль\ntags.en terminal, console\ngenre system\nlicense MIT\ndownload https://example.org/t.zip\ndate 2026-12-30\nbuild 1A2B3C4D\n"
+        wrong = "check evil.example\nname other\nversion 9.9.9\ntheme games\nabout чужое\nПлохой ключ\nname\ntitle Имя\u202e\x07 тут\n\nfuture yes\n"
+        files = {"Полный": program_file("term", more="theme tools\nabout Команды\n", passport=full), "Врёт": program_file("liar", passport=wrong), "Нет": program_file("plain"),
+                 "Буквы": program_file("broken", passport=b"title \xFF\xFE\n"), "Пусто": program_file("empty", passport=""), "Велик": program_file("big", passport="title " + "x" * 9000)}
+        self.insert(images.make("fat32", {f"{name}.app": {"program.elf": File(data)} for name, data in files.items()}))
+        about = self.shell.passport("/evo/Полный.app")
+        self.assertEqual(about, dict(name="term", version="1.2.3", theme="tools", about="Команды", title="Терминал", tags="терминал, консоль", genre="system", license="MIT",
+                                     download="https://example.org/t.zip", date="2026-12-30", build="1A2B3C4D", check="example.org") | {"title.en": "Terminal", "tags.en": "terminal, console"})
+        liar = self.shell.passport("/evo/Врёт.app")                                      # что сказано в описании, паспорт не меняет
+        self.assertNotIn("check", liar)                                                  # с чем сверять, решает служба, а не программа
+        self.assertEqual((liar["name"], liar["version"], liar["theme"], liar["about"], liar["title"], liar["future"]), ("liar", "1.2.3", "", "", "Имя   тут", "yes"))
+        for name, own in (("Нет", "plain"), ("Буквы", "broken"), ("Пусто", "empty"), ("Велик", "big")):
+            self.assertEqual(self.shell.passport(f"/evo/{name}.app"), dict(name=own, version="1.2.3", theme="", about=""))
+        for name in files:
+            self.assertTrue(self.shell.look(f"/evo/{name}.app")["name"])
+        self.refuse("NOT_FOUND", self.shell.passport, "/evo/Ничего.app")
+        self.refuse("TOO_BIG", self.shell.passport, "/evo/Полный.app", 20)
 
     def test_theme(self) -> None:
         """Тема — из списка ОС; описание можно узнать, не читая всей программы."""
@@ -340,6 +413,43 @@ class RightsTest(ProgramsTest):
         self.assertEqual((shell.look(self.path)["answer"], shell.allowed()), (P["ASKS"], []))
         self.assertEqual(len(shell.running()), 1)                                       # работающее это не снимает
 
+    def test_format_right(self) -> None:
+        """Форматировать может только встроенный CheckDisk. Даже копии с тем же описанием права не даём."""
+        rights = ("files", "files.write", "disk.format")
+        elf = program_file("checkdisk", rights=rights)
+        self.app.put(self.path + "/program.elf", elf)
+        self.assertEqual(self.shell.look(self.path)["answer"], P["NEVER"])
+        self.denied("NEVER", "disk.format", self.path)
+        own = "/sys/SYSTEM31/APPS/CheckDisk.app"
+        for folder in ("/sys/SYSTEM31", "/sys/SYSTEM31/APPS", own):
+            self.app.folder(folder)
+        self.app.put(own + "/program.elf", program_file("other", rights=rights))
+        self.denied("NEVER", "disk.format", own)
+        self.app.put(own + "/program.elf", elf)
+        self.assertEqual(self.shell.look(own)["answer"], 0)
+        self.shell.start(own)
+        self.assertEqual(self.last().rights, " ".join(rights))
+
+    def test_own_applications(self) -> None:
+        """Приложение самой ОС — из /sys/SYSTEM31/APPS — запускается без вопроса о правах: туда пишет только обновление ОС.
+        Ссылка оттуда на чужую программу доверия не даёт."""
+        disk = self.program()
+        for folder in ("/sys/SYSTEM31", "/sys/SYSTEM31/APPS", "/sys/SYSTEM31/APPS/Tool.app"):
+            disk.folder(folder)
+        disk.put("/sys/SYSTEM31/APPS/Tool.app/program.elf", self.elf)
+        own = "/sys/SYSTEM31/APPS/Tool.app"
+        self.assertEqual(self.shell.look(own)["answer"], 0)
+        self.shell.start(own)
+        self.assertEqual(self.last().rights, "files net")
+        self.assertEqual(self.last().data, "/sys/data/Tool")                            # не рядом: там обновление ОС убирает всё лишнее
+        self.assertEqual(self.shell.allowed(), [])                                      # разрешений при этом никто не записывал
+        self.refuse("EXISTS", self.shell.look, self.path)                                # программа с карты назвалась именем приложения ОС
+        self.refuse("EXISTS", self.shell.start, self.path)
+        self.app.put(self.path + "/program.elf", program_file("other", rights=("files", "net")))
+        disk.link("/sys/SYSTEM31/APPS/Other.app", self.path)                              # ссылка на программу с карты
+        self.assertEqual(self.shell.look("/sys/SYSTEM31/APPS/Other.app")["answer"], P["ASKS"])
+        self.denied("ASKS", "", "/sys/SYSTEM31/APPS/Other.app")
+
     def test_changed_program(self) -> None:
         """Разрешение дано программе, а не пути: другая на том же месте спросит снова."""
         about = self.shell.look(self.path)
@@ -370,7 +480,7 @@ class RightsTest(ProgramsTest):
         mark = self.shell.look(self.path)["mark"]
         nobody, half = self.new_shell(""), self.new_shell("programs")
         for step in (lambda: nobody.look(self.path), lambda: nobody.start(self.path), lambda: nobody.call(nobody.link, P["LIST"], 0), lambda: nobody.kill(1), lambda: nobody.wait(1),
-                     lambda: nobody.call(nobody.link, P["ALLOWED"], 0), lambda: half.allow(self.path, mark), lambda: half.forget(mark)):
+                     lambda: nobody.call(nobody.link, P["ALLOWED"], 0), lambda: half.allow(self.path, mark), lambda: half.forget(mark), lambda: half.check(self.path)):
             self.refuse("DENIED", step)
         self.assertEqual(half.look(self.path)["answer"], P["ASKS"])
         self.refuse("NO_OPERATION", lambda: self.shell.call(self.shell.link, 99))
@@ -403,6 +513,20 @@ class RightsTest(ProgramsTest):
         self.assertEqual(shell.allowed(), known)                                        # не записали — значит, и не разрешили
         self.assertEqual(self.answer(self.path)[:2], ("DENIED", P["ASKS"]))
 
+    def test_unread_list_is_not_empty(self) -> None:
+        """Список разрешений не прочёлся: это отказ, а не «никому ничего не разрешали». Прочтётся потом — всё на месте."""
+        mark = self.shell.look(self.path)["mark"]
+        self.shell.allow(self.path, mark)
+        before = self.program("", host.SERVICE).get("/sys/programs.txt")
+        self.restart_service()
+        shell = self.new_shell()
+        self.system.set(fail_reads=1000)
+        for step in (lambda: shell.call(shell.link, P["ALLOWED"], 0, room=1000), lambda: shell.allow(self.path, mark), lambda: shell.start(self.path)):
+            self.refuse("IO", step)
+        self.system.set(fail_reads=0)
+        self.assertEqual((shell.allowed(), self.program("", host.SERVICE).get("/sys/programs.txt")), ([(mark, "tool", "files net")], before))
+        shell.start(self.path)
+
     def test_no_second_reading(self) -> None:
         """Посмотрели, разрешили, запустили: с диска программа читается один раз. И не держится в памяти вечно."""
         body = bytes(300_000)
@@ -427,6 +551,245 @@ class RightsTest(ProgramsTest):
         self.app.put(self.path + "/program.elf", second)
         self.shell.start(self.path)
         self.assertEqual((len(first), self.last().image()), (len(second), second))
+
+
+def papers(build: str = "11111111", link: str = "https://site.example/tool.elf", **more) -> str:
+    """Паспорт программы: сборка и адрес, откуда её скачивают."""
+    rows = dict(build=build, download=link, repository="https://site.example/src", author="Автор") | more
+    return "".join(f"{key} {value}\n" for key, value in rows.items() if value)
+
+
+class Site:
+    """Сервер автора: что лежит по какому пути. Отвечает настоящим HTTP на этом же ПК."""
+
+    def __init__(self) -> None:
+        self.files, self.asked, site = {}, [], self
+
+        class Answer(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:                                                   # noqa: N802
+                site.asked.append(self.path)
+                status, lines, body = site.files.get(self.path, (404, {}, b"no"))
+                self.send_response(status)
+                for name, value in ({"Content-Length": len(body)} | lines).items():
+                    self.send_header(name, str(value))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_) -> None:
+                pass
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+
+    def put(self, path: str, body: bytes, status: int = 200, **lines) -> None:
+        self.files[path] = (status, lines, body)
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class OriginTest(ProgramsTest):
+    """Откуда программа: память ОС об адресе и сверка с тем, что выложил автор."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.elf = program_file("tool", passport=papers())
+        self.evo = self.insert(images.make("fat32", {"Tool.app": {"program.elf": File(self.elf)}}))
+        self.path = "/evo/Tool.app"
+
+    def put(self, data: bytes, path: str = "") -> None:
+        self.app.put((path or self.path) + "/program.elf", data)
+
+    def test_first_start(self) -> None:
+        """До первого запуска ОС о программе не знает ничего; запустили — помнит, и после сбоя тоже. Программы до её записей не дотянутся."""
+        self.refuse("NOT_FOUND", self.shell.origin, self.path)
+        self.assertEqual(self.shell.look(self.path)["answer"], 0)
+        self.refuse("NOT_FOUND", self.shell.origin, self.path)                            # посмотреть — ещё не запустить
+        self.shell.start(self.path)
+        known = dict(name="tool", version="1.2.3", build="11111111", download="https://site.example/tool.elf", repository="https://site.example/src", author="Автор")
+        self.assertEqual(self.shell.origin(self.path), known)
+        self.restart_service()
+        shell = self.new_shell()
+        self.assertEqual(shell.origin(self.path), known)
+        self.refuse("DENIED", self.program("files files.write").put, "/sys/origins.txt", b"")
+        self.refuse("DENIED", self.new_shell("").origin, self.path)
+
+    def test_other_address(self) -> None:
+        """То же имя, а адрес другой: решает человек. Согласился — ОС помнит новый."""
+        self.shell.start(self.path)
+        moved = program_file("tool", version="1.3.0", passport=papers("22222222", "https://evil.example/tool.elf"))
+        self.put(moved)
+        about = self.shell.look(self.path)
+        self.assertEqual(about["answer"], P["MOVED"])
+        self.denied("MOVED", "", self.path)
+        self.assertEqual(self.shell.origin(self.path)["download"], "https://site.example/tool.elf")   # отказ ничего не переписал
+        self.shell.allow(self.path, about["mark"])
+        self.assertEqual(self.shell.look(self.path)["answer"], 0)
+        self.shell.start(self.path)
+        self.assertEqual(self.shell.origin(self.path)["download"], "https://evil.example/tool.elf")
+        self.put(program_file("tool", version="1.4.0", passport=papers("33333333", "")))   # адрес пропал: сам он пропасть не может
+        self.assertEqual(self.shell.look(self.path)["answer"], P["MOVED"])
+
+    def test_new_version_has_new_address(self) -> None:
+        """В адресе обычно стоит номер версии. Место прежнее — вопроса нет; чужая папка того же сервера — вопрос. Сверяем по точному адресу."""
+        site = self.network()
+        link = "https://git.example/{}/tool/releases/download/v{}/Tool.elf".format
+
+        def put(build: int, address: str) -> int:
+            self.elf = program_file("tool", version=f"1.{build}.0", passport=papers(f"{build:08}", address))
+            self.put(self.elf)
+            return self.shell.look(self.path)["answer"]
+        for build in (1, 2):
+            self.assertEqual(put(build, link("author", build)), 0)
+            site.put(link("author", build).removeprefix("https://git.example"), self.elf)
+            self.assertEqual(self.shell.check(self.path)[0], P["CHECK_SAME"])            # 1.2 ещё не запускали, но место её — прежнее
+            self.shell.start(self.path)
+        self.assertEqual(put(3, link("other", 3)), P["MOVED"])
+        self.assertEqual(self.shell.check(self.path)[0], P["CHECK_OTHER"])                # сверили с тем, что помним: там 1.2
+        self.assertEqual(put(3, "https://GIT.example/author/new/Tool.elf"), 0)
+        self.shell.start(self.path)
+        for build, address, answer in ((4, "https://disk.example/get?id=1", P["MOVED"]), (5, "https://disk.example/get?id=2", P["MOVED"])):
+            self.assertEqual(put(build, address), answer)                                # в облаке папка у всех одна: важен весь адрес
+            self.shell.allow(self.path, self.shell.look(self.path)["mark"])
+
+    def test_altered_file(self) -> None:
+        """Версия и сборка прежние, а файл другой — вопрос. Новая сборка с тем же адресом — обычное обновление, и программа без сборки тоже."""
+        self.shell.start(self.path)
+        self.put(program_file("tool", body=b"virus", passport=papers()))
+        self.assertEqual(self.shell.look(self.path)["answer"], P["ALTERED"])
+        self.denied("ALTERED", "", self.path)
+        self.put(program_file("tool", body=b"new", passport=papers("22222222")))
+        self.shell.start(self.path)
+        self.assertEqual(self.shell.origin(self.path)["build"], "22222222")
+        self.put(program_file("tool", body=b"virus", passport=papers("")))                # номер сборки был и пропал, а версия та же
+        self.assertEqual(self.shell.look(self.path)["answer"], P["ALTERED"])
+        self.app.folder("/evo/Plain.app")
+        for body in (b"one", b"two"):
+            self.put(program_file("plain", body=body), "/evo/Plain.app")
+            self.shell.start("/evo/Plain.app")
+        self.app.folder("/evo/Late.app")                                                 # адреса не было, в новой версии появился
+        for link in ("", "https://site.example/late.elf"):
+            self.put(program_file("late", passport=papers("4444444" + str(len(link) % 10), link)), "/evo/Late.app")
+            self.shell.start("/evo/Late.app")
+
+    def test_question_with_rights(self) -> None:
+        """Один ответ человека решает и о правах, и об адресе. Программ самой ОС не спрашивают ни о чём."""
+        first, second = (program_file("tool", rights=("files",), passport=papers(build, link)) for build, link in (("1" * 8, "https://a.example/t"), ("2" * 8, "https://b.example/t")))
+        self.put(first)
+        self.shell.allow(self.path, self.shell.look(self.path)["mark"])
+        self.assertEqual(self.shell.origin(self.path)["download"], "https://a.example/t")
+        self.put(second)
+        about = self.shell.look(self.path)
+        self.assertEqual((about["answer"], about["rights"]), (P["MOVED"], "files"))
+        self.shell.allow(self.path, about["mark"])
+        self.shell.start(self.path)
+        disk = self.program()
+        for folder in ("/sys/SYSTEM31", "/sys/SYSTEM31/APPS", "/sys/SYSTEM31/APPS/Tool.app"):
+            disk.folder(folder)
+        disk.put("/sys/SYSTEM31/APPS/Tool.app/program.elf", first)
+        self.assertEqual(self.shell.look("/sys/SYSTEM31/APPS/Tool.app")["answer"], 0)
+
+    def test_full_disk(self) -> None:
+        """Записать не вышло: программа всё равно запускается, а прежняя запись цела."""
+        self.shell.start(self.path)
+        self.put(program_file("tool", version="1.3.0", passport=papers("22222222")))
+        self.system.set(fail_writes=1000)
+        self.shell.start(self.path)
+        self.system.set(fail_writes=0)
+        self.assertEqual(self.shell.origin(self.path)["build"], "11111111")
+        self.restart_service()
+        self.assertEqual(self.new_shell().origin(self.path)["build"], "11111111")
+
+    def network(self) -> Site:
+        site = Site()
+        self.addCleanup(site.stop)
+        for kind in (winnet.Net, winnet.Tls):
+            service = kind()
+            service.names = {name: site.server.server_port for name in ("site.example", "evil.example", "home.local", "git.example", "disk.example")}
+            self.addCleanup(service.stop)
+        return site
+
+    def test_check(self) -> None:
+        site = self.network()
+        site.put("/tool.elf", self.elf)
+        self.assertEqual(self.shell.check(self.path), (P["CHECK_SAME"], dict(host="site.example", version="1.2.3", build="11111111")))
+        site.put("/tool.elf", program_file("tool", version="1.3.0", passport=papers("22222222")))
+        self.assertEqual(self.shell.check(self.path), (P["CHECK_OTHER"], dict(host="site.example", version="1.3.0", build="22222222")))
+        site.put("/tool.elf", program_file("tool", body=b"clean", passport=papers()))
+        self.assertEqual(self.shell.check(self.path)[0], P["CHECK_DIFFERS"])
+        for body, status in ((b"<html>", 200), (program_file("other", passport=papers()), 200), (b"no", 404)):
+            site.put("/tool.elf", body, status)
+            self.assertEqual(self.shell.check(self.path)[0], P["CHECK_NOTHING"])
+        self.assertEqual(self.shell.check(self.path)[1]["status"], "404")
+
+    def test_check_with_archive(self) -> None:
+        """Приложение — папка, и выкладывают его архивом. Нужную программу находим среди остальных, сжатую и нет; картинки пропускаем."""
+        site = self.network()
+
+        def pack(tool: bytes, method: int = zipfile.ZIP_DEFLATED, name: str = "Tool.app/program.elf") -> bytes:
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w", method) as archive:
+                archive.writestr("README.txt", "Привет")
+                archive.writestr("Tool.app/res/map.bin", random.randbytes(200_000))
+                archive.writestr("Other.app/program.elf", program_file("other", passport=papers()))
+                archive.writestr(name, tool)
+            return out.getvalue()
+        self.elf = program_file("tool", body=bytes(range(256)) * 1000, passport=papers())
+        self.put(self.elf)
+        for body in (pack(self.elf), pack(self.elf, zipfile.ZIP_STORED), pack(self.elf, name="program.elf")):
+            site.put("/tool.elf", body)
+            self.assertEqual(self.shell.check(self.path)[0], P["CHECK_SAME"])
+        site.put("/tool.elf", pack(program_file("tool", body=b"clean", passport=papers())))
+        self.assertEqual(self.shell.check(self.path)[0], P["CHECK_DIFFERS"])
+        whole = pack(self.elf)
+        for body in (pack(self.elf, name="Tool.app/old.elf"), whole[:len(whole) // 2], b"PK\x03\x04", b"PK\x03\x04" + bytes(400)):
+            site.put("/tool.elf", body)
+            self.assertEqual(self.shell.check(self.path)[0], P["CHECK_NOTHING"])
+
+    def test_check_asks_the_old_address(self) -> None:
+        """Заражённая копия принесла свой адрес. Сверяем с тем, который ОС запомнила раньше, и подмена видна."""
+        site = self.network()
+        virus = program_file("tool", body=b"virus", passport=papers(link="https://evil.example/virus.elf"))
+        site.put("/tool.elf", self.elf)
+        site.put("/virus.elf", virus)
+        self.shell.start(self.path)
+        self.put(virus)
+        verdict, about = self.shell.check(self.path)
+        self.assertEqual((verdict, about["host"], site.asked), (P["CHECK_DIFFERS"], "site.example", ["/tool.elf"]))
+
+    def test_check_without_address(self) -> None:
+        """Нет адреса или он без защиты — сверять не с чем, и в сеть ОС не ходит. Своя домашняя сеть годится."""
+        site = self.network()
+        for link in ("", "http://site.example/tool.elf", "ftp://site.example/tool.elf", "tool.elf"):
+            self.put(program_file("tool", passport=papers(link=link)))
+            self.assertEqual(self.shell.check(self.path), (P["CHECK_NO_LINK"], {}))
+        self.assertEqual(site.asked, [])
+        home = program_file("tool", passport=papers(link="http://home.local/tool.elf"))
+        self.put(home)
+        site.put("/tool.elf", home)
+        self.assertEqual(self.shell.check(self.path)[0], P["CHECK_SAME"])
+        site.put("/tool.elf", b"", 302, Location="http://site.example/away.elf")          # увели с домашнего сервера на незащищённый
+        site.put("/away.elf", home)
+        self.assertEqual(self.shell.check(self.path)[0], P["CHECK_NOTHING"])
+
+    def test_check_does_not_hold_others(self) -> None:
+        """Сеть молчит — остальные программы запускаются как обычно."""
+        site = self.network()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        real = site.files
+        site.files = type("Slow", (dict,), {"get": lambda _, path, other=None: (gate.wait(20), real.get(path, other))[1]})()
+        real["/tool.elf"] = (200, {}, self.elf)
+        done = []
+        other = self.new_shell()
+        waiter = threading.Thread(target=lambda: done.append(other.check(self.path)[0]))
+        waiter.start()
+        self.until(lambda: site.asked)
+        self.shell.start(self.path)
+        self.assertEqual(done, [])
+        gate.set()
+        waiter.join(20)
+        self.assertEqual(done, [P["CHECK_SAME"]])
 
 
 class HoldTest(ProgramsTest):
@@ -602,7 +965,7 @@ class CacheTest(ProgramsTest):
         """Нет быстрого диска, диск не медленный, приложение маленькое, время файлов неизвестно — копии нет."""
         self.play()
         self.nothing()
-        self.assertNotIn("SYSTEM", self.app.list("/sys"))                               # flash платы — не место для кэша
+        self.assertNotIn("SYSTEM31", self.app.list("/sys"))                               # flash платы — не место для кэша
         self.usb()
         self.play("/evo/Small.app")
         self.nothing()
@@ -699,6 +1062,30 @@ class CacheTest(ProgramsTest):
         self.app.remove(f"{CACHE}/{name}/index")
         self.assertEqual(self.play().copy, "")
 
+    def test_forged_copy(self) -> None:
+        """Кэш лежит на обычном диске, и туда может писать кто угодно. Копию с чужой описью ОС не запустит, как бы хорошо её ни подделали."""
+        self.usb()
+        self.play()
+        name, = self.copied()
+        top = f"{CACHE}/{name}"
+        self.assertEqual(self.play().copy, f"{top}/app")
+        virus = program_file("game", body=random.Random(9).randbytes(200_000))
+        self.assertEqual(len(virus), len(self.elf))
+        when = self.app.stat(f"{top}/app/program.elf")[2]
+        self.app.put(f"{top}/app/program.elf", virus)
+        self.app.path("SET", f"{top}/app/program.elf", F["SET_TIME"], when)
+        index = self.app.get(f"{top}/index")
+        mark, other = (hashlib.sha256(data).hexdigest().encode() for data in (self.elf, virus))
+        self.assertIn(mark, index)
+        self.app.put(f"{top}/index", index.replace(mark, other))
+        app = self.play()
+        self.assertEqual((app.copy, app.image()), ("", self.elf))
+        self.until(lambda: self.ready() and self.app.get(f"{top}/app/program.elf") == self.elf, step=20)   # и копию служба сделает заново
+        self.until(lambda: self.play().copy == f"{top}/app", step=20)
+        self.restart_service()                                                          # свою копию служба узнаёт и после сбоя
+        self.shell = self.new_shell()
+        self.assertEqual(self.play().copy, f"{top}/app")
+
     def test_disk_with_copy_leaves(self) -> None:
         self.usb()
         self.play()
@@ -719,7 +1106,7 @@ class CacheTest(ProgramsTest):
             self.app.put(f"/evo/G{n}.app/program.elf", program_file("game", body=random.Random(n).randbytes(300_000)))
             self.app.put(f"/evo/G{n}.app/data", bytes(6_500_000), step=1 << 20)
         self.later()
-        self.app.folder("/usb/SYSTEM")
+        self.app.folder("/usb/SYSTEM31")
         self.app.folder(CACHE)
         self.app.folder(f"{CACHE}/foreign")
         self.app.put(f"{CACHE}/foreign/index", b"mine")
@@ -765,9 +1152,16 @@ class CacheTest(ProgramsTest):
         self.app.folder(f"{CACHE}/foreign")
         self.app.put(f"{CACHE}/foreign/index", b"mine")
         clean = lambda: self.shell.call(self.shell.link, P["CLEAN"])[0][0]              # noqa: E731
+        homes = lambda: self.shell.call(self.shell.link, P["CACHE"], 0, room=256)       # noqa: E731
+        (kbytes, count, *_), path = homes()
+        self.assertEqual((path.decode(), count), (CACHE, 2))                            # где кэш и сколько занимает: видно ещё до чистки
+        self.assertIn(kbytes, range(390 + 340, 480 + 430))
+        with self.assertRaises(OsError):
+            self.shell.call(self.shell.link, P["CACHE"], 1, room=256)                   # больше быстрых дисков нет
         held = self.shell.start("/evo/Game.app")
         app = self.last()
         self.assertIn(clean(), range(390, 480))                                         # КБ: столько весит Other.app
+        self.assertEqual(homes()[0][1], 1)
         self.assertEqual([name[:4] for name in self.ready()], ["game"])
         self.assertEqual(len(app.get("/app/res/map")), 150_000)
         self.shell.kill(held)
@@ -776,6 +1170,121 @@ class CacheTest(ProgramsTest):
         with self.assertRaises(OsError) as error:
             Shell("files", "stranger").call(self.shell.link, P["CLEAN"])
         self.assertLess(error.exception.status, 0)
+
+    def fast(self) -> dict:
+        """Где может лежать кэш: диск — (КБ, копий, признаки, сколько осталось перенести)."""
+        out = {}
+        while True:
+            try:
+                ret, path = self.shell.call(self.shell.link, P["CACHE"], len(out), room=300)
+            except OsError as error:
+                self.assertEqual(error.status, E["NOT_FOUND"])
+                return out
+            _, disk, *folder = path.decode().split("/")
+            self.assertEqual(folder, ["SYSTEM31", "CACHE"])
+            out[disk] = tuple(ret)
+
+    def on(self, disk: str) -> list[str]:
+        """Готовые копии на этом диске."""
+        try:
+            inside = {name: self.app.list(f"/{disk}/SYSTEM31/CACHE/{name}") for name in self.app.list(f"/{disk}/SYSTEM31/CACHE")}
+        except OsError:
+            return []
+        return sorted(name for name, files in inside.items() if "index" in files and "index.new" not in files and files["index"][1] > 40)
+
+    def move(self, disk: str, take: bool) -> None:
+        self.shell.call(self.shell.link, P["HOME"], int(take), data=disk.encode())
+
+    def two(self):
+        """Два быстрых диска, настройки и две копии: на первом по имени."""
+        settings = Settings()
+        self.addCleanup(settings.stop)
+        self.usb()
+        self.insert(images.make("fat32", {}), "card")
+        self.app.folder("/evo/Other.app")
+        self.app.put("/evo/Other.app/program.elf", program_file("other", body=random.Random(4).randbytes(200_000)))
+        self.app.put("/evo/Other.app/data", bytes(200_000))
+        self.later()
+        for number, name in enumerate(("Game", "Other"), 1):
+            self.assertEqual(self.play(f"/evo/{name}.app").copy, "")
+            self.until(lambda count=number: len(self.on("card")) == count, step=20)
+        self.assertEqual(self.on("usb"), [])                                            # кэш живёт на одном диске
+        return settings
+
+    def test_other_disk(self) -> None:
+        """Человек выбрал для кэша другой диск: копии переезжают или делаются заново, а с прежнего уходят."""
+        settings, home = self.two(), P["CACHE_HOME"]
+        self.assertEqual([(disk, about[1:]) for disk, about in self.fast().items()], [("card", (2, home, 0)), ("usb", (0, 0, 0))])
+        names, reads = self.on("card"), self.evo.counts()["reads"]
+        self.move("usb", True)
+        self.until(lambda: not settings.text("programs.cache.left"), step=20)
+        self.assertEqual((self.on("card"), self.on("usb"), settings.text("programs.cache")), ([], names, "usb"))
+        self.assertLess(self.evo.counts()["reads"] - reads, 20)                         # медленный диск ради этого не читали заново
+        self.same(f"{CACHE}/{names[0]}/app", "/evo/Game.app")
+        self.assertEqual({disk: about[1:] for disk, about in self.fast().items()}, {"card": (0, 0, 0), "usb": (2, home, 0)})
+        self.assertEqual(self.play().copy, f"{CACHE}/{names[0]}/app")                   # перенесённая копия годится
+        self.move("card", False)
+        self.until(lambda: not settings.text("programs.cache.left"), step=20)
+        self.assertEqual((self.on("card"), self.on("usb")), ([], []))
+        self.assertEqual(self.play().copy, "")
+        self.until(lambda: self.on("card") == names[:1], step=20)                       # и делается заново там, где велели
+        for wrong in ("evo", "sys", "nowhere", ""):
+            with self.assertRaises(OsError) as error:
+                self.move(wrong, True)
+            self.assertEqual(error.exception.status, E["NOT_FOUND"], wrong)
+        self.assertEqual(settings.text("programs.cache"), "card")
+
+    def test_other_disk_while_playing(self) -> None:
+        """Приложение работает с копии: переезд его не трогает, а прежняя копия уйдёт, когда станет не нужна."""
+        settings = self.two()
+        names = self.on("card")
+        held = self.shell.start("/evo/Game.app")
+        app = self.last()
+        self.assertEqual(app.copy, f"/card/SYSTEM31/CACHE/{names[0]}/app")
+        self.move("usb", True)
+        self.until(lambda: self.on("usb") == names and self.on("card") == names[:1], step=20)
+        self.assertEqual((len(app.get("/app/res/map")), settings.text("programs.cache.left")), (150_000, "card"))
+        self.shell.kill(held)
+        self.app.put("/evo/Other.app/data", bytes(210_000))                             # следующее дело кэша уберёт и её
+        self.later()
+        self.play("/evo/Other.app")
+        self.until(lambda: not settings.text("programs.cache.left"), step=20)
+        self.assertEqual(self.on("card"), [])
+
+    def test_chosen_disk_is_away(self) -> None:
+        """Выбранный диск вынули: кэш ждёт его и на другой сам не переезжает."""
+        settings, home, away = self.two(), P["CACHE_HOME"], P["CACHE_AWAY"]
+        names = self.on("card")
+        self.move("usb", True)
+        self.until(lambda: not settings.text("programs.cache.left"), step=20)
+        self.detach("usb")
+        self.assertEqual({disk: about[1:] for disk, about in self.fast().items()}, {"card": (0, 0, 0), "usb": (0, home | away, 0)})
+        self.assertEqual(self.play().copy, "")
+        for _ in range(20):
+            advance(200)
+            time.sleep(0.01)
+        self.assertEqual(self.on("card"), [])
+        self.move("card", True)                                                         # тогда человек выбирает тот, что есть
+        self.play()
+        self.until(lambda: self.on("card") == names[:1], step=20)
+        self.assertEqual(settings.text("programs.cache.left"), "usb")                   # вернётся — копии с него уйдут
+
+    def test_changed_mind(self) -> None:
+        """Диск сменили посреди копирования и тут же ещё раз: недоделанного не остаётся нигде, кэш — на последнем выбранном."""
+        settings = self.two()
+        self.app.put("/evo/Game.app/res/map", random.Random(5).randbytes(400_000))
+        self.later()
+        self.evo.set(delay_ms=3)
+        self.play()
+        self.until(lambda: len(self.app.list("/card/SYSTEM31/CACHE")) == 2 and len(self.on("card")) == 1, step=5)
+        self.move("usb", True)
+        self.move("card", True)
+        self.move("usb", False)
+        self.evo.set(delay_ms=0)
+        self.until(lambda: not settings.text("programs.cache.left"), step=20)
+        self.assertEqual((self.app.list("/card/SYSTEM31/CACHE"), settings.text("programs.cache"), self.fast()["usb"][3]), ({}, "usb", 0))
+        self.play()
+        self.until(lambda: len(self.on("usb")) == 1, step=20)
 
     def test_interrupted(self) -> None:
         """Копирование прервал сбой службы: недоделанное не годится и убирается."""

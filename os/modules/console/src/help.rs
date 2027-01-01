@@ -57,7 +57,7 @@ pub fn help(c: &mut Console, rest: &str) -> Result {
     for command in COMMANDS.iter().filter(|command| command.action.is_some() && !command.about.is_empty()) {
         say!(c, "{:<16}  {}\n", command.name, command.about);
     }
-    Ok(say!(c, "More about one of them: help wifi. Tab finishes a word for you, Up brings back\nthe previous command.\n"))
+    Ok(say!(c, "Try help wifi. Tab finishes a word. Up brings back the previous command.\n"))
 }
 /// Всё об одной команде. `false` — нет такой.
 fn about(c: &mut Console, word: &str) -> bool {

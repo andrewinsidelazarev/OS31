@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Адреса, XML и разбор HTML</title>
+<p>Ответы сверены с настоящим браузером; итог — в журнале.</p>
+<script>
+const link = text => { try { return new URL(text).href; } catch (e) { return e.name; } };
+const parse = (text, kind) => new DOMParser().parseFromString(text, kind);
+const cases = [
+    [() => new URL('../a/./b?q=я#x y', 'https://ex.org/d/e/f').href, 'https://ex.org/d/a/b?q=%D1%8F#x%20y'],
+    [() => new URL('//Пример.рф:443/%7Eа', 'https://ex.org').href, 'https://xn--e1afmkfd.xn--p1ai/%7E%D0%B0'],
+    [() => [...new URL('http://u:p@ex.org:80/a?x=1&x=2&y=%D1%8F+z').searchParams].join('|'), 'x,1|x,2|y,я z'],
+    [() => { const u = new URL('http://ex.org/a'); u.searchParams.append('q', 'я &'); u.hash = 'п'; u.port = '8080'; return u.href; }, 'http://ex.org:8080/a?q=%D1%8F+%26#%D0%BF'],
+    [() => new URLSearchParams([['a', '1'], ['b', 'я']]) + ' ' + new URLSearchParams({ z: ' +' }) + ' ' + new URLSearchParams('?k=v&k=w').getAll('k'), 'a=1&b=%D1%8F z=+%2B v,w'],
+    [() => ['http://', '/x', 'http://ex.org:99999/'].map(link).join(), 'TypeError,TypeError,TypeError'],
+    [() => ['javascript:alert(1)', 'data:text/plain,x y', 'mailto:a@b.c', 'HTTP://EX.org/%zz'].map(link).join(' '), 'javascript:alert(1) data:text/plain,x y mailto:a@b.c http://ex.org/%zz'],
+    [() => new URL('http://0x7f.1/').host + ' ' + new URL('http://[2001:DB8:0:0::1]/').host + ' ' + new URL('?z', 'http://ex.org/a/b?c').href, '127.0.0.1 [2001:db8::1] http://ex.org/a/b?z'],
+    [() => { const d = parse('<a x="1"><b>т&amp;</b><c/><![CDATA[<z>]]></a>', 'text/xml').documentElement; return [d.nodeName, d.querySelector('b').textContent, d.childNodes.length, d.lastChild.data].join(); }, 'a,т&,3,<z>'],
+    [() => new XMLSerializer().serializeToString(parse('<r xmlns:q="u:q"><q:i k="&lt;&quot;"/>т</r>', 'text/xml')), '<r xmlns:q="u:q"><q:i k="&lt;&quot;"/>т</r>'],
+    [() => parse('<!DOCTYPE html><p>a<p>b<table><td>c', 'text/html').body.innerHTML, '<p>a</p><p>b</p><table><tbody><tr><td>c</td></tr></tbody></table>'],
+    [() => { const e = document.createElement('div'); e.innerHTML = '<b>a<i>b</b>c</i><br/>&nbsp;&copy;&notit;'; return e.innerHTML; }, '<b>a<i>b</i></b><i>c</i><br>&nbsp;©¬it;'],
+    [() => { const e = document.createElement('i'); e.title = '<a> & "b"'; return e.outerHTML; }, '<i title="&lt;a&gt; &amp; &quot;b&quot;"></i>'],
+    [() => ['http://1.2.3/', 'http://256/', 'http://1.2.3.4.5/', 'http://1.2.3.256/', 'http://a.0x1/', 'http://127.0.0.1./', 'http://010.0.0.1/', 'http://a.1b/', 'http://[::ffff:1.2.3.4]/', 'http://[1::2::3]/', 'http://[::1/'].map(link).join(' '), 'http://1.2.0.3/ http://0.0.1.0/ TypeError TypeError TypeError http://127.0.0.1/ http://8.0.0.1/ http://a.1b/ http://[::ffff:102:304]/ TypeError TypeError'],
+    [() => { const e = document.createElement('template'); e.innerHTML = '<tr><td>x</tr>'; return e.innerHTML + e.content.childNodes.length; }, '<tr><td>x</td></tr>1'],
+];
+let bad = 0;
+for (const [run, want] of cases) {
+    let got;
+    try { got = String(run()); } catch (e) { got = String(e); }
+    if (got !== want) { ++bad; console.log(`${run}\n    ${got}\n    want ${want}`); }
+}
+console.log(bad ? `text: ${bad} wrong` : `text: all ${cases.length} right`);
+</script>

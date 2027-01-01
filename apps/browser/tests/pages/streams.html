@@ -1,0 +1,33 @@
+<!DOCTYPE html><meta charset=utf-8><title>streams</title><script>
+const lines = [], say = (name, value) => lines.push(name + ': ' + (typeof value === 'string' ? value : JSON.stringify(value)));
+ReadableStream.from ??= list => { const walk = list[Symbol.iterator](); return new ReadableStream({ pull(c) { const { value, done } = walk.next(); if (done) c.close(); else c.enqueue(value); } }); };
+const all = async stream => { const list = []; for await (const one of stream) list.push(one); return list; };
+(async () => {
+  say('plain', await all(new ReadableStream({ start(c) { c.enqueue(1); c.enqueue(2); c.close(); } })));
+  let count = 0; say('pull', await all(new ReadableStream({ pull(c) { if (count++ < 3) c.enqueue(count); else c.close(); } })));
+  say('text', (await all(new ReadableStream({ start(c) { c.enqueue('при'); c.enqueue('вет'); c.close(); } }).pipeThrough(new TextEncoderStream()))).map(x => x.length));
+  const bytes = new TextEncoder().encode('привет'); say('split', (await all(new ReadableStream({ start(c) { for (const b of bytes) c.enqueue(new Uint8Array([b])); c.close(); } }).pipeThrough(new TextDecoderStream()))).join('|'));
+  const upper = new TransformStream({ transform(v, c) { c.enqueue(v.toUpperCase()); }, flush(c) { c.enqueue('END'); } }); say('through', await all(ReadableStream.from(['a', 'b']).pipeThrough(upper)));
+  const got = []; await ReadableStream.from([1, 2, 3]).pipeTo(new WritableStream({ async write(v) { await null; got.push(v); }, close() { got.push('closed'); } })); say('pipeTo', got);
+  const [a, b] = ReadableStream.from([1, 2]).tee(); say('tee', [await all(a), await all(b)]);
+  const bad = new ReadableStream({ start(c) { c.enqueue(1); c.error(new Error('broken')); } }); say('error', await all(bad).catch(e => e.message));
+  const locked = new ReadableStream(); locked.getReader(); say('locked', [locked.locked, (() => { try { locked.getReader(); } catch (e) { return e.name; } })()]);
+  const reader = new ReadableStream({ start(c) { setTimeout(() => { c.enqueue('late'); c.close(); }, 5); } }).getReader(); say('late', [await reader.read(), await reader.read()]); await reader.closed; say('closed', 'yes');
+  const writer = new WritableStream({ write() { throw new Error('full'); } }).getWriter(); say('write', await writer.write(1).catch(e => e.message)); say('write again', await writer.write(1).catch(e => e.message));
+  say('response', await new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"a":')); c.enqueue(new TextEncoder().encode('1}')); c.close(); } })).json());
+  const answer = new Response('body'); await answer.text(); say('used', await answer.text().catch(e => e.name)); say('body', (await all(new Response('xyz').body)).map(x => x.length));
+  // Границы куска страницы
+  document.body.innerHTML = '<div id=d><p>one <b>two</b> three</p><p>four</p><i>five</i></div>'; const [p, q] = d.children, r = document.createRange();
+  r.setStart(p.firstChild, 2); r.setEnd(q.firstChild, 2); say('range', [r.toString(), r.commonAncestorContainer.id, r.collapsed]);
+  const copy = document.createElement('div'); copy.append(r.cloneContents()); say('clone', copy.innerHTML);
+  say('points', [r.comparePoint(p.firstChild, 1), r.comparePoint(q.firstChild, 1), r.comparePoint(q.firstChild, 3), r.isPointInRange(p, 1), r.intersectsNode(q), r.intersectsNode(d.children[2])]);
+  const s = document.createRange(); s.selectNodeContents(q); say('compare', [0, 1, 2, 3].map(how => r.compareBoundaryPoints(how, s))); say('constants', [Range.START_TO_END, r.END_TO_START]);
+  const out = document.createElement('div'); out.append(r.extractContents()); say('extract', out.innerHTML + ' ' + d.innerHTML); say('after', [r.startContainer.id, r.startOffset, r.collapsed]);
+  r.selectNodeContents(d.children[0]); r.surroundContents(document.createElement('u')); say('surround', d.innerHTML); r.setStart(d, 1); r.collapse(true); r.insertNode(document.createElement('hr')); say('insert', d.innerHTML);
+  try { r.setStart(d, 99); } catch (e) { say('too far', e.name); }
+  const sel = getSelection(); sel.setBaseAndExtent(d.lastChild.firstChild, 3, d.lastChild.firstChild, 1); say('selection', [sel.toString(), sel.type, sel.rangeCount, sel.containsNode(d.firstChild)]); sel.collapseToStart(); say('to start', [sel.type, sel.anchorOffset]);
+  const m = new DOMMatrix('translate(10px, 5px) scale(2)'); say('matrix', [m.e, m.f, m.a, m.toString(), m.inverse().e, m.translate(1, 1).e, m.multiply(new DOMMatrix([1, 0, 0, 1, 3, 0])).e, new WebKitCSSMatrix('none').isIdentity]); const pt = new DOMPoint(1, 2).matrixTransform(m); say('point', [pt.x, pt.y, pt.w]);
+  performance.mark('a', { startTime: 5 }); const me = performance.measure('m', { start: 'a', end: 9 }); say('measure', [me.duration, me instanceof PerformanceEntry, me.name, performance.getEntriesByType('mark').length, performance.getEntriesByType('navigation')[0].type, 'intersectionRatio' in IntersectionObserverEntry.prototype, document instanceof HTMLDocument]);
+  console.log(lines.join('\n')); window.end = lines.join('\n');
+})().catch(e => { console.log(lines.join('\n') + '\nFAILED ' + e.stack); window.end = lines.join('\n') + '\nFAILED ' + e.stack; });
+</script>

@@ -1,0 +1,897 @@
+/* Музыка в OS31. Подключить после cmd_theme.h. Размеры внутри SCREEN_OPEN.
+ * Общие краски индексировать темой. Пары DARK / LIGHT даны в AARRGGBB. */
+#ifndef OS_MUSIC_H
+#define OS_MUSIC_H
+
+#define OS_MUSIC_W_100 1120
+#define OS_MUSIC_H_100 600
+#define OS_MUSIC_W_95 1056
+#define OS_MUSIC_H_95 564
+#define OS_MUSIC_W_90 992
+#define OS_MUSIC_H_90 528
+#define OS_MUSIC_FRAME_W 16
+#define OS_MUSIC_FRAME_H 40
+#define OS_MUSIC_MIN_W 520
+#define OS_MUSIC_MIN_H 460
+#define OS_MUSIC_SPLIT_W 960
+#define OS_MUSIC_SIDE_BASE 120
+#define OS_MUSIC_SIDE_DIV 4
+#define OS_MUSIC_SIDE_MAX 424
+#define OS_MUSIC_STAGE_MAX 864
+#define OS_MUSIC_TIGHT_W 600
+
+/* Буквы и общие элементы «Просмотра» и «Настроек». */
+#define OS_MUSIC_TITLE 24
+#define OS_MUSIC_LABEL 18
+#define OS_MUSIC_BODY 16
+#define OS_MUSIC_KEY_FONT 14
+#define OS_MUSIC_LINE_24 30
+#define OS_MUSIC_LINE_18 22
+#define OS_MUSIC_LINE_16 20
+#define OS_MUSIC_LINE_14 18
+#define OS_MUSIC_RULE 1
+#define OS_MUSIC_PAD 16
+#define OS_MUSIC_GAP 10
+#define OS_MUSIC_CELL 44
+#define OS_MUSIC_BUTTON_H 40
+#define OS_MUSIC_BUTTON_R 9
+#define OS_MUSIC_ICON 22
+#define OS_MUSIC_ICON_GAP 8
+#define OS_MUSIC_MARK_W 24
+#define OS_MUSIC_MARK_H 2
+#define OS_MUSIC_MARK_BOTTOM 2
+#define OS_MUSIC_FOCUS_OUT 4
+#define OS_MUSIC_FOCUS_LINE 2
+#define OS_MUSIC_HOVER_INSET 3
+#define OS_MUSIC_SHADOW_DY 8
+#define OS_MUSIC_SHADOW_BLUR 60
+#define OS_MUSIC_SHADOW_ALPHA 0x90
+#define OS_MUSIC_FIELD_H 44
+#define OS_MUSIC_FIELD_R 9
+#define OS_MUSIC_FIELD_PAD 12
+#define OS_MUSIC_SEARCH_ICON 20
+#define OS_MUSIC_SEARCH_CX 21
+#define OS_MUSIC_SEARCH_TEXT 40
+#define OS_MUSIC_CARET_W 2
+#define OS_MUSIC_CARET_H 22
+#define OS_MUSIC_TAB_H 40
+#define OS_MUSIC_TAB_R 10
+#define OS_MUSIC_TAB_INSET 3
+#define OS_MUSIC_TAB_GAP 2
+#define OS_MUSIC_TAB_INNER_R 8
+#define OS_MUSIC_FOOT_H 44
+#define OS_MUSIC_KEY_H 24
+#define OS_MUSIC_KEY_R 6
+#define OS_MUSIC_KEY_PAD 7
+#define OS_MUSIC_KEY_LABEL 8
+#define OS_MUSIC_KEY_GAP 18
+#define OS_MUSIC_HELP_W 144
+#define OS_MUSIC_HELP_POP_W 560
+#define OS_MUSIC_HELP_STEP 40
+#define OS_MUSIC_POPUP_INSET 8
+
+/* Высота сцены D = H - FOOT_H - BAR_H. Начало и ширину блока песни
+ * считать до боковой панели. Обложка готового размера с чётной стороной. */
+#define OS_MUSIC_BAR_H 68
+#define OS_MUSIC_STAGE_PAD 32
+#define OS_MUSIC_STAGE_PAD_SMALL 20
+#define OS_MUSIC_COVER_GAP 28
+#define OS_MUSIC_COVER_GAP_SMALL 20
+#define OS_MUSIC_DECK_REF 488
+#define OS_MUSIC_DECK_SHORT 400
+#define OS_MUSIC_GLOW_RX 410
+#define OS_MUSIC_GLOW_RY 315
+#define OS_MUSIC_COVER_MAX 272
+#define OS_MUSIC_COVER_MIN 192
+#define OS_MUSIC_META_MIN 192
+#define OS_MUSIC_META_W 300
+#define OS_MUSIC_META_W_SMALL 268
+#define OS_MUSIC_COVER_R 8
+#define OS_MUSIC_COVER_EDGE 3
+#define OS_MUSIC_TRANSPORT_H 136
+#define OS_MUSIC_DISC_PERCENT 41
+#define OS_MUSIC_RINGS 12
+#define OS_MUSIC_RING_DIV 54
+#define OS_MUSIC_STATE_CY 12
+#define OS_MUSIC_STATE_ICON 20
+#define OS_MUSIC_STATE_GAP 8
+#define OS_MUSIC_NAME_CY 46
+#define OS_MUSIC_ARTIST_CY 76
+#define OS_MUSIC_ALBUM_CY 100
+#define OS_MUSIC_FORMAT_CY 134
+#define OS_MUSIC_NAME_CY_SMALL 39
+#define OS_MUSIC_ARTIST_CY_SMALL 63
+#define OS_MUSIC_ALBUM_CY_SMALL 84
+#define OS_MUSIC_FORMAT_CY_SMALL 109
+#define OS_MUSIC_META_SHORT_H 230
+#define OS_MUSIC_PART_W 34
+#define OS_MUSIC_PART_H 32
+#define OS_MUSIC_PART_R 8
+#define OS_MUSIC_PART_ICON 18
+#define OS_MUSIC_NOTICE_H 54
+#define OS_MUSIC_NOTICE_R 9
+#define OS_MUSIC_STRIPE 3
+
+/* Неподвижная подпись над единственным местом обновления 25 Гц. */
+#define OS_MUSIC_METER_H 52
+#define OS_MUSIC_METER_H_SMALL 40
+#define OS_MUSIC_METER_LABEL_DY 16
+#define OS_MUSIC_BANDS 32
+#define OS_MUSIC_BANDS_MAX 64
+#define OS_MUSIC_CHANNELS_MIN 3
+#define OS_MUSIC_CHANNELS_MAX 32
+#define OS_MUSIC_BAND_GAP 3
+#define OS_MUSIC_CHANNEL_GAP 6
+#define OS_MUSIC_PEAK_H 2
+#define OS_MUSIC_FRAME_MS 40
+#define OS_MUSIC_PEAK_MS 240
+#define OS_MUSIC_ATTACK 1800
+#define OS_MUSIC_RELEASE 380
+#define OS_MUSIC_PEAK_RELEASE 220
+#define OS_MUSIC_MAX_DT 250
+
+/* Транспорт. Центр кнопок от нижней границы D, сдвиги по X от середины. */
+#define OS_MUSIC_CONTROL_BOTTOM 52
+#define OS_MUSIC_CONTROL_BOTTOM_SMALL 42
+#define OS_MUSIC_SKIP_DX 64
+#define OS_MUSIC_MODE_DX 130
+#define OS_MUSIC_PLAY_W 64
+#define OS_MUSIC_PLAY_H 48
+#define OS_MUSIC_PLAY_R 12
+#define OS_MUSIC_NAV_ICON 24
+#define OS_MUSIC_PLAY_ICON 28
+#define OS_MUSIC_TRACK 6
+#define OS_MUSIC_GRIP 18
+#define OS_MUSIC_PRESS_DOT 8
+#define OS_MUSIC_HIT_H 36
+#define OS_MUSIC_TIME_DY 26
+#define OS_MUSIC_VOL_W 160
+#define OS_MUSIC_VOL_MIN 96
+#define OS_MUSIC_PERCENT_W 48
+/* D+34. На выходе ОС, в том числе без песни, LEVEL имеет CELL × BUTTON_H.
+ * При фактическом воспроизведении картой Evo убрать LEVEL, его зону и подсказку,
+ * игнорировать N. Выбранные заранее карты на раскладку не влияют.
+ * Остаток для выхода и громкости равен P−260 у ОС и P−208 у Evo.
+ * Выход min(ROUTE_W, остаток−VOL_MIN), ползунок min(VOL_W, остаток−выход).
+ * В обоих случаях SOUND_GAP перед ползунком сохраняется. Тесную подпись карты
+ * сократить сначала на « · Evo». При месте для текста меньше ROUTE_TEXT_MIN оставить знак и стрелку. */
+#define OS_MUSIC_ROUTE_TEXT_MIN 48
+/* Звук X=P−176−V−SOUND_GAP. LEVEL X=(PAD+W+X_звука−CELL)/2 вниз.
+ * Без списка ставить LEVEL по центру P, если до обеих кнопок остаётся хотя бы LEVEL_GAP.
+ * У SOUND сместить PATH по X на SOUND_DX, MUTE без смещения.
+ * У всех пяти режимов BOX 44×40 R9, PATH 22 по центру без MARK и тени.
+ * ON, HOT_ON, DOWN_ON сплошные. У остальных борт 1 EDGE (HOT и DOWN — FOCUS,
+ * OFF — OFF_EDGE). Активный знак ON_INK, недоступный OFF_INK, иначе INK. */
+#define OS_MUSIC_SOUND_GAP 8
+#define OS_MUSIC_LEVEL_GAP 20
+#define OS_MUSIC_MODE_R 9
+#define OS_MUSIC_MODE_BORDER 1
+#define OS_MUSIC_SOUND_DX -1
+#define OS_MUSIC_MODE_BASE_DARK 0xFF30384E
+#define OS_MUSIC_MODE_BASE_LIGHT 0xFFF9FAFF
+#define OS_MUSIC_MODE_EDGE_DARK 0xFF505B75
+#define OS_MUSIC_MODE_EDGE_LIGHT 0xFFA9B9D0
+#define OS_MUSIC_MODE_INK_DARK 0xFFF3F5FF
+#define OS_MUSIC_MODE_INK_LIGHT 0xFF181E34
+#define OS_MUSIC_MODE_ON_DARK 0xFFB5ACFF
+#define OS_MUSIC_MODE_ON_LIGHT 0xFF5544C5
+#define OS_MUSIC_MODE_ON_INK_DARK 0xFF191735
+#define OS_MUSIC_MODE_ON_INK_LIGHT 0xFFFFFFFF
+#define OS_MUSIC_MODE_HOT_DARK 0xFF424C67
+#define OS_MUSIC_MODE_HOT_LIGHT 0xFFFFFFFF
+#define OS_MUSIC_MODE_HOT_ON_DARK 0xFFCEC8FF
+#define OS_MUSIC_MODE_HOT_ON_LIGHT 0xFF6756D9
+#define OS_MUSIC_MODE_DOWN_DARK 0xFF252B40
+#define OS_MUSIC_MODE_DOWN_LIGHT 0xFFD6DCF0
+#define OS_MUSIC_MODE_DOWN_ON_DARK 0xFF9A90EB
+#define OS_MUSIC_MODE_DOWN_ON_LIGHT 0xFF4334AA
+#define OS_MUSIC_MODE_OFF_DARK 0xFF282E40
+#define OS_MUSIC_MODE_OFF_LIGHT 0xFFE9EFF7
+#define OS_MUSIC_MODE_OFF_EDGE_DARK 0xFF3A435A
+#define OS_MUSIC_MODE_OFF_EDGE_LIGHT 0xFFC0CCDF
+#define OS_MUSIC_MODE_OFF_INK_DARK 0xFF78859F
+#define OS_MUSIC_MODE_OFF_INK_LIGHT 0xFF6E7C96
+#define OS_MUSIC_ROUTE_W 276
+#define OS_MUSIC_ROUTE_PAD 12
+#define OS_MUSIC_ARROW 18
+
+/* Обе темы. Смещения только для рисунка внутри прежней ячейки.
+ * KEY_LR_DY прибавить к cy надписи «← →» на клавише.
+ * NUMBER_DY прибавить к cy номера и времени строки очереди и процентов громкости.
+ * DROPDOWN_DX прибавить к X стрелки в «Куда играть» и выборе раздела библиотеки. */
+#define OS_MUSIC_KEY_LR_DY -2
+#define OS_MUSIC_NUMBER_DY 1
+#define OS_MUSIC_DROPDOWN_DX 2
+
+/* Обе темы. Сначала центрировать пару «значок + слово» по ширине кнопки.
+ * Сдвиг обоих элементов по X равен −floor(пустое место слева в клетке / 2).
+ * По порядку «Играть всё», «Библиотека», «Очистить», «Перемешать», «Всё в очередь».
+ * К отдельным значкам, фону кнопки, фокусу и области нажатия сдвиг не применять. */
+#define OS_MUSIC_PAIR_PLAY_DX -2
+#define OS_MUSIC_PAIR_LIST_DX -1
+#define OS_MUSIC_PAIR_TRASH_DX -1
+#define OS_MUSIC_PAIR_SHUFFLE_DX 0
+#define OS_MUSIC_PAIR_PLUS_DX -2
+
+/* Плита «Сеть», строки «Папки Windows» и FTP. К cy прибавить смещение
+ * для значка и переключателя в обеих темах. Обе надписи остаются на месте. */
+#define OS_MUSIC_NETWORK_CONTROL_DY 2
+
+/* Список, библиотека и действия над строками. */
+#define OS_MUSIC_TABS_H 64
+#define OS_MUSIC_SEARCH_H 54
+#define OS_MUSIC_FILTER_H 54
+#define OS_MUSIC_FILTER_W 160
+#define OS_MUSIC_LIST_BAR_H 60
+#define OS_MUSIC_ROW_STEP 52
+#define OS_MUSIC_ROW_H 48
+#define OS_MUSIC_ROW_R 9
+#define OS_MUSIC_ROW_DY 10
+#define OS_MUSIC_ROW_PAD 16
+#define OS_MUSIC_ROW_RIGHT 16
+#define OS_MUSIC_ROW_ICON 20
+#define OS_MUSIC_ROW_CX 24
+#define OS_MUSIC_ROW_TEXT 48
+#define OS_MUSIC_ROW_END 16
+#define OS_MUSIC_THUMB 38
+#define OS_MUSIC_THUMB_R 5
+/* Отступ крайних кнопок равен отступу миниатюры ROW_CX - THUMB/2. */
+#define OS_MUSIC_LIB_CELL 36
+#define OS_MUSIC_LIB_ICON 18
+#define OS_MUSIC_LIB_TEXT 58
+/* От правого края панели до левого края полосы. SCROLL_HIT занимает всё поле. */
+#define OS_MUSIC_SCROLL_RIGHT 10
+#define OS_MUSIC_SCROLL_W 4
+#define OS_MUSIC_SCROLL_GRAB_W 8
+#define OS_MUSIC_SCROLL_MIN_H 28
+#define OS_MUSIC_SCROLL_HIT 16
+#define OS_MUSIC_SCROLL_GAP 10
+#define OS_MUSIC_INSERT_H 2
+/* Выходы и разделы рисует общий список оболочки. */
+#define OS_MUSIC_TIP_GAP 6
+#define OS_MUSIC_EVO_WAIT_MS 10000
+
+/* Основная панель S3 и самостоятельный светлый вариант. Мягкое свечение
+ * и точки пластинки считать один раз. Для FILL и TEXT брать младшие 24 бита. */
+#define OS_MUSIC_PAINT(name, theme) ((theme) == CMD_THEME_LIGHT ? OS_MUSIC_##name##_LIGHT : OS_MUSIC_##name##_DARK)
+#define OS_MUSIC_STAGE_DARK 0xFF0A1019
+#define OS_MUSIC_GLOW_DARK 0xFF0F1F2A
+#define OS_MUSIC_INK_DARK 0xFFE9F1F3
+#define OS_MUSIC_CAPTION_DARK 0xFF92A8B5
+#define OS_MUSIC_SIGNAL_DARK 0xFF5CE2C6
+#define OS_MUSIC_WAIT_DARK 0xFFFFC465
+#define OS_MUSIC_ERROR_DARK 0xFFFF7875
+#define OS_MUSIC_METER_DARK 0xFF338F8A
+#define OS_MUSIC_GROOVE_DARK 0xFF305365
+#define OS_MUSIC_DISC_DARK 0xFF172F40
+#define OS_MUSIC_SLEEVE_DARK 0xFF102230
+#define OS_MUSIC_RIM_DARK 0xFF050C13
+#define OS_MUSIC_WAIT_BG_DARK 0xFF30291F
+#define OS_MUSIC_ERROR_BG_DARK 0xFF301D23
+#define OS_MUSIC_STAGE_LIGHT 0xFFF4F7FE
+#define OS_MUSIC_GLOW_LIGHT 0xFFACCFDA
+#define OS_MUSIC_INK_LIGHT 0xFF181E34
+#define OS_MUSIC_CAPTION_LIGHT 0xFF54647C
+#define OS_MUSIC_SIGNAL_LIGHT 0xFF007964
+#define OS_MUSIC_WAIT_LIGHT 0xFFAC6007
+#define OS_MUSIC_ERROR_LIGHT 0xFFB73047
+#define OS_MUSIC_METER_LIGHT 0xFF249C90
+#define OS_MUSIC_GROOVE_LIGHT 0xFFA0C2CC
+#define OS_MUSIC_DISC_LIGHT 0xFFD4E6EB
+#define OS_MUSIC_SLEEVE_LIGHT 0xFFE9F1F5
+#define OS_MUSIC_RIM_LIGHT 0xFFD7DCE9
+#define OS_MUSIC_WAIT_BG_LIGHT 0xFFFFF4DD
+#define OS_MUSIC_ERROR_BG_LIGHT 0xFFFFEBEF
+
+/* Одинаковые для всех программ пары цветов Commander. */
+#define OS_MUSIC_CANVAS cmd_argb_bg
+#define OS_MUSIC_PAPER cmd_argb_panel
+#define OS_MUSIC_BAR cmd_argb_head
+#define OS_MUSIC_FLOAT cmd_argb_pop
+#define OS_MUSIC_LINE cmd_argb_line
+#define OS_MUSIC_EDGE cmd_argb_edge
+#define OS_MUSIC_SHADOW cmd_argb_shadow
+#define OS_MUSIC_FG cmd_argb_ink
+#define OS_MUSIC_TEXT cmd_argb_soft
+#define OS_MUSIC_NOTE cmd_argb_dim
+#define OS_MUSIC_FOCUS cmd_argb_accent
+#define OS_MUSIC_BUTTON_BG cmd_argb_lift
+#define OS_MUSIC_BUTTON_FG cmd_argb_ink
+#define OS_MUSIC_HOVER cmd_argb_hover
+#define OS_MUSIC_PRESS cmd_argb_accent
+#define OS_MUSIC_PRESS_FG cmd_argb_deep
+#define OS_MUSIC_DISABLED cmd_argb_muted
+#define OS_MUSIC_FIELD_BG cmd_argb_field
+#define OS_MUSIC_FIELD_EDGE cmd_argb_edge
+#define OS_MUSIC_FIELD_FG cmd_argb_ink
+#define OS_MUSIC_PLACEHOLDER cmd_argb_dim
+#define OS_MUSIC_CARET cmd_argb_accent
+#define OS_MUSIC_KEY_BG cmd_argb_head
+#define OS_MUSIC_KEY_EDGE cmd_argb_edge
+#define OS_MUSIC_KEY_FG cmd_argb_accent
+#define OS_MUSIC_SCROLL_BASE cmd_argb_rail
+#define OS_MUSIC_SCROLL_GRIP cmd_argb_muted
+#define OS_MUSIC_SCROLL_HOT cmd_argb_accent
+#define OS_MUSIC_TAB_BG cmd_argb_field
+#define OS_MUSIC_TAB_EDGE cmd_argb_line
+#define OS_MUSIC_TAB_FG cmd_argb_dim
+#define OS_MUSIC_TAB_ON cmd_argb_lift
+#define OS_MUSIC_TAB_ON_FG cmd_argb_ink
+#define OS_MUSIC_CURRENT cmd_argb_mark
+#define OS_MUSIC_CURRENT_FG cmd_argb_green
+#define OS_MUSIC_PLAY_FG cmd_argb_play_ink
+#define OS_MUSIC_VOLUME cmd_argb_accent
+#define OS_MUSIC_TRACK_BG cmd_argb_lift
+#define OS_MUSIC_ALERT cmd_argb_red
+#define OS_MUSIC_INSERT cmd_argb_accent
+
+/* Глубина в светлой теме. Читать группы снизу вверх по порядку строк описания.
+ * Имена без префикса OS_MUSIC_, выбор через OS_MUSIC_PAINT(имя, theme),
+ * также для чисел. В DARK оставить прежний алгоритм целиком. У новых слоёв
+ * в DARK нулевые цвет и размеры, FILL и PIXELS с нулевой альфой пропустить.
+ * RIM, SLEEVE и DISC по-прежнему общие с Now playing. Для большого светлого
+ * окна использовать COVER_RIM, SLEEVE_TOP и RECORD_BASE соответственно.
+ * BOX (dx,dy,w,h,r,blur) от верхнего левого угла места W×H. Если не указано,
+ * (0,0,W,H,0,0). Вложение на t уменьшает W,H на 2t, радиус на t.
+ * Цвет AARRGGBB. У FILL/TEXT использовать RGB. Не менять область попадания.
+ * В макете для BOX с размытием b>0 маска равна clamp(0.5-d/(2*b))^2.
+ * Для центра пикселя (i+0.5,j+0.5) от угла BOX взять
+ * dx=max(0,abs(i+0.5-w/2)-w/2+r), аналогично dy по h, d=hypot(dx,dy)-r.
+ * Итоговая альфа round(alpha*маска). Отсечь на b точек за границей BOX. */
+
+/* Сцена. PIXELS один раз для P×D, затем верхняя линия STAGE_LIP (0,0,P,1).
+ * x,y целые от клиента. X=x*720/P, Y=y*488/D, clamp ограничивает в [0,1].
+ * t=clamp(hypot((X-140)/630,(Y-156)/390)), u=clamp((Y-158)/330)^2.
+ * По каналам c=lerp(lerp(GLOW,STAGE,t),STAGE_FLOOR,u), lerp(a,b,t)=a+(b-a)*t.
+ * RGB565 для сцены и точек диска: n=31,63,31, q=floor(c*n/255+B[y%4][x%4]/16).
+ * B={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}}. У диска x,y от конверта.
+ * Собрать (qr<<11)|(qg<<5)|qb. Считать в double без промежуточного округления. */
+#define OS_MUSIC_LIGHTING_W_DARK 0
+#define OS_MUSIC_LIGHTING_W_LIGHT 720
+#define OS_MUSIC_LIGHTING_H_DARK 0
+#define OS_MUSIC_LIGHTING_H_LIGHT 488
+#define OS_MUSIC_LIGHTING_X_DARK 0
+#define OS_MUSIC_LIGHTING_X_LIGHT 140
+#define OS_MUSIC_LIGHTING_Y_DARK 0
+#define OS_MUSIC_LIGHTING_Y_LIGHT 156
+#define OS_MUSIC_LIGHTING_RX_DARK 0
+#define OS_MUSIC_LIGHTING_RX_LIGHT 630
+#define OS_MUSIC_LIGHTING_RY_DARK 0
+#define OS_MUSIC_LIGHTING_RY_LIGHT 390
+#define OS_MUSIC_FLOOR_START_DARK 0
+#define OS_MUSIC_FLOOR_START_LIGHT 158
+#define OS_MUSIC_FLOOR_SPAN_DARK 0
+#define OS_MUSIC_FLOOR_SPAN_LIGHT 330
+#define OS_MUSIC_STAGE_FLOOR_DARK 0x00000000
+#define OS_MUSIC_STAGE_FLOOR_LIGHT 0xFFDCE3F2
+#define OS_MUSIC_STAGE_LIP_DARK 0x00000000
+#define OS_MUSIC_STAGE_LIP_LIGHT 0xD9FFFFFF
+
+/* Конверт. W=H=A. Две разные тени, каждую рисовать один раз.
+ * COVER_SHADE (-3,+7,W+6,H+3,11,16), COVER_CONTACT (-3,+1,W+6,H+6,11,5).
+ * COVER_SIDE (-3,-2,W+6,H+6,11,0), COVER_RIM (-3,-3,W+6,H+5,11,0),
+ * COVER_LIP (-2,-2,W+4,H+3,10,0). Сверху картинка (0,0,A,A,COVER_R,0). */
+/* Сдвиг по X только для квадрата и его рамки. */
+#define OS_MUSIC_COVER_SHIFT_DARK 3
+#define OS_MUSIC_COVER_SHIFT_LIGHT -5
+#define OS_MUSIC_COVER_OUT_DARK 0
+#define OS_MUSIC_COVER_OUT_LIGHT 3
+#define OS_MUSIC_COVER_OUT_R_DARK 0
+#define OS_MUSIC_COVER_OUT_R_LIGHT 11
+#define OS_MUSIC_COVER_SHADE_DY_DARK 0
+#define OS_MUSIC_COVER_SHADE_DY_LIGHT 7
+#define OS_MUSIC_COVER_SHADE_DH_DARK 0
+#define OS_MUSIC_COVER_SHADE_DH_LIGHT 3
+#define OS_MUSIC_COVER_SHADE_BLUR_DARK 0
+#define OS_MUSIC_COVER_SHADE_BLUR_LIGHT 16
+#define OS_MUSIC_COVER_CONTACT_DY_DARK 0
+#define OS_MUSIC_COVER_CONTACT_DY_LIGHT 1
+#define OS_MUSIC_COVER_CONTACT_BLUR_DARK 0
+#define OS_MUSIC_COVER_CONTACT_BLUR_LIGHT 5
+#define OS_MUSIC_COVER_SIDE_DY_DARK 0
+#define OS_MUSIC_COVER_SIDE_DY_LIGHT -2
+#define OS_MUSIC_COVER_RIM_DH_DARK 0
+#define OS_MUSIC_COVER_RIM_DH_LIGHT 5
+#define OS_MUSIC_COVER_LIP_OUT_DARK 0
+#define OS_MUSIC_COVER_LIP_OUT_LIGHT 2
+#define OS_MUSIC_COVER_LIP_DH_DARK 0
+#define OS_MUSIC_COVER_LIP_DH_LIGHT 3
+#define OS_MUSIC_COVER_LIP_R_DARK 0
+#define OS_MUSIC_COVER_LIP_R_LIGHT 10
+#define OS_MUSIC_COVER_SHADE_DARK 0x00000000
+#define OS_MUSIC_COVER_SHADE_LIGHT 0x611D385A
+#define OS_MUSIC_COVER_CONTACT_DARK 0x00000000
+#define OS_MUSIC_COVER_CONTACT_LIGHT 0x5E182B48
+#define OS_MUSIC_COVER_SIDE_DARK 0x00000000
+#define OS_MUSIC_COVER_SIDE_LIGHT 0xFF5C748E
+#define OS_MUSIC_COVER_RIM_DARK 0x00000000
+#define OS_MUSIC_COVER_RIM_LIGHT 0xFFB4C6D6
+#define OS_MUSIC_COVER_LIP_DARK 0x00000000
+#define OS_MUSIC_COVER_LIP_LIGHT 0xFFFFFFFF
+
+/* Пластинка без обложки, PIXELS A×A. Единица = A/272. Внутри считать
+ * X=(x+0.5)*272/A-136, Y=(y+0.5)*272/A-136. Фон lerp(SLEEVE_TOP,SLEEVE_END,y/A).
+ * Круги задаются радиусом, центр (0,dy), размеры 2r×2r, blur=0 кроме тени.
+ * Тень RECORD_SHADE r111 dy=6 blur=8, торец RECORD_SIDE r111 dy=2.
+ * Для точного совпадения в PIXELS: маска тени clamp(0.5-(hypot(X,Y-6)-111)/16)^2,
+ * маска торца clamp(111.5-hypot(X,Y-2)), смешать с учётом alpha/255.
+ * d=hypot(X,Y), a=atan2(Y,X), s=abs(cos(a+2.05)), углы в радианах.
+ * v=0.10+0.48*s^9+0.18*s^75+0.07*sin(3*d)+0.04*sin(0.8*d).
+ * При d<51 умножить v на 0.5, при d>109 взять 0.2+0.6*clamp(-Y/111).
+ * В d<=111 записать lerp(RECORD_BASE,RECORD_SHINE,clamp(v)). Затем круги по порядку
+ * RING_OUT r38, RING_LIGHT r37, RING_IN r36, LABEL_LIP r27, LABEL_FACE r27 dy=1,
+ * HOLE_SHADE r9, HOLE r8 dy=2. Маска каждого clamp(r+0.5-hypot(X,Y-dy)).
+ * Формат TEXT над готовыми точками на (12,15). */
+#define OS_MUSIC_RECORD_REF_DARK 0
+#define OS_MUSIC_RECORD_REF_LIGHT 272
+#define OS_MUSIC_RECORD_R_DARK 0
+#define OS_MUSIC_RECORD_R_LIGHT 111
+#define OS_MUSIC_RECORD_SHADE_DY_DARK 0
+#define OS_MUSIC_RECORD_SHADE_DY_LIGHT 6
+#define OS_MUSIC_RECORD_SHADE_BLUR_DARK 0
+#define OS_MUSIC_RECORD_SHADE_BLUR_LIGHT 8
+#define OS_MUSIC_RECORD_SIDE_DY_DARK 0
+#define OS_MUSIC_RECORD_SIDE_DY_LIGHT 2
+#define OS_MUSIC_RECORD_ANGLE_100TH_DARK 0
+#define OS_MUSIC_RECORD_ANGLE_100TH_LIGHT 205
+#define OS_MUSIC_RECORD_CORE_R_DARK 0
+#define OS_MUSIC_RECORD_CORE_R_LIGHT 51
+#define OS_MUSIC_RECORD_EDGE_R_DARK 0
+#define OS_MUSIC_RECORD_EDGE_R_LIGHT 109
+#define OS_MUSIC_RING_OUT_R_DARK 0
+#define OS_MUSIC_RING_OUT_R_LIGHT 38
+#define OS_MUSIC_RING_LIGHT_R_DARK 0
+#define OS_MUSIC_RING_LIGHT_R_LIGHT 37
+#define OS_MUSIC_RING_IN_R_DARK 0
+#define OS_MUSIC_RING_IN_R_LIGHT 36
+#define OS_MUSIC_LABEL_R_DARK 0
+#define OS_MUSIC_LABEL_R_LIGHT 27
+#define OS_MUSIC_LABEL_DY_DARK 0
+#define OS_MUSIC_LABEL_DY_LIGHT 1
+#define OS_MUSIC_HOLE_SHADE_R_DARK 0
+#define OS_MUSIC_HOLE_SHADE_R_LIGHT 9
+#define OS_MUSIC_HOLE_R_DARK 0
+#define OS_MUSIC_HOLE_R_LIGHT 8
+#define OS_MUSIC_HOLE_DY_DARK 0
+#define OS_MUSIC_HOLE_DY_LIGHT 2
+#define OS_MUSIC_SLEEVE_TOP_DARK 0x00000000
+#define OS_MUSIC_SLEEVE_TOP_LIGHT 0xFFEFF5FA
+#define OS_MUSIC_RECORD_BASE_DARK 0x00000000
+#define OS_MUSIC_RECORD_BASE_LIGHT 0xFF111F36
+#define OS_MUSIC_SLEEVE_END_DARK 0x00000000
+#define OS_MUSIC_SLEEVE_END_LIGHT 0xFFC3D3E2
+#define OS_MUSIC_RECORD_SHADE_DARK 0x00000000
+#define OS_MUSIC_RECORD_SHADE_LIGHT 0x9E142444
+#define OS_MUSIC_RECORD_SIDE_DARK 0x00000000
+#define OS_MUSIC_RECORD_SIDE_LIGHT 0xFF101D31
+#define OS_MUSIC_RECORD_SHINE_DARK 0x00000000
+#define OS_MUSIC_RECORD_SHINE_LIGHT 0xFF8497AD
+#define OS_MUSIC_RING_OUT_DARK 0x00000000
+#define OS_MUSIC_RING_OUT_LIGHT 0xFF091426
+#define OS_MUSIC_RING_LIGHT_DARK 0x00000000
+#define OS_MUSIC_RING_LIGHT_LIGHT 0xFF52667D
+#define OS_MUSIC_RING_IN_DARK 0x00000000
+#define OS_MUSIC_RING_IN_LIGHT 0xFF192A3E
+#define OS_MUSIC_LABEL_LIP_DARK 0x00000000
+#define OS_MUSIC_LABEL_LIP_LIGHT 0xFF4AB7AE
+#define OS_MUSIC_LABEL_FACE_DARK 0x00000000
+#define OS_MUSIC_LABEL_FACE_LIGHT 0xFF007967
+#define OS_MUSIC_HOLE_SHADE_DARK 0x00000000
+#define OS_MUSIC_HOLE_SHADE_LIGHT 0xFF0D2937
+#define OS_MUSIC_HOLE_DARK 0x00000000
+#define OS_MUSIC_HOLE_LIGHT 0xFFD7E3EF
+
+/* Спектр и уровни каналов, включая 3 и 14. От прежнего поля (x,bottom-h,w,h)
+ * начало гнезда (x-8,bottom-h-4), W=w+16, H=h+8. При 100% на экране (404,302,372,60).
+ * METER_LIP (0,1,W,H,8,0), METER_EDGE (0,0,W,H,8,0), METER_RECESS на 1 r7,
+ * METER_FLOOR (1,3,W-2,H-4,7,0). Один раз. Рабочее поле очистить METER_FLOOR.
+ * Каждые FRAME_MS от bottom вверх FILL METER и FILL METER_PEAK высотой PEAK_H.
+ * На паузе вместо них одна риска GROOVE. Никаких теней в цикле. */
+#define OS_MUSIC_METER_PAD_X_DARK 0
+#define OS_MUSIC_METER_PAD_X_LIGHT 8
+#define OS_MUSIC_METER_PAD_TOP_DARK 0
+#define OS_MUSIC_METER_PAD_TOP_LIGHT 4
+#define OS_MUSIC_METER_PAD_BOTTOM_DARK 0
+#define OS_MUSIC_METER_PAD_BOTTOM_LIGHT 4
+#define OS_MUSIC_METER_WELL_R_DARK 0
+#define OS_MUSIC_METER_WELL_R_LIGHT 8
+#define OS_MUSIC_METER_LIP_DY_DARK 0
+#define OS_MUSIC_METER_LIP_DY_LIGHT 1
+#define OS_MUSIC_METER_FLOOR_DY_DARK 0
+#define OS_MUSIC_METER_FLOOR_DY_LIGHT 3
+#define OS_MUSIC_METER_LIP_DARK 0x00000000
+#define OS_MUSIC_METER_LIP_LIGHT 0xD9FFFFFF
+#define OS_MUSIC_METER_EDGE_DARK 0x00000000
+#define OS_MUSIC_METER_EDGE_LIGHT 0xFF98B0BF
+#define OS_MUSIC_METER_RECESS_DARK 0x00000000
+#define OS_MUSIC_METER_RECESS_LIGHT 0xFFB8CDDA
+#define OS_MUSIC_METER_FLOOR_DARK 0x00000000
+#define OS_MUSIC_METER_FLOOR_LIGHT 0xFFD2E4EB
+#define OS_MUSIC_METER_PEAK_DARK 0x00000000
+#define OS_MUSIC_METER_PEAK_LIGHT 0xFF006B5D
+
+/* Кнопки и пуск, R=KEYCAP_R или PLAY_R. Сначала белый зазор фокуса,
+ * рамка CAP_FOCUS снаружи на FOCUS_OUT, линия FOCUS_LINE, r=R+FOCUS_OUT.
+ * CAP_SHADE, CAP_EDGE, CAP_LIGHT, CAP_FACE. У пуска заменить CAP на PLAY.
+ * Одна тень (1,3,W-2,H-1,R,4), борт (0,0,W,H,R,0), свет (1,1,W-2,H-3,R-1,0),
+ * лицо (1,2,W-2,H-5,R-1,0). Для пуска добавить PLAY_GLEAM (3,3,W-6,H/2,10,0)
+ * и PLAY_LIP (7,2,W-14,2,1,0). Затем прежний PATH/TEXT. Для пяти режимов см. MODE_R.
+ * При наведении HOT_SHADE, HOT_EDGE, CAP_LIGHT, HOT_FACE. У пуска HOT_SHADE,
+ * PLAY_HOT_EDGE, CAP_LIGHT, PLAY_HOT_FACE, PLAY_HOT_GLEAM без PLAY_LIP.
+ * Раскрытый список: CAP_SHADE, ON_EDGE, CAP_LIGHT, ON_FACE и ON_MARK
+ * ((W-24)/2,H-5,24,2,1,0). Пуск при воспроизведении показывает паузу.
+ * При нажатии убрать тень и блики, DOWN_EDGE r=R, DOWN_WELL (1,2,W-2,H-3,R-1,0),
+ * DOWN_FACE (1,4,W-2,H-5,R-1,0). Недоступно: OFF_EDGE r=R и OFF_FACE на 1.
+ * Восстановить объединение старого и нового места с запасом DIRTY_PAD, затем рисовать. */
+#define OS_MUSIC_KEYCAP_R_DARK 0
+#define OS_MUSIC_KEYCAP_R_LIGHT 8
+#define OS_MUSIC_CAP_SHADE_DX_DARK 0
+#define OS_MUSIC_CAP_SHADE_DX_LIGHT 1
+#define OS_MUSIC_CAP_SHADE_DY_DARK 0
+#define OS_MUSIC_CAP_SHADE_DY_LIGHT 3
+#define OS_MUSIC_CAP_SHADE_DW_DARK 0
+#define OS_MUSIC_CAP_SHADE_DW_LIGHT -2
+#define OS_MUSIC_CAP_SHADE_DH_DARK 0
+#define OS_MUSIC_CAP_SHADE_DH_LIGHT -1
+#define OS_MUSIC_CAP_SHADE_BLUR_DARK 0
+#define OS_MUSIC_CAP_SHADE_BLUR_LIGHT 4
+#define OS_MUSIC_CAP_INSET_DARK 0
+#define OS_MUSIC_CAP_INSET_LIGHT 1
+#define OS_MUSIC_CAP_LIGHT_DH_DARK 0
+#define OS_MUSIC_CAP_LIGHT_DH_LIGHT -3
+#define OS_MUSIC_CAP_FACE_DY_DARK 0
+#define OS_MUSIC_CAP_FACE_DY_LIGHT 2
+#define OS_MUSIC_CAP_FACE_DH_DARK 0
+#define OS_MUSIC_CAP_FACE_DH_LIGHT -5
+#define OS_MUSIC_CAP_DOWN_DY_DARK 0
+#define OS_MUSIC_CAP_DOWN_DY_LIGHT 4
+#define OS_MUSIC_CAP_MARK_BOTTOM_DARK 0
+#define OS_MUSIC_CAP_MARK_BOTTOM_LIGHT 5
+#define OS_MUSIC_DIRTY_PAD_DARK 0
+#define OS_MUSIC_DIRTY_PAD_LIGHT 6
+#define OS_MUSIC_PLAY_GLEAM_INSET_DARK 0
+#define OS_MUSIC_PLAY_GLEAM_INSET_LIGHT 3
+#define OS_MUSIC_PLAY_GLEAM_DIV_DARK 0
+#define OS_MUSIC_PLAY_GLEAM_DIV_LIGHT 2
+#define OS_MUSIC_PLAY_GLEAM_R_DARK 0
+#define OS_MUSIC_PLAY_GLEAM_R_LIGHT 10
+#define OS_MUSIC_PLAY_LIP_X_DARK 0
+#define OS_MUSIC_PLAY_LIP_X_LIGHT 7
+#define OS_MUSIC_PLAY_LIP_Y_DARK 0
+#define OS_MUSIC_PLAY_LIP_Y_LIGHT 2
+#define OS_MUSIC_PLAY_LIP_H_DARK 0
+#define OS_MUSIC_PLAY_LIP_H_LIGHT 2
+#define OS_MUSIC_PLAY_LIP_R_DARK 0
+#define OS_MUSIC_PLAY_LIP_R_LIGHT 1
+#define OS_MUSIC_CAP_FOCUS_DARK 0x00000000
+#define OS_MUSIC_CAP_FOCUS_LIGHT 0xFF5144C9
+#define OS_MUSIC_CAP_SHADE_DARK 0x00000000
+#define OS_MUSIC_CAP_SHADE_LIGHT 0x4D243761
+#define OS_MUSIC_CAP_EDGE_DARK 0x00000000
+#define OS_MUSIC_CAP_EDGE_LIGHT 0xFF9DAEC6
+#define OS_MUSIC_CAP_LIGHT_DARK 0x00000000
+#define OS_MUSIC_CAP_LIGHT_LIGHT 0xFFFFFFFF
+#define OS_MUSIC_CAP_FACE_DARK 0x00000000
+#define OS_MUSIC_CAP_FACE_LIGHT 0xFFF5F8FF
+#define OS_MUSIC_SOFT_SHADE_DARK 0x00000000
+#define OS_MUSIC_SOFT_SHADE_LIGHT 0x2E243761
+#define OS_MUSIC_SOFT_EDGE_DARK 0x00000000
+#define OS_MUSIC_SOFT_EDGE_LIGHT 0xFFB1BFD4
+#define OS_MUSIC_SOFT_FACE_DARK 0x00000000
+#define OS_MUSIC_SOFT_FACE_LIGHT 0xFFEAF0FA
+#define OS_MUSIC_PLAY_SHADE_DARK 0x00000000
+#define OS_MUSIC_PLAY_SHADE_LIGHT 0x7A243761
+#define OS_MUSIC_PLAY_EDGE_DARK 0x00000000
+#define OS_MUSIC_PLAY_EDGE_LIGHT 0xFF005448
+#define OS_MUSIC_PLAY_LIGHT_DARK 0x00000000
+#define OS_MUSIC_PLAY_LIGHT_LIGHT 0xFF66CABB
+#define OS_MUSIC_PLAY_FACE_DARK 0x00000000
+#define OS_MUSIC_PLAY_FACE_LIGHT 0xFF008674
+#define OS_MUSIC_PLAY_GLEAM_DARK 0x00000000
+#define OS_MUSIC_PLAY_GLEAM_LIGHT 0x0EFFFFFF
+#define OS_MUSIC_PLAY_LIP_DARK 0x00000000
+#define OS_MUSIC_PLAY_LIP_LIGHT 0x24FFFFFF
+#define OS_MUSIC_HOT_SHADE_DARK 0x00000000
+#define OS_MUSIC_HOT_SHADE_LIGHT 0x7A243761
+#define OS_MUSIC_HOT_EDGE_DARK 0x00000000
+#define OS_MUSIC_HOT_EDGE_LIGHT 0xFF726AC2
+#define OS_MUSIC_HOT_FACE_DARK 0x00000000
+#define OS_MUSIC_HOT_FACE_LIGHT 0xFFFFFFFF
+#define OS_MUSIC_PLAY_HOT_EDGE_DARK 0x00000000
+#define OS_MUSIC_PLAY_HOT_EDGE_LIGHT 0xFF00594C
+#define OS_MUSIC_PLAY_HOT_FACE_DARK 0x00000000
+#define OS_MUSIC_PLAY_HOT_FACE_LIGHT 0xFF009380
+#define OS_MUSIC_PLAY_HOT_GLEAM_DARK 0x00000000
+#define OS_MUSIC_PLAY_HOT_GLEAM_LIGHT 0x12FFFFFF
+#define OS_MUSIC_ON_EDGE_DARK 0x00000000
+#define OS_MUSIC_ON_EDGE_LIGHT 0xFF8485BE
+#define OS_MUSIC_ON_FACE_DARK 0x00000000
+#define OS_MUSIC_ON_FACE_LIGHT 0xFFDEDFFB
+#define OS_MUSIC_ON_MARK_DARK 0x00000000
+#define OS_MUSIC_ON_MARK_LIGHT 0xFF5245C6
+#define OS_MUSIC_DOWN_EDGE_DARK 0x00000000
+#define OS_MUSIC_DOWN_EDGE_LIGHT 0xFF7D8CA9
+#define OS_MUSIC_DOWN_WELL_DARK 0x00000000
+#define OS_MUSIC_DOWN_WELL_LIGHT 0xFFB8C6DC
+#define OS_MUSIC_DOWN_FACE_DARK 0x00000000
+#define OS_MUSIC_DOWN_FACE_LIGHT 0xFFD9E1EF
+#define OS_MUSIC_PLAY_DOWN_EDGE_DARK 0x00000000
+#define OS_MUSIC_PLAY_DOWN_EDGE_LIGHT 0xFF004438
+#define OS_MUSIC_PLAY_DOWN_WELL_DARK 0x00000000
+#define OS_MUSIC_PLAY_DOWN_WELL_LIGHT 0xFF006053
+#define OS_MUSIC_PLAY_DOWN_FACE_DARK 0x00000000
+#define OS_MUSIC_PLAY_DOWN_FACE_LIGHT 0xFF006E5E
+#define OS_MUSIC_OFF_EDGE_DARK 0x00000000
+#define OS_MUSIC_OFF_EDGE_LIGHT 0xFFC0CCDF
+#define OS_MUSIC_OFF_FACE_DARK 0x00000000
+#define OS_MUSIC_OFF_FACE_LIGHT 0xFFE9EFF7
+#define OS_MUSIC_MAIN_EDGE_DARK 0x00000000
+#define OS_MUSIC_MAIN_EDGE_LIGHT 0xFF352A98
+#define OS_MUSIC_MAIN_LIGHT_DARK 0x00000000
+#define OS_MUSIC_MAIN_LIGHT_LIGHT 0xFF8176E2
+#define OS_MUSIC_MAIN_FACE_DARK 0x00000000
+#define OS_MUSIC_MAIN_FACE_LIGHT 0xFF5448C5
+
+/* Дорожки времени TIME и громкости VOL. От начала оси (x+GRIP/2,cy), W=w-GRIP.
+ * RAIL_LIP (-1,-4,W+2,9,4,0), RAIL_EDGE (-1,-4,W+2,8,4,0), RAIL_FLOOR (0,-2,W,5,2,0).
+ * L=round(W*f). Край (0,-3,L,6,3,0), лицо (0,-2,L,5,2,0). При L=0 оба пропустить.
+ * Для чтения LOAD без ручки, при пустом окне только гнездо. Для ошибки оставить позицию.
+ * Ручка от центра (L,0). Каждый круг (-r,-r+dy,2r,2r,r,blur), по умолчанию dy=blur=0.
+ * Наведение: HALO r13. GRIP_SHADE r9 dy=3 blur=3, край r9, GRIP_RING r8, лицо r6,
+ * блик GRIP_LIP (-3,-4,6,2,1,0). При захвате без тени и блика: DRAG_EDGE r9,
+ * GRIP_DRAG_RING (-8,-7,16,15,7,0), DRAG_FACE r6 dy=1. Фокус вокруг HIT_H.
+ * При наведении заменить лицо ручки на TIME_HOT_FACE или VOL_HOT_FACE.
+ * Без звука край CAPTION, заполнение и середина DISABLED, положение прежнее. */
+#define OS_MUSIC_RAIL_OUT_DARK 0
+#define OS_MUSIC_RAIL_OUT_LIGHT 1
+#define OS_MUSIC_RAIL_TOP_DARK 0
+#define OS_MUSIC_RAIL_TOP_LIGHT 4
+#define OS_MUSIC_RAIL_LIP_H_DARK 0
+#define OS_MUSIC_RAIL_LIP_H_LIGHT 9
+#define OS_MUSIC_RAIL_EDGE_H_DARK 0
+#define OS_MUSIC_RAIL_EDGE_H_LIGHT 8
+#define OS_MUSIC_RAIL_EDGE_R_DARK 0
+#define OS_MUSIC_RAIL_EDGE_R_LIGHT 4
+#define OS_MUSIC_RAIL_FLOOR_DY_DARK 0
+#define OS_MUSIC_RAIL_FLOOR_DY_LIGHT -2
+#define OS_MUSIC_RAIL_FACE_H_DARK 0
+#define OS_MUSIC_RAIL_FACE_H_LIGHT 5
+#define OS_MUSIC_RAIL_FACE_R_DARK 0
+#define OS_MUSIC_RAIL_FACE_R_LIGHT 2
+#define OS_MUSIC_GRIP_HALO_R_DARK 0
+#define OS_MUSIC_GRIP_HALO_R_LIGHT 13
+#define OS_MUSIC_GRIP_SHADE_DY_DARK 0
+#define OS_MUSIC_GRIP_SHADE_DY_LIGHT 3
+#define OS_MUSIC_GRIP_SHADE_BLUR_DARK 0
+#define OS_MUSIC_GRIP_SHADE_BLUR_LIGHT 3
+#define OS_MUSIC_GRIP_EDGE_R_DARK 0
+#define OS_MUSIC_GRIP_EDGE_R_LIGHT 9
+#define OS_MUSIC_GRIP_RING_R_DARK 0
+#define OS_MUSIC_GRIP_RING_R_LIGHT 8
+#define OS_MUSIC_GRIP_FACE_R_DARK 0
+#define OS_MUSIC_GRIP_FACE_R_LIGHT 6
+#define OS_MUSIC_GRIP_LIP_DX_DARK 0
+#define OS_MUSIC_GRIP_LIP_DX_LIGHT -3
+#define OS_MUSIC_GRIP_LIP_DY_DARK 0
+#define OS_MUSIC_GRIP_LIP_DY_LIGHT -4
+#define OS_MUSIC_GRIP_LIP_W_DARK 0
+#define OS_MUSIC_GRIP_LIP_W_LIGHT 6
+#define OS_MUSIC_GRIP_LIP_H_DARK 0
+#define OS_MUSIC_GRIP_LIP_H_LIGHT 2
+#define OS_MUSIC_GRIP_LIP_R_DARK 0
+#define OS_MUSIC_GRIP_LIP_R_LIGHT 1
+#define OS_MUSIC_GRIP_DRAG_DY_DARK 0
+#define OS_MUSIC_GRIP_DRAG_DY_LIGHT 1
+#define OS_MUSIC_RAIL_LIP_DARK 0x00000000
+#define OS_MUSIC_RAIL_LIP_LIGHT 0xFFFFFFFF
+#define OS_MUSIC_RAIL_EDGE_DARK 0x00000000
+#define OS_MUSIC_RAIL_EDGE_LIGHT 0xFF9CAEC6
+#define OS_MUSIC_RAIL_FLOOR_DARK 0x00000000
+#define OS_MUSIC_RAIL_FLOOR_LIGHT 0xFFBDCBE0
+#define OS_MUSIC_TIME_EDGE_DARK 0x00000000
+#define OS_MUSIC_TIME_EDGE_LIGHT 0xFF00594C
+#define OS_MUSIC_VOL_EDGE_DARK 0x00000000
+#define OS_MUSIC_VOL_EDGE_LIGHT 0xFF352A98
+#define OS_MUSIC_TIME_FACE_DARK 0x00000000
+#define OS_MUSIC_TIME_FACE_LIGHT 0xFF008573
+#define OS_MUSIC_VOL_FACE_DARK 0x00000000
+#define OS_MUSIC_VOL_FACE_LIGHT 0xFF5448C5
+#define OS_MUSIC_LOAD_EDGE_DARK 0x00000000
+#define OS_MUSIC_LOAD_EDGE_LIGHT 0xFF914B04
+#define OS_MUSIC_LOAD_FACE_DARK 0x00000000
+#define OS_MUSIC_LOAD_FACE_LIGHT 0xFFB86607
+#define OS_MUSIC_GRIP_SHADE_DARK 0x00000000
+#define OS_MUSIC_GRIP_SHADE_LIGHT 0x6E14244D
+#define OS_MUSIC_GRIP_RING_DARK 0x00000000
+#define OS_MUSIC_GRIP_RING_LIGHT 0xFFFFFFFF
+#define OS_MUSIC_GRIP_LIP_DARK 0x00000000
+#define OS_MUSIC_GRIP_LIP_LIGHT 0x54FFFFFF
+#define OS_MUSIC_TIME_HALO_DARK 0x00000000
+#define OS_MUSIC_TIME_HALO_LIGHT 0x33007967
+#define OS_MUSIC_VOL_HALO_DARK 0x00000000
+#define OS_MUSIC_VOL_HALO_LIGHT 0x335448C5
+#define OS_MUSIC_TIME_HOT_FACE_DARK 0x00000000
+#define OS_MUSIC_TIME_HOT_FACE_LIGHT 0xFF009884
+#define OS_MUSIC_VOL_HOT_FACE_DARK 0x00000000
+#define OS_MUSIC_VOL_HOT_FACE_LIGHT 0xFF6454DC
+#define OS_MUSIC_TIME_DRAG_EDGE_DARK 0x00000000
+#define OS_MUSIC_TIME_DRAG_EDGE_LIGHT 0xFF00463E
+#define OS_MUSIC_VOL_DRAG_EDGE_DARK 0x00000000
+#define OS_MUSIC_VOL_DRAG_EDGE_LIGHT 0xFF382E86
+#define OS_MUSIC_GRIP_DRAG_RING_DARK 0x00000000
+#define OS_MUSIC_GRIP_DRAG_RING_LIGHT 0xFFE7EBF7
+#define OS_MUSIC_TIME_DRAG_FACE_DARK 0x00000000
+#define OS_MUSIC_TIME_DRAG_FACE_LIGHT 0xFF006254
+#define OS_MUSIC_VOL_DRAG_FACE_DARK 0x00000000
+#define OS_MUSIC_VOL_DRAG_FACE_LIGHT 0xFF483AA7
+
+/* Полоса «Куда играть» и действия под списком. FILL OUTPUT_BG, сверху и снизу
+ * OUTPUT_LINE на y=0,H по 1, OUTPUT_LIP на y=1 высотой 1. Разделитель x=0 списка шириной 1.
+ * Разделитель OUTPUT_SPLIT, без перелива. Выход и первое действие как CAP.
+ * Открытый выход, отключённый звук и показанный список как ON.
+ * Громкость по VOL. Второе действие и динамик в покое только PATH/TEXT.
+ * Клавиши на FOOT_PAPER, верхняя линия OUTPUT_LINE, H=KEY_H, KEYCAP_EDGE r5,
+ * KEYCAP_PAPER (1,1,W-2,H-3,4,0), затем текст. Общий поиск не перекрашивать.
+ * В образце ввода RU в рамке FIELD_EDGE (W-76,(H-24)/2,36,24,7,0), линия 1. */
+#define OS_MUSIC_OUTPUT_LIP_DY_DARK 0
+#define OS_MUSIC_OUTPUT_LIP_DY_LIGHT 1
+#define OS_MUSIC_KEYCAP_HINT_R_DARK 0
+#define OS_MUSIC_KEYCAP_HINT_R_LIGHT 5
+#define OS_MUSIC_KEYCAP_HINT_DH_DARK 0
+#define OS_MUSIC_KEYCAP_HINT_DH_LIGHT -3
+#define OS_MUSIC_LANG_W_DARK 0
+#define OS_MUSIC_LANG_W_LIGHT 36
+#define OS_MUSIC_LANG_H_DARK 0
+#define OS_MUSIC_LANG_H_LIGHT 24
+#define OS_MUSIC_LANG_R_DARK 0
+#define OS_MUSIC_LANG_R_LIGHT 7
+#define OS_MUSIC_LANG_RIGHT_DARK 0
+#define OS_MUSIC_LANG_RIGHT_LIGHT 40
+#define OS_MUSIC_OUTPUT_BG_DARK 0x00000000
+#define OS_MUSIC_OUTPUT_BG_LIGHT 0xFFE3E9F5
+#define OS_MUSIC_OUTPUT_LINE_DARK 0x00000000
+#define OS_MUSIC_OUTPUT_LINE_LIGHT 0xFFB1BDD2
+#define OS_MUSIC_OUTPUT_LIP_DARK 0x00000000
+#define OS_MUSIC_OUTPUT_LIP_LIGHT 0xFFFFFFFF
+#define OS_MUSIC_OUTPUT_SPLIT_DARK 0x00000000
+#define OS_MUSIC_OUTPUT_SPLIT_LIGHT 0xFFB5C1D6
+#define OS_MUSIC_FOOT_PAPER_DARK 0x00000000
+#define OS_MUSIC_FOOT_PAPER_LIGHT 0xFFF7F7FF
+#define OS_MUSIC_KEYCAP_EDGE_DARK 0x00000000
+#define OS_MUSIC_KEYCAP_EDGE_LIGHT 0xFF93A7C3
+#define OS_MUSIC_KEYCAP_PAPER_DARK 0x00000000
+#define OS_MUSIC_KEYCAP_PAPER_LIGHT 0xFFFFFFFF
+
+/* Вкладки. Шапка TABS_PAPER на TABS_H, линия TABS_LINE (0,H-1,W,1),
+ * TABS_SHADE (0,H,W,3,0,0). От места переключателя H=TAB_H.
+ * TABS_LIP (0,1,W,H,10,0), TABS_EDGE r10, TABS_RECESS на 1 r9, TABS_FLOOR
+ * (1,3,W-2,H-4,8,0). Активная половина внутри TAB_INSET как CAP r8, метка
+ * ((w-24)/2,h-3,24,2,1,0). Текст вкладок поверх. */
+#define OS_MUSIC_TABS_SHADE_H_DARK 0
+#define OS_MUSIC_TABS_SHADE_H_LIGHT 3
+#define OS_MUSIC_TABS_LIP_DY_DARK 0
+#define OS_MUSIC_TABS_LIP_DY_LIGHT 1
+#define OS_MUSIC_TABS_FLOOR_DY_DARK 0
+#define OS_MUSIC_TABS_FLOOR_DY_LIGHT 3
+#define OS_MUSIC_TABS_MARK_BOTTOM_DARK 0
+#define OS_MUSIC_TABS_MARK_BOTTOM_LIGHT 3
+#define OS_MUSIC_TABS_PAPER_DARK 0x00000000
+#define OS_MUSIC_TABS_PAPER_LIGHT 0xFFE6EAF5
+#define OS_MUSIC_TABS_LINE_DARK 0x00000000
+#define OS_MUSIC_TABS_LINE_LIGHT 0xFFB5C2D8
+#define OS_MUSIC_TABS_SHADE_DARK 0x00000000
+#define OS_MUSIC_TABS_SHADE_LIGHT 0x0E203254
+#define OS_MUSIC_TABS_LIP_DARK 0x00000000
+#define OS_MUSIC_TABS_LIP_LIGHT 0xFFFFFFFF
+#define OS_MUSIC_TABS_EDGE_DARK 0x00000000
+#define OS_MUSIC_TABS_EDGE_LIGHT 0xFFAAB8CF
+#define OS_MUSIC_TABS_RECESS_DARK 0x00000000
+#define OS_MUSIC_TABS_RECESS_LIGHT 0xFFC3CDE0
+#define OS_MUSIC_TABS_FLOOR_DARK 0x00000000
+#define OS_MUSIC_TABS_FLOOR_LIGHT 0xFFD4DDEC
+
+/* В светлой теме у листа между песней и рамкой окна с обеих сторон по 1 TABS_LINE.
+ * Строки списка. PAPER, затем разделитель между обычными от ROW_TEXT
+ * (в библиотеке LIB_TEXT) до W-ROW_END, y=ROW_STEP/2 от центра, высота 1.
+ * Линия LIST_RULE или LIB_RULE. Пары LIST_HOT, LIST_SEL или LIST_LIVE по состоянию.
+ * У каждой пары EDGE (0,0,W,H,8,0), затем FACE (1,1,W-2,H-2,7,0).
+ * LIVE поверх выбора. Метка LIST_LIVE_MARK (0,(H-28)/2,3,28,1,0). Сверху значки,
+ * текст и рамка фокуса на 2 снаружи толщиной 2. Пропавший файл: DISABLED. */
+#define OS_MUSIC_LIST_R_DARK 0
+#define OS_MUSIC_LIST_R_LIGHT 8
+#define OS_MUSIC_LIST_RULE_END_DARK 0
+#define OS_MUSIC_LIST_RULE_END_LIGHT 16
+#define OS_MUSIC_LIST_MARK_H_DARK 0
+#define OS_MUSIC_LIST_MARK_H_LIGHT 28
+#define OS_MUSIC_LIST_MARK_R_DARK 0
+#define OS_MUSIC_LIST_MARK_R_LIGHT 1
+#define OS_MUSIC_LIST_RULE_DARK 0x00000000
+#define OS_MUSIC_LIST_RULE_LIGHT 0xFFE7ECF6
+#define OS_MUSIC_LIB_RULE_DARK 0x00000000
+#define OS_MUSIC_LIB_RULE_LIGHT 0xFFE9EDF6
+#define OS_MUSIC_LIST_HOT_EDGE_DARK 0x00000000
+#define OS_MUSIC_LIST_HOT_EDGE_LIGHT 0xFFD4E0EF
+#define OS_MUSIC_LIST_HOT_FACE_DARK 0x00000000
+#define OS_MUSIC_LIST_HOT_FACE_LIGHT 0xFFEFF4FC
+#define OS_MUSIC_LIST_SEL_EDGE_DARK 0x00000000
+#define OS_MUSIC_LIST_SEL_EDGE_LIGHT 0xFF9EA0D4
+#define OS_MUSIC_LIST_SEL_FACE_DARK 0x00000000
+#define OS_MUSIC_LIST_SEL_FACE_LIGHT 0xFFE4E4FB
+#define OS_MUSIC_LIST_LIVE_EDGE_DARK 0x00000000
+#define OS_MUSIC_LIST_LIVE_EDGE_LIGHT 0xFF91CFC2
+#define OS_MUSIC_LIST_LIVE_FACE_DARK 0x00000000
+#define OS_MUSIC_LIST_LIVE_FACE_LIGHT 0xFFD0F2EC
+#define OS_MUSIC_LIST_LIVE_MARK_DARK 0x00000000
+#define OS_MUSIC_LIST_LIVE_MARK_LIGHT 0xFF007967
+
+/* Только подсказки в клиенте. Базовый радиус BUTTON_R. */
+#define OS_MUSIC_TIP_SHADE_DY_DARK 0
+#define OS_MUSIC_TIP_SHADE_DY_LIGHT 8
+#define OS_MUSIC_TIP_SHADE_BLUR_DARK 0
+#define OS_MUSIC_TIP_SHADE_BLUR_LIGHT 15
+#define OS_MUSIC_TIP_CONTACT_DY_DARK 0
+#define OS_MUSIC_TIP_CONTACT_DY_LIGHT 2
+#define OS_MUSIC_TIP_CONTACT_BLUR_DARK 0
+#define OS_MUSIC_TIP_CONTACT_BLUR_LIGHT 4
+#define OS_MUSIC_TIP_OUT_DARK 0
+#define OS_MUSIC_TIP_OUT_LIGHT 1
+#define OS_MUSIC_TIP_OUT_R_DARK 0
+#define OS_MUSIC_TIP_OUT_R_LIGHT 15
+#define OS_MUSIC_TIP_SHADE_DARK 0x00000000
+#define OS_MUSIC_TIP_SHADE_LIGHT 0x871C2A52
+#define OS_MUSIC_TIP_CONTACT_DARK 0x00000000
+#define OS_MUSIC_TIP_CONTACT_LIGHT 0x4D1C2A52
+#define OS_MUSIC_TIP_EDGE_DARK 0x00000000
+#define OS_MUSIC_TIP_EDGE_LIGHT 0xFF99A9C5
+#define OS_MUSIC_TIP_PAPER_DARK 0x00000000
+#define OS_MUSIC_TIP_PAPER_LIGHT 0xFFFFFFFF
+/* Метки и сообщения. STATUS от (x-8,cy-15), W=STATE_ICON+STATE_GAP+ширина текста+16,
+ * H=28, R=14. Середина на cy−1 при любой высоте блока.
+ * Сообщение вместо поля, W=room H=NOTICE_H R=NOTICE_R.
+ * В обоих случаях STATUS_LIP (0,1,W,H,R,0), борт r=R и лицо на 1 r=R-1.
+ * STATUS_LIVE_EDGE и STATUS_LIVE_FACE для игры. При чтении и паузе
+ * STATUS_WAIT_EDGE и WAIT_BG, при ошибке STATUS_ERROR_EDGE и ERROR_BG.
+ * Для остальных STATUS_IDLE_EDGE и STATUS_IDLE_FACE.
+ * NOTICE_WAIT_MARK или NOTICE_ERROR_MARK (0,(H-32)/2,3,32,1,0).
+ * Затем текст и при ошибке кнопка повтора как CAP шириной 40 по прежнему центру.
+ * В пустом окне MAIN как CAP без тени, с фокусом. */
+#define OS_MUSIC_STATUS_PAD_DARK 0
+#define OS_MUSIC_STATUS_PAD_LIGHT 8
+#define OS_MUSIC_STATUS_TOP_DARK 0
+#define OS_MUSIC_STATUS_TOP_LIGHT 15
+/* В обеих темах центр знака равен cy + STATUS_ICON_DY, верх места 20×20 равен cy−11.
+ * Текст выводить от cy. Середина светлой плашки совпадает с центром знака на cy−1. */
+#define OS_MUSIC_STATUS_ICON_DY_DARK -1
+#define OS_MUSIC_STATUS_ICON_DY_LIGHT -1
+#define OS_MUSIC_STATUS_H_DARK 0
+#define OS_MUSIC_STATUS_H_LIGHT 28
+#define OS_MUSIC_STATUS_R_DARK 0
+#define OS_MUSIC_STATUS_R_LIGHT 14
+#define OS_MUSIC_STATUS_LIP_DY_DARK 0
+#define OS_MUSIC_STATUS_LIP_DY_LIGHT 1
+#define OS_MUSIC_NOTICE_MARK_H_DARK 0
+#define OS_MUSIC_NOTICE_MARK_H_LIGHT 32
+#define OS_MUSIC_NOTICE_MARK_R_DARK 0
+#define OS_MUSIC_NOTICE_MARK_R_LIGHT 1
+#define OS_MUSIC_RETRY_W_DARK 0
+#define OS_MUSIC_RETRY_W_LIGHT 40
+#define OS_MUSIC_STATUS_LIP_DARK 0x00000000
+#define OS_MUSIC_STATUS_LIP_LIGHT 0xD9FFFFFF
+#define OS_MUSIC_STATUS_LIVE_EDGE_DARK 0x00000000
+#define OS_MUSIC_STATUS_LIVE_EDGE_LIGHT 0xFF93BDBF
+#define OS_MUSIC_STATUS_LIVE_FACE_DARK 0x00000000
+#define OS_MUSIC_STATUS_LIVE_FACE_LIGHT 0xFFE5F9F5
+#define OS_MUSIC_STATUS_IDLE_EDGE_DARK 0x00000000
+#define OS_MUSIC_STATUS_IDLE_EDGE_LIGHT 0xFF9CAEC6
+#define OS_MUSIC_STATUS_IDLE_FACE_DARK 0x00000000
+#define OS_MUSIC_STATUS_IDLE_FACE_LIGHT 0xFFECF1FA
+#define OS_MUSIC_STATUS_WAIT_EDGE_DARK 0x00000000
+#define OS_MUSIC_STATUS_WAIT_EDGE_LIGHT 0xFFD9B478
+#define OS_MUSIC_STATUS_ERROR_EDGE_DARK 0x00000000
+#define OS_MUSIC_STATUS_ERROR_EDGE_LIGHT 0xFFE6A8B7
+#define OS_MUSIC_NOTICE_WAIT_MARK_DARK 0x00000000
+#define OS_MUSIC_NOTICE_WAIT_MARK_LIGHT 0xFFB76B00
+#define OS_MUSIC_NOTICE_ERROR_MARK_DARK 0x00000000
+#define OS_MUSIC_NOTICE_ERROR_MARK_LIGHT 0xFFCA274A
+
+#endif /* OS_MUSIC_H */

@@ -1,0 +1,122 @@
+b B
+kb KB
+mb MB
+gb GB
+point ,
+sec s
+volumes Volumi
+volume Volume
+mode Modalità
+refresh Aggiorna
+looking Ricerca dei volumi…
+none Nessun volume FAT32 o exFAT
+missing Volume non disponibile
+check Verifica
+quick Verifica rapida
+quick_info Verifica struttura e cartelle senza scrivere.
+full Verifica completa
+full_info Legge anche tutti i settori senza scrivere.
+repair Riparazione
+repair_info Verifica e aggiorna il contatore dello spazio.
+continue Continua…
+start Verifica
+confirm Autorizzare le modifiche?
+warning CheckDisk può scrivere su questo volume.
+scope Si corregge solo il contatore dello spazio.
+files_safe Non elimina né tronca i file.
+backup Prima fai una copia dei file importanti.
+power Non scollegare il disco.
+apply Ripara
+back Indietro
+stopping Annullamento…
+read Dati letti
+speed Velocità media
+files File
+elapsed Tempo trascorso
+left Tempo stimato
+errors Errori
+warnings Avvisi
+fixed Corretti
+stop Annulla
+cancelled Verifica annullata
+failed Verifica non riuscita
+write_failed Impossibile salvare il rapporto
+partial Verifica incompleta
+clean Nessun errore
+finished Verifica completata
+again Nuova verifica
+save_as Salva rapporto…
+path Percorso completo di un nuovo file di testo
+another Si consiglia di salvare su un altro disco.
+new_file I file esistenti non vengono sovrascritti. Formato TXT, UTF-8.
+save Salva
+saving Salvataggio…
+saved Salvato
+not_found Percorso non trovato
+locked Sola lettura
+changed Supporto rimosso o cambiato. Aggiorna l’elenco.
+denied Accesso negato
+busy Volume occupato. Chiudi i file aperti e riprova.
+space Spazio su disco insufficiente
+memory Memoria insufficiente
+exists Il file esiste già. Scegli un altro nome.
+invalid Inserisci il percorso completo con il nome del file.
+timeout Il servizio non ha risposto in tempo.
+format Formattazione
+protected Formattazione non disponibile
+system_disk I volumi di sistema e di avvio Evo sono protetti.
+filesystem Nuovo file system
+label Etichetta (facoltativa)
+label_hint Fino a 11 caratteri. A–Z, 0–9, _ e - con spazi solo interni.
+label_error Verifica lunghezza, caratteri e spazi alle estremità.
+erase_files Tutti i file del volume verranno eliminati.
+quick_format La formattazione rapida non sovrascrive i vecchi dati.
+preparing Verifica del volume…
+erase_question Eliminare tutti i file del volume?
+no_label Senza etichetta
+irreversible Una volta avviata, la formattazione non si può annullare.
+type Digita il nome del volume
+manual Includi il segno /. Non puoi incollare il nome.
+mismatch Il nome non corrisponde.
+ready Premi Cancella. Invio nel campo annulla l’operazione.
+expired Tempo scaduto. Torna indietro e riprova.
+cancel Annulla
+erase Cancella
+format_power Non scollegare il disco fino al termine della verifica.
+formatted Formattazione completata
+format_failed Formattazione o verifica non riuscita
+unsupported Impossibile creare questo file system sul volume.
+smart S.M.A.R.T.
+surface Superficie
+no_drive Nessun disco disponibile
+drive Disco fisico
+smart_title Stato del disco
+smart_info Legge lo stato e gli attributi S.M.A.R.T. del disco.
+smart_supported Disco e adattatore devono supportare S.M.A.R.T.
+smart_disabled Se disattivato, S.M.A.R.T. rimane disattivato.
+surface_title Test completo
+surface_info Legge tutti i settori, incluse tutte le partizioni.
+surface_wait Il test può durare ore. Chiudi i file sul disco.
+surface_stop Premi Esc per fermare il test e attendi il rapporto.
+sample_title Test rapido
+sample_info Lettura di un massimo di 512 blocchi da 32 KiB.
+sample_edges Il campione include l’inizio e la fine del disco.
+sample_scope Il risultato vale solo per i settori controllati.
+sampling Lettura del campione
+sample_sectors Settori del campione
+sample_done Test rapido completato
+no_writes Sola lettura
+read_smart Leggi S.M.A.R.T.
+reading_smart Lettura S.M.A.R.T.…
+smart_missing S.M.A.R.T. non disponibile su questo disco.
+smart_failed Impossibile leggere S.M.A.R.T.
+test Avvia test
+checked Settori controllati
+slowest Lettura più lenta
+ms ms
+last_bad Ultimo LBA errato
+unreadable Settori illeggibili
+retries Blocchi riprovati
+surface_failed Test della superficie non riuscito
+bad_sectors Trovati settori illeggibili
+surface_done Test della superficie completato

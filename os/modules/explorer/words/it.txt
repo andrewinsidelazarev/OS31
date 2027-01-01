@@ -1,10 +1,6 @@
 # Italiano. Ogni riga: chiave, spazio, parole. Ciò che manca si prende da en.txt.
 files File
 disks Dischi
-disk.sys Disco dell’OS
-disk.evo Scheda Evo
-disk.part part.
-disk.tang Scheda Tang
 two Due pannelli
 one Un pannello
 name Nome
@@ -21,8 +17,11 @@ empty Qui non c’è niente
 count elementi:
 marked selezionati:
 free liberi
+hint.back Indietro
+hint.up Su di un livello
 key.open apri
 key.up su
+key.button scegli un pulsante
 key.other altro pannello
 key.name rinomina
 key.copy copia
@@ -30,47 +29,141 @@ key.paste incolla
 key.move sposta
 key.new nuova cartella
 key.delete elimina
-key.wall usa come sfondo
+key.cut taglia
+key.wall sfondo
 open Apri
+with Apri con…
 start Avvia
 shelf Aggiungi ai programmi
+check Verifica
+check.disk Controlla disco…
 rename Rinomina
 copy Copia
 cut Taglia
 paste Incolla qui
-copy.over Copia nell’altro pannello
-move.over Sposta nell’altro pannello
+copy.over Copia
+move.over Sposta
 delete Elimina
 new Nuova cartella
 desktop Usa come desktop
 wall Usa come sfondo
 refresh Aggiorna
-all Seleziona tutto
+marks Seleziona…
+mark.title Seleziona
+mark.all Tutto
+mark.none Deseleziona
+mark.mask Per maschera…
+mask.title Seleziona per maschera
+mask.text * sta per più caratteri, ? per uno; più maschere con ;
+mark Seleziona
 new.title Nuova cartella
 new.name Nuova cartella
 rename.title Nuovo nome
 delete.title Eliminare?
+copy.title Copiare?
+move.title Spostare?
+into In:
+ask.yes Sì
+ask.no No
 delete.text Non si potrà annullare.
-exists.title Esiste già
+delete.shelf Verranno eliminati i file stessi dai dischi. Non si potrà annullare.
+exists.file Il file esiste già
+exists.folder La cartella esiste già
+exists.files I file esistono già
+exists.folders Le cartelle esistono già
+exists.both I file e le cartelle esistono già
 exists.text nomi già presenti in questa cartella:
 replace Sostituisci
 skip Lascia i vecchi
 cancel Annulla
 yes OK
+close Chiudi
 no Annulla
 copying Copia
 percent #%
 of di
 moving Spostamento
 deleting Eliminazione
+part.title Fatto solo in parte
 error.title Non è riuscito
 error.space Il disco è pieno
 error.readonly Da questo disco si può solo leggere
 error.denied Non consentito
 error.media Il disco non c’è
 error.lost Non c’è più
-error.exists Il nome è già usato
+error.exists Esiste già un file o una cartella con questo nome
 error.name Un nome così non è possibile
 error.busy Il file è in uso
+error.occupied Al momento in uso
 error.inside Una cartella non può stare in sé stessa
 error.io Il disco non ce l’ha fatta
+unpack Estrai qui
+unpack.to Estrai nella cartella…
+unpack.title Estrai nella cartella
+unpack.start Estrarre?
+unpacking Estrazione
+exists.unpack file con lo stesso nome:
+pack Comprimi in ZIP…
+pack.title Comprimi in ZIP
+packing Compressione
+error.big L'archivio supererebbe i 4 GB
+error.many Uno ZIP non può contenere più di 65.535 file
+error.archive L'archivio è danneggiato
+error.locked L'archivio è protetto da password
+error.nested Questo archivio è dentro un altro. Prima estrailo
+error.crowd Ci sono troppi file nell'archivio
+error.method L'archivio è compresso in un modo che l'OS non conosce
+error.part Danneggiato nell'archivio, il resto è estratto:
+error.part.locked Protetto da password, il resto è estratto:
+error.part.method Compresso in un modo ignoto, il resto è estratto:
+link.over Copia come collegamento
+paste.link Incolla collegamento
+link.title Creare il collegamento?
+shortcut.title Creare il collegamento?
+find Trova…
+find.title Trova file
+find.text Parte del nome o maschera: *.jpg. Cerca anche nelle sottocartelle
+find.shelf Titolo, artista, album o parte del nome del file
+find.go Trova
+found Trovati
+finding Ricerca… trovati:
+found.none Nessun risultato
+found.many mostrati i primi 2000
+found.unread alcune cartelle non sono state lette
+found.library La libreria non ha risposto
+reveal Mostra nella cartella
+locate Apri percorso file
+key.find trova
+programs Programmi
+files.count File
+system Sistema
+category Categoria…
+category.title Categoria:
+category.folder cartella
+category.theme Categoria
+category.genre Genere
+category.none Non indicato
+category.app App di OS31
+category.evo Programma Evo
+category.count Programmi
+category.count.evo Programmi Evo
+category.all Per tutti i programmi della cartella:
+category.note Il sistema ricorda la scelta. Il file non cambia.
+category.notes Il sistema ricorda la scelta. I file non cambiano.
+category.save Salva
+error.nocategory In questa cartella non ci sono programmi:
+error.library La raccolta non ha ancora trovato questo programma:
+error.around Questa cartella non può diventare un link: contiene ciò a cui il link porta
+error.here Si trova già qui
+get Scarica da un link…
+get.title Scarica da un link
+get.go Scarica
+get.stop Interrompi il download
+error.link Questo non è un link
+error.server Il server non risponde:
+error.closed File non può usare la rete:
+error.broken Connessione interrotta, file non scaricato:
+error.nofile A questo link non c'è nulla:
+error.login Il server non dà questo file a tutti:
+error.answer Il server non ha dato il file:
+error.open Il server rimanda a un indirizzo non protetto:

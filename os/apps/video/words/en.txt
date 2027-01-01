@@ -1,0 +1,23 @@
+title Video
+playlist Playlist
+folder Current folder
+library Video library
+absent List unavailable
+looking Looking for videos…
+none No playable videos
+keys Enter to play    Tab to switch    Esc to return
+empty Open an AVI, TGV or V31 movie in Files
+loading Opening video…
+damaged The file is damaged or incomplete
+index This file has no seek index
+codec AVI requires MJPEG with MP3 or VDAC2 PCM audio
+memory Not enough memory
+missing File or drive unavailable
+retry Press Space to retry
+pause Pause
+play Resume
+replay Replay
+mute Muted
+silent No audio
+output Audio output
+output.dac VDAC4 DAC

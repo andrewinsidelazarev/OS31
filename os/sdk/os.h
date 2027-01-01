@@ -37,10 +37,12 @@ static inline uint64_t os_clock_us(void) {
   return (uint64_t)(uint32_t)r1 << 32 | (uint32_t)r0;
 }
 static inline void os_sleep_ms(uint32_t ms) { os_system(OS_SYS_SLEEP, ms, 0, 0, 0, 0); }
-static inline void* os_map(size_t bytes) {
-  const long address = os_system(OS_SYS_MAP, (long)bytes, 0, 0, 0, 0);
+static inline void* os_map_how(size_t bytes, uint32_t how) {
+  const long address = os_system(OS_SYS_MAP, (long)bytes, how, 0, 0, 0);
   return OS_IS_ERROR(address) ? NULL : (void*)address;
 }
+static inline void* os_map(size_t bytes) { return os_map_how(bytes, 0); }
+static inline void* os_map_now(size_t bytes) { return os_map_how(bytes, OS_MAP_NOW); }  /* не ждать, пока отдадут другие программы */
 static inline int os_unmap(void* address, size_t bytes) { return os_system(OS_SYS_UNMAP, (long)address, (long)bytes, 0, 0, 0); }
 
 static inline int os_wait_word(const volatile uint32_t* word, uint32_t expected, uint32_t ms) { return os_system(OS_SYS_WAIT_WORD, (long)word, expected, ms, 0, 0); }
@@ -81,6 +83,7 @@ static inline int os_arguments(void* buffer, size_t size) { return os_system(OS_
 static inline int os_module(uint32_t index, struct os_module_info* info) { return os_system(OS_SYS_MODULE, index, (long)info, 0, 0, 0); }
 static inline int os_random(void* to, size_t size) { return os_system(OS_SYS_RANDOM, (long)to, (long)size, 0, 0, 0); }
 static inline int os_memory(struct os_memory_info* info) { return os_system(OS_SYS_MEMORY, (long)info, 0, 0, 0, 0); }
+static inline int os_lend(int port, uint32_t code) { return os_system(OS_SYS_LEND, port, code, 0, 0, 0); }
 static inline int os_place(uint32_t token, char* to, size_t size) { return os_system(OS_SYS_PLACE, token, (long)to, (long)size, 0, 0); }
 static inline int os_program(uint32_t after, struct os_program_info* info, char* place, size_t size) { return os_system(OS_SYS_PROGRAM, after, (long)info, (long)place, (long)size, 0); }
 static inline int os_take(uint32_t process) { return os_system(OS_SYS_TAKE, process, 0, 0, 0, 0); }

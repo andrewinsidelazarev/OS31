@@ -91,7 +91,7 @@ fn serve(hub: &mut Hub, request: &mut Request, data: &[u8]) -> Result<Reply> {
     let allowed = match code {
         INPUT_ATTACH | INPUT_DETACH | INPUT_FEED => request.has_right("input.source"),
         INPUT_LISTEN => request.has_right("input"),
-        INPUT_LANGUAGE if one != 0 => request.has_right("input.language") || request.has_right("input"),
+        INPUT_LANGUAGE if one != 0 => request.has_right("input.language") || (request.has_right("input") && !request.is_stranger()),
         _ => true, // узнать может любой
     };
     if !allowed {
@@ -100,7 +100,12 @@ fn serve(hub: &mut Hub, request: &mut Request, data: &[u8]) -> Result<Reply> {
     match code {
         INPUT_LISTEN | INPUT_WATCH => {
             let port = request.take_sender().ok_or(Error::BAD_VALUE)?;
-            hub.listen(Owner::of(request), client, port, if code == INPUT_LISTEN { one } else { 0 }, code == INPUT_WATCH).map(|()| none(0))
+            let stranger = request.is_stranger();
+            hub.listen(Owner::of(request), client, port, if code == INPUT_LISTEN { one } else { 0 }, code == INPUT_WATCH, stranger).map(|()| none(0))
+        }
+        INPUT_LOCKS => {
+            let (number, on) = hub.locks();
+            Ok(([number, on, 0, 0], Vec::new()))
         }
         INPUT_DEVICES => {
             let ([number, kind, marks], name) = hub.describe(one).ok_or(Error::NOT_FOUND)?;
@@ -109,7 +114,7 @@ fn serve(hub: &mut Hub, request: &mut Request, data: &[u8]) -> Result<Reply> {
         INPUT_LANGUAGE => {
             match one {
                 0 => {}
-                1 if hub.layouts.get(two).is_some() => hub.set_language(two, 0),
+                1 if hub.layouts.get(two).is_some() => hub.set_language(hub.chosen(two), 0),
                 2 => hub.next_language(0),
                 _ => return Err(Error::BAD_VALUE),
             }
@@ -119,6 +124,10 @@ fn serve(hub: &mut Hub, request: &mut Request, data: &[u8]) -> Result<Reply> {
         INPUT_LAYOUTS => {
             let layout = hub.layouts.get(one).ok_or(Error::NOT_FOUND)?;
             Ok(([one, hub.place(one), 0, 0], [layout.mark.as_str(), layout.name.as_str()].join("\0").into()))
+        }
+        INPUT_CHECK => {
+            let text = core::str::from_utf8(data).map_err(|_| Error::BAD_VALUE)?;
+            layout::Layout::read(text).map(|_| none(0)).ok_or(Error::BAD_VALUE)
         }
         INPUT_ATTACH => {
             if !(INPUT_KEYBOARD..=INPUT_GAMEPAD).contains(&one) {

@@ -17,6 +17,7 @@ class Remote : public Orders {
                 size_t* answered = nullptr, uint32_t session = 0) override;
   uint8_t read(uint8_t device, uint32_t sector, uint32_t count, uint8_t* data, uint32_t session = 0) override;
   uint8_t write(uint8_t device, uint32_t sector, uint32_t count, const uint8_t* data, uint32_t session = 0) override;
+  uint8_t store(uint8_t device, uint32_t sector, uint32_t count, const uint8_t* data, uint32_t session = 0) override;
   State state() override;
 
  private:

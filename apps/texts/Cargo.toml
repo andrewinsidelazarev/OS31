@@ -1,0 +1,11 @@
+[package]
+name = "texts"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+# Папку программы сборка ОС (tools/app.ps1) кладёт рядом со своими приложениями: оттуда и виден SDK.
+[dependencies]
+os = { path = "../../sdk/rust" }
+engine = { path = "engine" }

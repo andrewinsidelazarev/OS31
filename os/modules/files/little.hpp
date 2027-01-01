@@ -13,7 +13,7 @@ namespace files {
 
 class Little : public Store {
  public:
-  Little(const char* name, uint32_t id, int port) : Store(name, id, 0, 0), disk_(port) {}
+  Little(const char* name, uint32_t id, int port) : Store(name, id, 0, 0, true), disk_(port) {}
 
  private:
   struct LittleFile : File {

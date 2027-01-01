@@ -7,6 +7,7 @@
 // выданную тактом раньше. Тогда ждут на один-два такта дольше: сколько — подбирает служба, проверяя линию.
 #include "tang.h"
 #include "os_driver.h"
+#include "queue.hpp"
 #include <cstring>
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
@@ -20,7 +21,8 @@ namespace {
 
 constexpr uint8_t write_command = 0x01, read_command = 0x02;
 constexpr int turnaround = 8;                     // DUMMY в fb_link.sv
-constexpr uint32_t burst = 256;                   // слов в одном обмене: окно очереди ядра ОС шириной 1 КБ
+constexpr uint32_t burst = 256;                   // слов в одном обмене записи: окно очереди ядра ОС шириной 1 КБ
+constexpr uint32_t longest = TANG_READ_WORDS > burst ? TANG_READ_WORDS : burst;
 
 spi_host_device_t host;
 constexpr int wires = 7;
@@ -73,7 +75,7 @@ bool attach() {                                   // отдать выводы �
   config.sclk_io_num = pins[1];
   config.data0_io_num = pins[2]; config.data1_io_num = pins[3]; config.data2_io_num = pins[4]; config.data3_io_num = pins[5];
   config.data4_io_num = config.data5_io_num = config.data6_io_num = config.data7_io_num = -1;
-  config.max_transfer_sz = burst * 4;
+  config.max_transfer_sz = longest * 4;
   config.flags = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_QUAD;
   return bus = spi_bus_initialize(host, &config, SPI_DMA_CH_AUTO) == ESP_OK;
 }
@@ -138,6 +140,25 @@ int serve(const os_request* request, os_driver_call* call) {
   }
   if (!line) return OS_E_ABSENT;                    // сначала TANG_CLOCK
   if (request->arg[0] % 4) return OS_E_BAD_VALUE;
+  if (request->code == TANG_QUEUE) {
+    if (__atomic_load_n(&owner, __ATOMIC_ACQUIRE) != request->client) return OS_E_DENIED;
+    if (!in || in % 4 || in > TANG_WRITE_WORDS * 4) return OS_E_BAD_VALUE;
+    unsigned done;
+    const int status = gpu::send(in / 4, done, [](uint32_t& version, uint32_t& gray) -> int {
+      const int result = read(TANG_ID, 5);
+      if (result != OS_OK) return result;
+      version = receiving[1];
+      gray = receiving[4];
+      return OS_OK;
+    }, [call](unsigned offset, unsigned count) -> int {
+      const int got = os_driver_fetch(call, 4 * offset, sending, 4 * count);
+      if (got < 0) return got;
+      if (unsigned(got) != 4 * count) return OS_E_IO;
+      return write(0x40000, count);
+    });
+    if (status == OS_OK) os_driver_result(call, done, 0, 0, 0);
+    return status;
+  }
   if (request->code == TANG_READ) {
     if (!out || out % 4 || out > TANG_READ_WORDS * 4) return OS_E_BAD_VALUE;
     const int status = read(request->arg[0], out / 4);

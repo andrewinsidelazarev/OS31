@@ -1,7 +1,12 @@
 //! Слежка за папками: Проводник просит сказать, когда в открытой папке что-то изменится, и сам обновляет окно.
 //!
 //! Видны перемены, которые сделали клиенты SMB. О переменах, сделанных самой ОС или по FTP, Проводник узнает по F5.
-use crate::{outbox::Later, share::Guest, tree::{Node, key_of}, wire::*};
+use crate::{
+    outbox::Later,
+    share::Guest,
+    tree::{Node, key_of},
+    wire::*,
+};
 use os::{
     Mutex,
     alloc::{string::String, sync::Arc, vec::Vec},
@@ -105,7 +110,13 @@ pub fn tell(events: &[(u32, &str, bool)]) {
                 continue;
             }
             // Фильтр: 1 — имена файлов, 2 — имена папок, 0x1C — признаки, размер, время.
-            let wanted = if action == MODIFIED { 0x1C } else if folder { 2 } else { 1 };
+            let wanted = if action == MODIFIED {
+                0x1C
+            } else if folder {
+                2
+            } else {
+                1
+            };
             if watch.filter & wanted == 0 || !watch.deep && inside.contains('/') {
                 continue;
             }

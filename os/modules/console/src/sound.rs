@@ -29,6 +29,9 @@ fn show(c: &mut Console, audio: &Service) -> Result {
         if is(AUDIO_CURRENT) && outputs.len() > 1 {
             say!(c, ", sound goes here");
         }
+        if is(AUDIO_HEARD) && !is(AUDIO_CURRENT) {
+            say!(c, ", music is here"); // проигрыватель отправил её на другой выход сам
+        }
         if output.rate != 0 {
             say!(c, ", playing at {} Hz", output.rate);
         }
@@ -40,6 +43,9 @@ fn show(c: &mut Console, audio: &Service) -> Result {
     for stream in list::<audio_stream>(audio, AUDIO_STREAMS, 32).unwrap_or_default() {
         let state = ["waits for data", "plays", "paused"].get(usize::from(stream.state)).unwrap_or(&"?");
         say!(c, "{:<12} {state}, {} Hz, volume {}", name(&stream.from), stream.rate, stream.program);
+        if stream.even != 0 {
+            say!(c, ", normalizer {:+} dB", stream.even);
+        }
         if stream.missed != 0 {
             say!(c, ", gaps: {}", stream.missed);
         }

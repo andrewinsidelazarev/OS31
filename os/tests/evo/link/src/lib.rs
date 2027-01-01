@@ -7,6 +7,8 @@
 extern crate alloc;
 #[path = "../../../../modules/evo/src/agent.rs"]
 mod agent;
+#[path = "../../../../modules/evo/src/ram_map.rs"]
+pub mod ram_map;
 #[path = "../../../../modules/evo/src/channel.rs"]
 mod channel;
 
@@ -52,8 +54,9 @@ impl Line for Wire {
     fn listen(&self, size: usize) -> bool {
         (self.0.listen)(size as u32) != 0
     }
-    fn take(&self, to: &mut [u8]) {
+    fn take(&self, to: &mut [u8]) -> bool {
         (self.0.take)(to.as_mut_ptr(), to.len() as u32);
+        true
     }
     fn drop_block(&self) -> bool {
         (self.0.drop)(0) != 0
@@ -151,7 +154,8 @@ pub unsafe extern "C" fn channel_turn(link: *mut Link, buffer: *const u8, got: i
     event.buffer.copy_from_slice(unsafe { bytes(buffer, 64) });
     let (channel, side) = unsafe { (&(*link).channel, &mut (*link).side) };
     let frame_in = channel.line.0.frame_in;
-    side.turn(channel, &event, &mut |code, data| frame_in(code, data.as_ptr(), data.len() as u32));
+    let agent = unsafe { &(*link).agent };
+    side.turn(channel, &event, &mut |code, data| frame_in(code, data.as_ptr(), data.len() as u32), &mut |ask, block| agent.give(ask, block));
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn channel_stats(link: *const Link, out: *mut u32) {
@@ -185,6 +189,7 @@ pub unsafe extern "C" fn agent_order(
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn agent_read(link: *const Link, device: u8, sector: u32, count: u32, data: *mut u8, session: u32) -> i32 {
+    if !agent::disk_device(os::abi::EVO_READ, device.into()) { return os::abi::EVO_E_PARAM as i32; }
     let mut full = Vec::new();
     let result = unsafe { &(*link).agent }.read(device, sector, count, session, &mut full);
     if result == 0 {
@@ -194,12 +199,38 @@ pub unsafe extern "C" fn agent_read(link: *const Link, device: u8, sector: u32, 
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn agent_write(link: *const Link, device: u8, sector: u32, count: u32, data: *const u8, session: u32) -> i32 {
+    if !agent::disk_device(os::abi::EVO_WRITE, device.into()) { return os::abi::EVO_E_PARAM as i32; }
     let mut full = unsafe { bytes(data, count * 512) }.to_vec();
     unsafe { &(*link).agent }.write(device, sector, &mut full, session).into()
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn agent_store(link: *const Link, device: u8, sector: u32, count: u32, data: *const u8, session: u32) -> i32 {
+    let agent = unsafe { &(*link).agent };
+    if !agent::disk_device(os::abi::EVO_STORE, device.into()) || count > agent::store_limit(device.into(), agent.session().version.into()) {
+        return os::abi::EVO_E_PARAM as i32;
+    }
+    let mut full = unsafe { bytes(data, count * 512) }.to_vec();
+    agent.store(device, sector, &mut full, session).into()
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn agent_stats(link: *const Link, out: *mut u32) {
     let s = unsafe { &(*link).agent }.stats();
     let all = [s.orders, s.repeats, s.timeouts, s.bad_sums, s.stale];
     unsafe { out.copy_from_nonoverlapping(all.as_ptr(), all.len()) };
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn agent_ram_ready(link: *const Link) -> i32 {
+    unsafe { &(*link).agent }.ram_ready().into()
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn agent_ram_read(link: *const Link, page: u8, session: u32, data: *mut u8, got: *mut u32) -> i32 {
+    let mut full = vec![0xAA; 27]; // следы предыдущей выдачи должны пропасть даже при ошибке
+    let result = unsafe { &(*link).agent }.ram_read(page, session, &mut full);
+    unsafe { *got = give(&full, data, ram_map::PAGE) as u32 };
+    result.into()
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn agent_ram_write(link: *const Link, page: u8, session: u32, data: *const u8, size: u32) -> i32 {
+    let mut full = unsafe { bytes(data, size) }.to_vec();
+    unsafe { &(*link).agent }.ram_write(page, session, &mut full).into()
 }

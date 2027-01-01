@@ -7,7 +7,7 @@ boot.$C исполняется настоящий, байт в байт, и са
   Evo      — 4 МБ памяти страницами по 16 КБ, четыре окна, ПЗУ, DMA «память → память», палитра,
              ячейки NVRAM, прерывания раз в кадр, порты дисков;
   SdCard   — карта SD на шине SPI: SDHC (адрес в секторах) или старая SDSC (адрес в байтах);
-  IdeDisk  — диск IDE: регистры, BSY и DRQ, команды READ и WRITE SECTORS, FLUSH CACHE, IDENTIFY, DEVICE RESET;
+  IdeDisk  — диск IDE: регистры, BSY и DRQ, READ и WRITE SECTORS, FLUSH CACHE, IDENTIFY, DEVICE RESET и чтение SMART;
   Fat32    — том FAT32, который строится по частям: разделы, раздробленные файлы, длинные имена.
 
 Диски хранят только записанные секторы: «большой» диск почти не занимает памяти.
@@ -64,20 +64,29 @@ class Blocks:
 
 
 class SdCard:
-    """Карта SD: байт туда — байт обратно (exchange). Команды — те, что шлют TS-BIOS и drv_sd.asm."""
+    """Карта SD: байт туда — байт обратно (exchange). Команды TS-BIOS, загрузчика и агента ОС."""
 
     def __init__(self, blocks: Blocks, high_capacity: bool = True) -> None:
         self.blocks, self.high_capacity = blocks, high_capacity
         self.selected = False
         self.command, self.out = bytearray(), bytearray()
+        self.commands: list[tuple[int, int]] = []
+        self.unsupported: set[int] = set()      # R1 «незнакомая команда»
         self.app = False
         self.idle = True                # после включения: до CMD0 … ACMD41 чтения нет
         self.wakeups = 2                # ACMD41: столько раз «ещё включаюсь»
         self.stream: int | None = None  # CMD18: следующий сектор потока
+        self.read_gap = 0               # после CRC до нового блока успевает начаться CMD12
+        self.stuff = 0xFF               # байт перед ответом CMD12, может быть любым
         self.falls_off = False          # после сбоя чтения карта «забывает», что была включена
         self.csd, self.cid = bytes(range(0x40, 0x50)), bytes(range(0xA0, 0xB0))
-        self.incoming: bytearray | None = None  # CMD24: None — записи нет, иначе — признак и данные
+        self.incoming: bytearray | None = None  # CMD24/25: None — записи нет, иначе — признак и данные
         self.incoming_lba = 0
+        self.multi_write = False
+        self.write_stops = 0
+        self.busy = 0                   # сколько байт ещё не принимает ничего, даже после снятия CS
+        self.write_busy, self.stop_busy, self.read_stop_busy = 5, 9, 0
+        self.busy_delay = 0             # до busy карта может ещё раз ответить #FF
         self.program_error = False      # итог последней записи — для CMD13
 
     def select(self, on: bool) -> None:
@@ -86,22 +95,39 @@ class SdCard:
             self.out.clear()
             self.stream = None
             self.incoming = None
+            self.multi_write = False
         self.selected = on
 
     def exchange(self, mosi: int) -> int:
         if not self.selected:
             return 0xFF
-        if not self.out and self.stream is not None:
-            self.queue_sector(self.stream)
-            self.stream += 1
+        if not self.out and self.busy:
+            self.busy -= 1
+            return 0
+        if not self.out and self.stream is not None and not self.command and mosi == 0xFF:
+            if self.read_gap:
+                self.read_gap -= 1
+            else:
+                lba = self.stream
+                self.stream += 1                # queue_sector при ошибке прервёт серию
+                self.queue_sector(lba)
+                self.read_gap = 1               # в порту #57 ещё младший байт CRC
         miso = self.out.pop(0) if self.out else 0xFF
         if self.incoming is not None:
-            if self.incoming or mosi == 0xFE:
+            if self.incoming or mosi == (0xFC if self.multi_write else 0xFE):
                 self.incoming.append(mosi)
+            elif self.multi_write and mosi == 0xFD:
+                self.write_stops += 1
+                self.multi_write, self.incoming = False, None
+                self.out += b"\xFF"            # карта не обязана занять линию уже на первом такте
+                self.busy = self.stop_busy
+                return miso
             if len(self.incoming) == 1 + 512 + 2:
-                done = self.blocks.write(self.incoming_lba, bytes(self.incoming[1:513]))
-                self.program_error, self.incoming = not done, None
-                self.out += b"\xE5" + bytes(5)      # «принято» (старшие разряды — мусор), потом занята
+                self.out.append(self.accept(self.incoming_lba, bytes(self.incoming[1:513])))
+                self.out += b"\xFF" * self.busy_delay
+                self.busy = self.write_busy
+                self.incoming_lba += 1
+                self.incoming = bytearray() if self.multi_write else None
             return miso
         if self.command or mosi & 0xC0 == 0x40:
             self.command.append(mosi)
@@ -109,6 +135,12 @@ class SdCard:
                 self.execute(self.command[0] & 0x3F, int.from_bytes(self.command[1:5], "big"))
                 self.command.clear()
         return miso
+
+    def accept(self, lba: int, data: bytes) -> int:
+        # Отказ самой памяти виден только по CMD13, даже если отказал первый сектор серии.
+        if not self.blocks.write(lba, data):
+            self.program_error = True
+        return 0xE5                             # «принято», старшие разряды — мусор
 
     def queue_sector(self, lba: int) -> None:
         data = self.blocks.read(lba)
@@ -120,8 +152,15 @@ class SdCard:
         self.out += b"\xFF\xFE" + data + crc16(data).to_bytes(2, "big")
 
     def execute(self, number: int, argument: int) -> None:
+        self.commands.append((number, argument))
         app, self.app = self.app, False
-        if number == 0:
+        if number == 12:
+            self.stream = None
+            self.out[:] = bytes([self.stuff, 0xFF, 4 if number in self.unsupported else 0]) + b"\xFF" * self.busy_delay
+            self.busy = self.read_stop_busy
+        elif number in self.unsupported:
+            self.out[:] = b"\xFF\x04"
+        elif number == 0:
             self.idle, self.wakeups = True, 2
             self.out[:] = b"\xFF\x01"
         elif number == 8:
@@ -137,16 +176,13 @@ class SdCard:
             self.out[:] = b"\xFF\x00" + (b"\xC0" if self.high_capacity else b"\x80") + b"\xFF\x80\x00"
         elif number == 16:
             self.out[:] = b"\xFF\x00"
-        elif number == 12:
-            self.stream = None
-            self.out[:] = b"\xFF\xFF\x00"
         elif number == 13:
             self.out[:] = b"\xFF\x00" + bytes([0x08 if self.program_error else 0])
         elif number in (9, 10):
             data = self.csd if number == 9 else self.cid
             self.out[:] = b"\xFF\x05" if self.idle else (b"\xFF\x00\xFF\xFF\xFE" + data +
                                                         crc16(data).to_bytes(2, "big"))
-        elif number in (17, 18, 24):
+        elif number in (17, 18, 24, 25):
             lba = argument if self.high_capacity else argument // 512
             if self.idle:
                 self.out[:] = b"\xFF\x05"
@@ -156,10 +192,11 @@ class SdCard:
                 self.out[:] = b"\xFF\x40"       # номер за краем карты
             else:
                 self.out[:] = b"\xFF\x00"
-                if number == 24:
+                if number in (24, 25):
+                    self.multi_write, self.program_error = number == 25, False
                     self.incoming, self.incoming_lba = bytearray(), lba
                 elif number == 18:
-                    self.stream = lba
+                    self.stream, self.read_gap = lba, 0
                 else:
                     self.queue_sector(lba)
         else:
@@ -175,7 +212,7 @@ class IdeDisk:
 
     def __init__(self, blocks: Blocks, busy: int = 3) -> None:
         self.blocks, self.busy_polls = blocks, busy
-        self.regs = {"count": 1, "sector": 1, "cyl_l": 0, "cyl_h": 0, "drive": 0}
+        self.regs = {"count": 1, "sector": 1, "cyl_l": 0, "cyl_h": 0, "drive": 0, "features": 0}
         self.busy = 0
         self.error = False
         self.buffer = bytearray()
@@ -183,11 +220,27 @@ class IdeDisk:
         self.identity = random.Random(sectors_seed(blocks)).randbytes(512)
         self.commands: list[int] = []
         self.flush_fails = False
+        self.read_counts: list[int] = []
+        self.write_counts: list[int] = []
+        self.write_drq_delay = 0                # опросов без DRQ после BSY перед каждым сектором WRITE
+        self.write_end_drq = 0                  # опросов с остаточным DRQ в конце всей записи
+        self._delay = self._trailing = 0
+        self.corrupt_write: dict[int, int] = {}  # сектор → сколько раз диск молча испортит запись
+        self.left = self.next_lba = 0
+        self.smart: dict[int, bytes] = {}       # подкоманда → ответ, без ответа диск возвращает ERR
+        self.smart_commands: list[int] = []
+        self.smart_end_error = False            # ошибка после выдачи данных
 
     def status(self) -> int:
         if self.busy:
             self.busy -= 1
             return 0x80 | 0x09                  # BSY; прочие разряды при нём не верны — нарочно
+        if self._delay:
+            self._delay -= 1
+            return 0x50
+        if self._trailing:
+            self._trailing -= 1
+            return 0x58
         waits = self.buffer or self.incoming is not None
         return 0x50 | (0x08 if waits else 0) | (0x01 if self.error else 0)
 
@@ -197,38 +250,83 @@ class IdeDisk:
 
     def command(self, value: int) -> None:
         assert value == 0x08 or not self.busy, "команду дают занятому диску"
+        assert value == 0x08 or (self.incoming is None and not self._trailing), "команда до завершения WRITE"
         self.commands.append(value)
         self.busy, self.error = self.busy_polls, False
         self.buffer.clear()
         self.incoming = None
+        self._delay = self._trailing = 0
+        self.left = 0
         if value == 0x20:
             assert self.regs["drive"] & 0xE0 == 0xE0, "номер сектора не в режиме LBA"
-            assert self.regs["count"] == 1, "читаем по одному сектору"
-            data = self.blocks.read(self.lba())
-            if data is None:
-                self.error = True
-            else:
-                self.buffer += data
+            self.left = self.regs["count"] or 256
+            self.read_counts.append(self.left)
+            self.next_lba = self.lba()
+            self._read_sector()
         elif value == 0x30:
-            assert self.regs["drive"] & 0xE0 == 0xE0 and self.regs["count"] == 1
+            assert self.regs["drive"] & 0xE0 == 0xE0, "номер сектора не в режиме LBA"
+            self.left = self.regs["count"] or 256
+            self.write_counts.append(self.left)
+            self.next_lba = self.lba()
+            self._delay = self.write_drq_delay
             self.incoming = bytearray()
         elif value == 0xE7:
             self.error = self.flush_fails
         elif value == 0xEC:
             self.buffer += self.identity
+        elif value == 0xB0:
+            sub = self.regs["features"]
+            self.smart_commands.append(sub)
+            assert sub in (0xD0, 0xD1, 0xDA), "разрешено только чтение SMART"
+            if (self.regs["cyl_l"], self.regs["cyl_h"]) != (0x4F, 0xC2) or sub not in self.smart:
+                self.error = True
+            elif sub == 0xDA:
+                self.regs["cyl_l"], self.regs["cyl_h"] = self.smart[sub]
+            else:
+                self.buffer += self.smart[sub]
+
+    def _read_sector(self) -> None:
+        self.busy = self.busy_polls
+        data = self.blocks.read(self.next_lba)
+        if data is None:
+            self.left, self.error = 0, True
+        else:
+            self.buffer += data
+            self.left -= 1
+            self.next_lba += 1
 
     def put_word(self, low: int, high: int) -> None:
-        assert not self.busy and self.incoming is not None, "данные пишут, а диск их не ждёт"
+        assert not self.busy and not self._delay and self.incoming is not None, "данные пишут, а диск их не ждёт"
         self.incoming += bytes([low, high])
-        if len(self.incoming) == 512:
-            self.error = not self.blocks.write(self.lba(), bytes(self.incoming))
-            self.incoming = None
-            self.busy = self.busy_polls
+        if len(self.incoming) < 512:
+            return
+        lba = self.next_lba
+        self.busy = self.busy_polls
+        self.error = not self.blocks.write(lba, bytes(self.incoming))
+        self.incoming = None
+        if self.error:                          # секторы после сбоя принимать нельзя
+            self.left = 0
+            return
+        if self.corrupt_write.get(lba, 0) > 0:
+            self.corrupt_write[lba] -= 1
+            data = self.blocks.data[lba]
+            self.blocks.data[lba] = data[:-1] + bytes([data[-1] ^ 1])
+        self.left -= 1
+        self.next_lba += 1
+        if self.left:
+            self._delay = self.write_drq_delay
+            self.incoming = bytearray()
+        else:
+            self._trailing = self.write_end_drq
 
     def word(self) -> tuple[int, int]:
         assert not self.busy and self.buffer, "данные читают, а диск их не давал"
         low, high = self.buffer[0], self.buffer[1]
         del self.buffer[:2]
+        if not self.buffer and self.left:
+            self._read_sector()
+        if not self.buffer and self.commands[-1] == 0xB0:
+            self.busy, self.error = self.busy_polls, self.smart_end_error
         return low, high
 
 
@@ -281,13 +379,13 @@ class IdeBus:
 
 
 NEMO = {0xF0: "command", 0xD0: "drive", 0xB0: "cyl_h", 0x90: "cyl_l", 0x70: "sector", 0x50: "count",
-        0x10: "data_l", 0x11: "data_h"}
+        0x30: "features", 0x10: "data_l", 0x11: "data_h"}
 # Клавиатура ZX: разряд старшего байта порта #FE → клавиши разрядов 0…4
 KEYBOARD = {0x01: "CS Z X C V", 0x02: "A S D F G", 0x04: "Q W E R T", 0x08: "1 2 3 4 5", 0x10: "0 9 8 7 6", 0x20: "P O I U Y",
             0x40: "ENTER L K J H", 0x80: "SPACE SS M N B"}
 
 SMUC = {0xFF: "command", 0xFE: "drive", 0xFD: "cyl_h", 0xFC: "cyl_l", 0xFB: "sector", 0xFA: "count",
-        0xF8: "data_l", 0xD8: "data_h"}
+        0xF9: "features", 0xF8: "data_l", 0xD8: "data_h"}
 
 
 class Evo:

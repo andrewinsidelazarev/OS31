@@ -1,0 +1,5 @@
+kind picture
+format bmp BMP
+mime image/bmp
+names bmp dib
+starts 42 4D

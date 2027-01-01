@@ -7,3 +7,11 @@ crate-type = ["staticlib"]
 
 [dependencies]
 os = { path = "../../sdk/rust" }
+
+# Служба обрабатывает каждый отсчёт звука: здесь скорость важнее размера, а проверка переполнения в таких циклах стоит заметно.
+[profile.release.package.audio]
+opt-level = 3
+overflow-checks = false
+[profile.release.package.os]
+opt-level = 3
+overflow-checks = false

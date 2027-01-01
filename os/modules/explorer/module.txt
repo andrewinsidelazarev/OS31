@@ -1,18 +1,26 @@
 name explorer
 about Файлы: проводник, а со второй панелью — коммандер
 kind service
-version 0.1.0
-provides app.files 1.0
+version 0.5.1
+provides app.files 1.1
 needs screen 1.1
 needs settings 1.0
-needs files 2.2
-wants shell 1.1
+needs files 2.4
+wants shell 1.6
+wants library 1.4
+wants programs 1.4
+wants clipboard 1.0
 wants clock 1.1
 wants evo 1.1
+wants formats 1.1
+wants archive 1.0
+wants net 1.5
+wants tls 1.0
 right files
 right files.write
+right net
 right programs
 right settings.write
-memory 6M
+memory 16M
 stack 48K
 priority 5

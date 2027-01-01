@@ -112,6 +112,8 @@ pub struct Sheet {
     shown_top: u32,
     /// Что сказано в подсказке: сколько строк выше и ниже.
     told: (u32, u32),
+    /// Язык ввода большими буквами, «EN»: он стоит в начале нижней строки окна (решение пользователя 27.12.2026).
+    language: String,
     /// На экране есть что-то от этого листа; курсор виден.
     open: bool,
     cursor: bool,
@@ -137,6 +139,7 @@ impl Sheet {
             back: 0,
             shown_top: 0,
             told: (0, 0),
+            language: String::new(),
             open: false,
             cursor: false,
             ink: WHITE,
@@ -194,6 +197,31 @@ impl Sheet {
     }
     fn oldest(&self) -> u32 {
         (self.line + 1).saturating_sub(self.keep)
+    }
+    /// То, что сейчас видно на экране, текстом: строка за строкой, без пробелов в конце и без пустых строк внизу. Выделить
+    /// кусок в консоли нечем, поэтому «копировать» берёт весь видимый экран. Строка, которая не поместилась и продолжилась на
+    /// следующей, склеивается обратно в одну.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for i in 0..self.height {
+            let row = &self.rows[((self.top() + i) % ROWS) as usize];
+            if row.wrapped && out.ends_with('\n') {
+                out.pop();
+            }
+            let line: String = row.cells.iter().map(|cell| unicode(cell.letter)).collect();
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+        out.truncate(out.trim_end().len());
+        out
+    }
+    /// Язык ввода сменили: нижнюю строку окна надо написать заново.
+    pub fn language(&mut self, mark: &str) {
+        let mark = mark.to_uppercase();
+        if mark != self.language {
+            self.language = mark;
+            self.told = (u32::MAX, u32::MAX); // такого не бывает: подсказка перерисуется
+        }
     }
     /// Листать: больше нуля — назад, к старым строкам.
     pub fn scroll(&mut self, by: i32) {
@@ -377,14 +405,20 @@ impl Sheet {
         self.told = (above, below);
         let lines = |count: u32| if count == 1 { "line" } else { "lines" };
         let right = match (above, below) {
-            (0, 0) => String::from("Page Up, Page Down: scroll"),
+            (0, 0) => String::from("PgUp, PgDn: scroll"),
             (_, 0) => format!("Page Up: {above} more {} above", lines(above)),
             (0, _) => format!("Page Down: {below} more {} below", lines(below)),
             _ => format!("Page Up: {above} above   Page Down: {below} below"),
         };
         let y = self.height as i32 * line;
         to.fill(Rect::new(0, y, COLUMNS as i32 * glyph, line), HINT_BACK);
-        to.text(screen::MONO, glyph, y, "F1: commands   Tab: finish a word", HINT_QUIET);
+        // Слева — язык ввода и клавиши, о которых иначе не узнать. Справа — куда листать; когда там длинно, слева остаётся
+        // короткое. Язык — ярко: набранное в консоли исполняется, и раскладку лучше видеть до того, как начал печатать.
+        let from = 1 + if self.language.is_empty() { 0 } else { self.language.chars().count() + 2 };
+        let keys = "F1: help  Tab: finish  Ctrl+V: paste  Ctrl+Ins: copy";
+        let left = if from + keys.len() + 2 + right.len() + 1 <= COLUMNS { keys } else { "F1: help  Tab: finish" };
+        to.text(screen::MONO, glyph, y, &self.language, HINT_LOUD);
+        to.text(screen::MONO, from as i32 * glyph, y, left, HINT_QUIET);
         let x = (COLUMNS - 1 - right.len()) as i32 * glyph;
         to.text(screen::MONO, x, y, &right, if (above, below) == (0, 0) { HINT_QUIET } else { HINT_LOUD });
     }

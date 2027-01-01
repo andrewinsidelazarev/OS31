@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Временные узлы</title>
+<!-- innerHTML разбирает текст во временном узле и освобождает его. Наблюдатель не должен получить запись о чужом узле. -->
+<body>
+<script>
+  let bad = 0, seen = 0;
+  new MutationObserver(list => {
+    for (const record of list) {
+      seen++;
+      if (!(record.target instanceof Node) || !document.contains(record.target) && record.target.nodeType === 11) bad++;
+    }
+  }).observe(document, { childList: true, subtree: true });
+  const box = document.createElement("div");
+  document.body.append(box);
+  let step = 0;
+  (function next() {
+    for (let at = 0; at < 200; at++) box.innerHTML = `<b>${step}</b><i>${at}</i>`;
+    const junk = []; for (let at = 0; at < 20000; at++) junk.push({ at });
+    if (++step < 40) return setTimeout(next);
+    console.log(bad === 0 && seen === 7802 ? "fragment ok" : `fragment bad ${bad} ${seen}`);
+  })();
+</script>

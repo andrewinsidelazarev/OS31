@@ -343,6 +343,19 @@ class WifiTest(unittest.TestCase):
         self.app.join("home")                                                           # открытая сеть
         self.assertIsNone(self.settings.text("wifi.1.password"))
 
+    def test_program_from_a_disk(self) -> None:
+        """По сетям вокруг узнают, где стоит плата. Программе с диска их не покажем: ей хватит того, есть ли связь."""
+        self.begin([Point("home")])
+        self.app.join("home")
+        alien, guest = App("", "game"), App("wifi", "scanner")
+        self.apps += [alien, guest]
+        alien.placed("/evo/Game.app"), guest.placed("/evo/Scanner.app")
+        self.assertEqual(self.app.state()[2], "home")
+        self.assertEqual(alien.state()[::2], (self.app.state()[0], ""))
+        self.refused("DENIED", None, alien.scan)
+        self.refused("DENIED", None, lambda: alien.do("KNOWN", 0, room=33))
+        self.assertEqual((guest.state()[2], guest.known()), ("home", ["home"]))
+
     def test_events(self) -> None:
         self.begin([Point("home", "secret-123")])
         self.wait_state("ALONE")

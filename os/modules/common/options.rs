@@ -8,6 +8,19 @@ use os::{
     words::Words,
 };
 
+/// Значок службы ОС: приложения, у которого он мог бы быть, у неё нет.
+pub fn service_icon(service: &str) -> Icon {
+    match service {
+        "weather" => &icons::PARTLY,
+        "nettime" => &icons::CLOCK,
+        "update" => &icons::UPDATE,
+        "programs" => &icons::APPS,
+        "console" | "netserial" => &icons::CODE,
+        "netinput" => &icons::KEYBOARD,
+        "smb" | "ftp" => &icons::SHARE,
+        _ => &icons::NETWORK,
+    }
+}
 pub struct Tab {
     /// Этим именем вкладку называют другие программы; оно же — конец ключа её названия.
     pub name: &'static str,
@@ -19,10 +32,10 @@ pub struct Tab {
 pub static TABS: [Tab; 13] = [
     Tab { name: "desk", title: "tab.desk", icon: &icons::DESKTOP, rows: &[
         "desk.garden", "desk.theme", "desk.wall", "desk.fit", "desk.folder",
-        "w.start", "w.groups", "w.windows", "w.language", "w.bluetooth", "w.sound", "w.wifi", "w.clock", "w.title", "w.folder",
+        "w.start", "w.groups", "w.windows", "w.language", "w.bluetooth", "w.sound", "w.wifi", "w.clock", "w.weather", "w.playing", "w.title", "w.folder",
     ] },
-    Tab { name: "screen", title: "tab.screen", icon: &icons::MONITOR, rows: &["screen.size", "screen.hz", "screen.idle", "light"] },
-    Tab { name: "sound", title: "tab.sound", icon: &icons::SOUND, rows: &["sound.where", "sound.level", "sound.programs"] },
+    Tab { name: "screen", title: "tab.screen", icon: &icons::MONITOR, rows: &["screen.size", "screen.hz", "screen.idle", "light", "screen.hints"] },
+    Tab { name: "sound", title: "tab.sound", icon: &icons::SOUND, rows: &["sound.where", "sound.level", "sound.mute", "sound.test", "sound.programs"] },
     Tab { name: "language", title: "tab.language", icon: &icons::KEYBOARD, rows: &[
         "lang.system", "lang.input", "lang.keys", "lang.each", "lang.own", "keyboard.delay", "keyboard.rate", "keyboard.num", "keyboard.try",
         "keyboard.list",
@@ -33,17 +46,17 @@ pub static TABS: [Tab; 13] = [
     ] },
     Tab { name: "bluetooth", title: "tab.bluetooth", icon: &icons::BLUETOOTH, rows: &["air.on", "air.name", "air.known", "air.search", "air.visible"] },
     Tab { name: "network", title: "tab.network", icon: &icons::WIFI3, rows: &[
-        "wifi.on", "wifi.list", "net.way", "net.name", "share.smb", "share.ftp", "proxy", "proxy.on",
+        "wifi.on", "wifi.list", "net.way", "net.name", "share.smb", "share.ftp", "access.apps", "access.services", "proxy", "proxy.on",
     ] },
     Tab { name: "time", title: "tab.time", icon: &icons::CLOCK, rows: &[
-        "time.now", "zone.city", "zone.summer", "internet.on", "internet.sync", "internet.server", "evoclock.read", "evoclock.write", "time.hours", "time.week",
+        "time.now", "zone.city", "zone.summer", "weather.place", "weather.now", "weather.source", "internet.on", "internet.sync", "internet.server", "evoclock.read", "evoclock.write", "time.hours", "time.week",
     ] },
-    Tab { name: "disks", title: "tab.disks", icon: &icons::SD, rows: &["disks.all", "evodisk.write", "files.two", "files.hidden", "cache", "cache.clean"] },
+    Tab { name: "disks", title: "tab.disks", icon: &icons::SD, rows: &["disks.all", "evodisk.write", "files.two", "files.hidden", "files.system", "cache", "cache.clean"] },
     Tab { name: "apps", title: "tab.apps", icon: &icons::APPS, rows: &["apps.new", "apps.running", "apps.rights"] },
     Tab { name: "trust", title: "tab.trust", icon: &icons::SHIELD, rows: &["lan.on", "cert.own", "cert.add", "cert.built", "cert.all"] },
-    Tab { name: "update", title: "tab.update", icon: &icons::UPDATE, rows: &["update.now", "update.file", "update.last", "update.daily", "update.source"] },
+    Tab { name: "update", title: "tab.update", icon: &icons::UPDATE, rows: &["update.now", "update.tang", "update.file", "update.last", "update.daily", "update.source"] },
     Tab { name: "about", title: "tab.about", icon: &icons::INFO, rows: &[
-        "about.os", "about.memory", "about.time", "settings.save", "settings.restore", "settings.reset", "about.journal", "about.modules",
+        "about.os", "about.memory", "about.flash", "about.heat", "about.time", "settings.save", "settings.restore", "settings.reset", "about.journal", "about.modules",
     ] },
 ];
 
@@ -77,7 +90,8 @@ pub fn rank(wanted: &str, title: &str, about: &str) -> Option<u8> {
         plain(about).contains(wanted).then_some(2)
     }
 }
-/// Найти по словам: подходящее лучше — раньше. Строка — номер вкладки и имя: пустое, если это она сама.
+/// Найти по словам: подходящее лучше — раньше, а из подходящего одинаково раньше вкладки. Строка — номер вкладки и имя: пустое, если это
+/// она сама.
 pub fn search(query: &str, words: &Words) -> Vec<(u8, usize, &'static str)> {
     let wanted = plain(query);
     let mut found = Vec::new();
@@ -90,6 +104,6 @@ pub fn search(query: &str, words: &Words) -> Vec<(u8, usize, &'static str)> {
             found.extend(rank(&wanted, words.say(row), about).or(whole.map(|_| 3)).map(|rank| (rank, number, *row)));
         }
     }
-    found.sort_by_key(|(rank, ..)| *rank);
+    found.sort_by_key(|(rank, _, row)| (*rank, !row.is_empty()));
     found
 }

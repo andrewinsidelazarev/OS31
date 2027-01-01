@@ -9,6 +9,7 @@ struct Source {                                   // откуда берутся
   Result failure;
 };
 // size и sha256 — каким должен быть файл целиком; 0 и nullptr — неизвестно. Вернулась удача — осталось вызвать restart().
+// Вместо выпуска может прийти ядро для Tang: тогда restart() не нужен, это скажет core в ответе.
 Result install(Source& source, uint32_t size, const uint8_t* sha256);
 Result install_file(const char* path);
 Result go_back();                                 // вернуться к другой копии

@@ -23,6 +23,7 @@ class SectorCache {
   SectorCache(BlockClient& disk, Holder holder) : disk_(disk), holder_(holder) {}
   void begin(uint32_t block_size) { block_size_ = block_size; }          // новый носитель
   void clear();                                                          // забыть всё и вернуть память
+  uint32_t trim();                                                       // когда снова проверить, не тесно ли другим
 
   int read(uint32_t block, uint32_t end, void* to);                      // один блок; end — дальше этого места читать нельзя
   void written(uint32_t block, uint32_t count, const uint8_t* data);     // на диске теперь это; nullptr — неизвестно что
@@ -31,10 +32,11 @@ class SectorCache {
   uint32_t used_at() const { return used_at_; }                          // мс: когда кэш пригодился в последний раз
 
  private:
-  static constexpr uint32_t slot_count = 32, slot_size = 16384, first_read = 4096;
+  static constexpr uint32_t slot_count = 32, small = 4, slot_size = 16384, first_read = 4096;
   struct Slot { uint8_t* data; uint32_t first, count, used; };           // count = 0 — пуст
 
   int find(uint32_t block) const;
+  int oldest() const;
   int room();
   int load(uint32_t block, uint32_t end, int& index);
 
@@ -42,6 +44,8 @@ class SectorCache {
   const Holder holder_;
   uint32_t block_size_ = 0, clock_ = 0, taken_ = 0, used_at_ = 0;        // taken_ — сколько кусков получено из общей памяти
   Slot slots_[slot_count] = {};
+  uint32_t checked_ = 0;
+  bool tight_ = false;
 };
 
 }  // namespace files

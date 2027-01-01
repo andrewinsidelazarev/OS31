@@ -100,12 +100,29 @@ module tb_ports;
 
     reg     d_hold_arm = 1'b0;
     integer d_pk_cnt = 0;
+`ifdef VERILATOR
+    // В этой модели выходной регистр sddma.m_req и провод d_req объединены.
+    // force на нём теряет сам запрос после release. Задерживаем его на входе
+    // моста. В этом сценарии, кроме DMA, работает только развёртка.
+    bit d_stall = 0;
+    always @(posedge dut.clk_mem) if (d_stall &&
+        (!dut.core.d_req || dut.core.p_req || dut.core.b_go || dut.core.d_ack))
+        $fatal(1, "DMA request not held or unexpected client");
+`endif
     always @(posedge dut.core.sddma.m_req) if (d_hold_arm) begin
         d_pk_cnt = d_pk_cnt + 1;
         if (d_pk_cnt == 48) begin                 // 3 блока по 512 байт — 48 пакетов
+`ifdef VERILATOR
+            d_stall = 1;
+            force dut.core.sd_req = dut.core.s_req;
+            #10000;
+            release dut.core.sd_req;
+            d_stall = 0;
+`else
             force dut.core.d_req = 1'b0;
             #10000;
             release dut.core.d_req;
+`endif
         end
     end
 
@@ -289,7 +306,7 @@ module tb_ports;
         do begin #10000; reg_rd(8'h02, v); t = t + 1; end while (v[0] !== 1'b1 && t < 400);
         if (v[0] !== 1'b1) begin err("SDRAM не готова"); $finish; end
         sd_err_train = sdram.errors;
-        reg_rd(8'h01, v); if (v[31:24] !== 8'h10 || v[15:0] !== 16'h000A) err($sformatf("VERSION %08h", v));
+        reg_rd(8'h01, v); if (v[31:24] !== 8'h10 || v[15:0] !== 16'h000B) err($sformatf("VERSION %08h", v));
         reg_rd(8'h3C, v); check("BOOT: слот 4, переход в слот 0", v, 32'hB000_0004);
 
         // ---- 1. MODE после сброса; моста flash нет ----

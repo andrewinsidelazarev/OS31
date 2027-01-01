@@ -80,12 +80,18 @@ pub fn adopt() {
     }
 }
 
-/// Запустить. Ошибка — вместе со словом ядра: какого интерфейса не хватает.
-pub fn start(app: App, arguments: &[u8]) -> core::result::Result<u32, (Error, String)> {
+/// При повторном запуске «Видео» сообщаем оболочке номер действующего плеера.
+pub fn start(app: App, arguments: &[u8]) -> core::result::Result<u32, (Error, u32, String)> {
     let (rights, place) = (app.about.rights(), app.place());
     // Замок держим и во время запуска: программа может кончиться сразу, а поток watch должен найти её в списке.
     let mut state = STATE.lock();
-    let (process, number) = Process::launch(&app.image, &Launch { arguments, rights: &rights, place: &place })?;
+    // У Video.app одна видеоплоскость. Проверка и запуск под одним замком,
+    // включая запуск из консоли и копии приложения с другого диска.
+    if app.about.name == "video" && let Some(player) = state.running.iter().find(|p| p.name == "video") {
+        return Err((Error::EXISTS, player.number, String::new()));
+    }
+    let (process, number) = Process::launch(&app.image, &Launch { arguments, rights: &rights, place: &place, ..Launch::default() })
+        .map_err(|(why, word)| (why, 0, word))?;
     state.running.push(Running { number, process, name: app.about.name, version: app.about.version, bundle: app.bundle, copy: app.copy });
     Ok(number)
 }

@@ -1065,10 +1065,11 @@ static FRESULT sync_window (	/* Returns FR_OK or FR_DISK_ERR */
 
 	if (fs->wflag) {	/* Is the disk access window dirty? */
 		if (disk_write(fs->pdrv, fs->win, fs->winsect, 1) == RES_OK) {	/* Write it back into the volume */
-			fs->wflag = 0;	/* Clear window dirty flag */
 			if (fs->winsect - fs->fatbase < fs->fsize) {	/* Is it in the 1st FAT? */
-				if (fs->n_fats == 2) disk_write(fs->pdrv, fs->win, fs->winsect + fs->fsize, 1);	/* Reflect it to 2nd FAT if needed */
+				/* VDAC4 OS: do not confirm a new allocation count if the mirror failed. */
+				if (fs->n_fats == 2 && disk_write(fs->pdrv, fs->win, fs->winsect + fs->fsize, 1) != RES_OK) return FR_DISK_ERR;
 			}
+			fs->wflag = 0;	/* Clear window dirty flag */
 		} else {
 			res = FR_DISK_ERR;
 		}
@@ -1119,16 +1120,17 @@ static FRESULT sync_fs (	/* Returns FR_OK or FR_DISK_ERR */
 	res = sync_window(fs);
 	if (res == FR_OK) {
 		if (fs->fsi_flag == 1) {	/* Allocation changed? */
-			fs->fsi_flag = 0;
 			if (fs->fs_type == FS_FAT32) {	/* FAT32: Update FSInfo sector */
 				/* Create FSInfo structure */
 				memset(fs->win, 0, SS(fs));
 				st_32(fs->win + FSI_LeadSig, 0x41615252);		/* Leading signature */
 				st_32(fs->win + FSI_StrucSig, 0x61417272);		/* Structure signature */
 				st_32(fs->win + FSI_Free_Count, fs->free_clst);	/* Number of free clusters */
-				st_32(fs->win + FSI_Nxt_Free, fs->last_clst);	/* Last allocated culuster */
+				st_32(fs->win + FSI_Nxt_Free, fs->last_clst);	/* Last allocated cluster */
 				st_32(fs->win + FSI_TrailSig, 0xAA550000);		/* Trailing signature */
-				disk_write(fs->pdrv, fs->win, fs->winsect = fs->volbase + 1, 1);	/* Write it into the FSInfo sector (Next to VBR) */
+				/* VDAC4 OS: an unknown count is safe until files finishes its incremental scan. */
+				if (disk_write(fs->pdrv, fs->win, fs->winsect = fs->volbase + 1, 1) != RES_OK) return FR_DISK_ERR;
+				fs->fsi_pending = (fs->free_clst == 0xFFFFFFFF);
 			}
 #if FF_FS_EXFAT
 			else if (fs->fs_type == FS_EXFAT) {	/* exFAT: Update PercInUse field in BPB */
@@ -1142,6 +1144,7 @@ static FRESULT sync_fs (	/* Returns FR_OK or FR_DISK_ERR */
 				}
 			}
 #endif
+			fs->fsi_flag = 0;
 		}
 		/* Make sure that no pending write process in the lower layer */
 		if (disk_ioctl(fs->pdrv, CTRL_SYNC, 0) != RES_OK) res = FR_DISK_ERR;
@@ -3661,20 +3664,25 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 		/* Get FSInfo if available */
 		fs->last_clst = fs->free_clst = 0xFFFFFFFF;		/* Invalidate cluster allocation information */
 		fs->fsi_flag = 0x80;	/* Disable FSInfo by default */
-		if (fmt == FS_FAT32
+		/* VDAC4 OS: never mistake the FAT, backup VBR or unrelated data for writable FSInfo. */
+		if (fmt == FS_FAT32 && nrsv > 1 && ld_16(fs->win + BPB_BkBootSec32) != 1
 			&& ld_16(fs->win + BPB_FSInfo32) == 1	/* FAT32: Enable FSInfo feature only if FSInfo sector is next to VBR */
 			&& move_window(fs, bsect + 1) == FR_OK)
 		{
-			fs->fsi_flag = 0;
 			if (   ld_32(fs->win + FSI_LeadSig) == 0x41615252	/* Load FSInfo data if available */
 				&& ld_32(fs->win + FSI_StrucSig) == 0x61417272
 				&& ld_32(fs->win + FSI_TrailSig) == 0xAA550000)
 			{
+				fs->fsi_flag = 0;
 #if (FF_FS_NOFSINFO & 1) == 0	/* Get free cluster count if trust it */
 				fs->free_clst = ld_32(fs->win + FSI_Free_Count);
+#else
+				/* VDAC4 OS: discard an unverified on-disk count on the first actual modification. */
+				fs->fsi_flag = 1;
 #endif
 #if (FF_FS_NOFSINFO & 2) == 0	/* Get next free cluster if rtust it */
 				fs->last_clst = ld_32(fs->win + FSI_Nxt_Free);
+				if (fs->last_clst < 2 || fs->last_clst >= fs->n_fatent) fs->last_clst = 0xFFFFFFFF;
 #endif
 			}
 		}
@@ -3683,6 +3691,9 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 
 	fs->fs_type = (BYTE)fmt;/* FAT sub-type (the filesystem object gets valid) */
 	fs->id = ++Fsid;		/* Volume mount ID */
+#if !FF_FS_READONLY
+	fs->count_next = fs->count_free = fs->fsi_pending = 0;	/* VDAC4 OS: no scan carries over to another medium */
+#endif
 
 #if FF_USE_LFN == 1			/* Initilize pointers to the static working buffers */
 	fs->lfnbuf = LfnBuf;	/* LFN working buffer */
@@ -6104,13 +6115,14 @@ FRESULT f_mkfs (
 {
 	static const WORD cst[] = {1, 4, 16, 64, 256, 512, 0};	/* Cluster size boundary for FAT volume (4K sector unit) */
 	static const WORD cst32[] = {1, 2, 4, 8, 16, 32, 0};	/* Cluster size boundary for FAT32 volume (128K sector unit) */
-	static const MKFS_PARM defopt = {FM_ANY, 0, 0, 0, 0};	/* Default parameter */
+	static const MKFS_PARM defopt = {FM_ANY, 0, 0, 0, 0, 0};	/* Default parameter */
 	BYTE fsopt, fsty, sys, pdrv, ipart;
 	BYTE *buf;
 	BYTE *pte;
 	WORD ss;	/* Sector size */
 	DWORD sz_buf, sz_blk, n_clst, pau, nsect, n, vsn;
 	LBA_t sz_vol, b_vol, b_fat, b_data;		/* Volume size, base LBA of volume, base LBA of FAT and base LBA of data */
+	LBA_t volume_offset;						/* VDAC4 OS: physical LBA for the BPB, independent of slice-relative I/O */
 	LBA_t sect, lba[2];
 	DWORD sz_rsv, sz_fat, sz_dir, sz_au;	/* Size of reserved area, FAT area, directry area, data area and cluster */
 	UINT n_fat, n_root, i;					/* Number of FATs, number of roor directory entries and some index */
@@ -6133,6 +6145,9 @@ FRESULT f_mkfs (
 
 	/* Get physical drive parameters (sz_drv, sz_blk and ss) */
 	if (!opt) opt = &defopt;	/* Use default parameter if it is not given */
+	/* VDAC4 OS: write the label with the rest of the metadata, including both FAT32 VBRs. */
+	const size_t label_len = opt->label ? strlen(opt->label) : 0;
+	if (label_len > 11) return FR_INVALID_PARAMETER;
 	sz_blk = opt->align;
 	if (sz_blk == 0) disk_ioctl(pdrv, GET_BLOCK_SIZE, &sz_blk);					/* Block size from the parameter or lower layer */
  	if (sz_blk == 0 || sz_blk > 0x8000 || (sz_blk & (sz_blk - 1))) sz_blk = 1;	/* Use default if the block size is invalid */
@@ -6219,6 +6234,8 @@ FRESULT f_mkfs (
 	}
 
 	/* Now start to create an FAT volume at b_vol and sz_vol */
+	volume_offset = b_vol;
+	if ((fsopt & FM_SFD) && disk_ioctl(pdrv, FF_GET_SLICE_START, &volume_offset) != RES_OK) LEAVE_MKFS(FR_DISK_ERR);
 
 	do {	/* Pre-determine the FAT type */
 		if (FF_FS_EXFAT && (fsopt & FM_EXFAT)) {	/* exFAT possible? */
@@ -6309,6 +6326,8 @@ FRESULT f_mkfs (
 
 		/* Initialize the allocation bitmap */
 		sect = b_data; nsect = (szb_bit + ss - 1) / ss;	/* Start of bitmap and number of bitmap sectors */
+		n = nsect + sz_fat + sz_au + 24;	/* VDAC4 OS: remaining writes (bitmap, FAT, root and both boot regions) */
+		disk_ioctl(pdrv, FF_FORMAT_LEFT, &n);
 		nbit = clen[0] + clen[1] + clen[2];				/* Number of clusters in-use by system (bitmap, up-case and root-dir) */
 		do {
 			memset(buf, 0, sz_buf * ss);				/* Initialize bitmap buffer */
@@ -6342,7 +6361,9 @@ FRESULT f_mkfs (
 
 		/* Initialize the root directory */
 		memset(buf, 0, sz_buf * ss);
-		buf[SZDIRE * 0 + 0] = ET_VLABEL;			/* Volume label entry (no label) */
+		buf[SZDIRE * 0 + 0] = ET_VLABEL;
+		buf[XDIR_NumLabel] = (BYTE)label_len;
+		for (i = 0; i < label_len; i++) st_16(buf + XDIR_Label + i * 2, (BYTE)opt->label[i]);
 		buf[SZDIRE * 1 + 0] = ET_BITMAP;			/* Bitmap entry */
 		st_32(buf + SZDIRE * 1 + 20, 2);			/*  cluster */
 		st_32(buf + SZDIRE * 1 + 24, szb_bit);		/*  size */
@@ -6364,7 +6385,7 @@ FRESULT f_mkfs (
 			/* Main record (+0) */
 			memset(buf, 0, ss);
 			memcpy(buf + BS_JmpBoot, "\xEB\x76\x90" "EXFAT   ", 11);	/* Boot jump code (x86), OEM name */
-			st_64(buf + BPB_VolOfsEx, b_vol);						/* Volume offset in the physical drive [sector] */
+			st_64(buf + BPB_VolOfsEx, volume_offset);				/* Volume offset in the physical drive [sector] */
 			st_64(buf + BPB_TotSecEx, sz_vol);						/* Volume size [sector] */
 			st_32(buf + BPB_FatOfsEx, (DWORD)(b_fat - b_vol));		/* FAT offset [sector] */
 			st_32(buf + BPB_FatSzEx, sz_fat);						/* FAT size [sector] */
@@ -6377,6 +6398,8 @@ FRESULT f_mkfs (
 			for (buf[BPB_SecPerClusEx] = 0, i = sz_au; i >>= 1; buf[BPB_SecPerClusEx]++) ;	/* Log2 of cluster size [sector] */
 			buf[BPB_NumFATsEx] = 1;					/* Number of FATs */
 			buf[BPB_DrvNumEx] = 0x80;				/* Drive number (for int13) */
+			/* VDAC4 OS: even a fresh small volume can have a nonzero percentage in use. */
+			buf[BPB_PercInUseEx] = (BYTE)((QWORD)(clen[0] + clen[1] + clen[2]) * 100 / n_clst);
 			st_16(buf + BS_BootCodeEx, 0xFEEB);	/* Boot code (x86) */
 			st_16(buf + BS_55AA, 0xAA55);			/* Signature (placed here regardless of sector size) */
 			for (i = sum = 0; i < ss; i++) {		/* VBR checksum */
@@ -6483,6 +6506,8 @@ FRESULT f_mkfs (
 		disk_ioctl(pdrv, CTRL_TRIM, lba);
 #endif
 		/* Create FAT VBR */
+		n = sz_fat * n_fat + (fsty == FS_FAT32 ? pau + 4 : sz_dir + 1);	/* VDAC4 OS: FATs, root and boot sectors */
+		disk_ioctl(pdrv, FF_FORMAT_LEFT, &n);
 		memset(buf, 0, ss);
 		memcpy(buf + BS_JmpBoot, "\xEB\xFE\x90" "MSDOS5.0", 11);	/* Boot jump code (x86), OEM name */
 		st_16(buf + BPB_BytsPerSec, ss);				/* Sector size [byte] */
@@ -6498,7 +6523,7 @@ FRESULT f_mkfs (
 		buf[BPB_Media] = 0xF8;							/* Media descriptor byte */
 		st_16(buf + BPB_SecPerTrk, 63);					/* Number of sectors per track (for int13) */
 		st_16(buf + BPB_NumHeads, 255);					/* Number of heads (for int13) */
-		st_32(buf + BPB_HiddSec, (DWORD)b_vol);			/* Volume offset in the physical drive [sector] */
+		st_32(buf + BPB_HiddSec, (DWORD)volume_offset);	/* Volume offset in the physical drive [sector] */
 		if (fsty == FS_FAT32) {
 			st_32(buf + BS_VolID32, vsn);				/* VSN */
 			st_32(buf + BPB_FATSz32, sz_fat);			/* FAT size [sector] */
@@ -6508,6 +6533,10 @@ FRESULT f_mkfs (
 			buf[BS_DrvNum32] = 0x80;					/* Drive number (for int13) */
 			buf[BS_BootSig32] = 0x29;					/* Extended boot signature */
 			memcpy(buf + BS_VolLab32, "NO NAME    " "FAT32   ", 19);	/* Volume label, FAT signature */
+			if (label_len) {
+				memset(buf + BS_VolLab32, ' ', 11);
+				memcpy(buf + BS_VolLab32, opt->label, label_len);
+			}
 		} else {
 			st_32(buf + BS_VolID, vsn);					/* VSN */
 			st_16(buf + BPB_FATSz16, (WORD)sz_fat);		/* FAT size [sector] */
@@ -6520,15 +6549,16 @@ FRESULT f_mkfs (
 
 		/* Create FSINFO record if needed */
 		if (fsty == FS_FAT32) {
-			disk_write(pdrv, buf, b_vol + 6, 1);		/* Write backup VBR (VBR + 6) */
+			/* VDAC4 OS: failures of the backup VBR or either FSInfo sector must abort the format. */
+			if (disk_write(pdrv, buf, b_vol + 6, 1) != RES_OK) LEAVE_MKFS(FR_DISK_ERR);
 			memset(buf, 0, ss);
 			st_32(buf + FSI_LeadSig, 0x41615252);
 			st_32(buf + FSI_StrucSig, 0x61417272);
 			st_32(buf + FSI_Free_Count, n_clst - 1);	/* Number of free clusters */
 			st_32(buf + FSI_Nxt_Free, 2);				/* Last allocated cluster# */
 			st_16(buf + BS_55AA, 0xAA55);
-			disk_write(pdrv, buf, b_vol + 7, 1);		/* Write backup FSINFO (VBR + 7) */
-			disk_write(pdrv, buf, b_vol + 1, 1);		/* Write original FSINFO (VBR + 1) */
+			if (disk_write(pdrv, buf, b_vol + 7, 1) != RES_OK) LEAVE_MKFS(FR_DISK_ERR);
+			if (disk_write(pdrv, buf, b_vol + 1, 1) != RES_OK) LEAVE_MKFS(FR_DISK_ERR);
 		}
 
 		/* Initialize FAT area */
@@ -6551,11 +6581,17 @@ FRESULT f_mkfs (
 			} while (nsect);
 		}
 
-		/* Initialize root directory (fill with zero) */
+		/* Initialize root directory (VDAC4 OS: optional FAT32 volume label) */
+		if (fsty == FS_FAT32 && label_len) {
+			memset(buf, ' ', 11);
+			memcpy(buf, opt->label, label_len);
+			buf[DIR_Attr] = AM_VOL;
+		}
 		nsect = (fsty == FS_FAT32) ? pau : sz_dir;	/* Number of root directory sectors */
 		do {
 			n = (nsect > sz_buf) ? sz_buf : nsect;
 			if (disk_write(pdrv, buf, sect, (UINT)n) != RES_OK) LEAVE_MKFS(FR_DISK_ERR);
+			memset(buf, 0, SZDIRE);
 			sect += n; nsect -= n;
 		} while (nsect);
 	}

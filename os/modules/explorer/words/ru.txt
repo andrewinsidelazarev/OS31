@@ -1,10 +1,6 @@
 # Русский. В строке — ключ, пробел и слова. Чего здесь нет, берётся из en.txt.
 files Файлы
 disks Диски
-disk.sys Диск ОС
-disk.evo Карта Evo
-disk.part раздел
-disk.tang Карта Tang
 two Две панели
 one Одна панель
 name Имя
@@ -21,56 +17,153 @@ empty Здесь пусто
 count всего:
 marked отмечено:
 free свободно
+hint.back Назад
+hint.up На уровень выше
 key.open открыть
 key.up выше
+key.button выбрать кнопку
 key.other другая панель
 key.name имя
 key.copy копировать
 key.paste вставить
-key.move перенести
+key.move переместить
 key.new новая папка
 key.delete удалить
-key.wall сделать обоями
+key.cut вырезать
+key.wall обои
 open Открыть
+with Открыть с помощью…
 start Запустить
 shelf Добавить в программы
+check Проверить
+check.disk Проверить диск…
 rename Переименовать
 copy Копировать
 cut Вырезать
 paste Вставить сюда
-copy.over Копировать в другую панель
-move.over Перенести в другую панель
+copy.over Копировать
+move.over Переместить
 delete Удалить
 new Новая папка
 desktop Сделать рабочим столом
 wall Сделать обоями
 refresh Обновить
-all Отметить всё
+marks Отметить…
+mark.title Отметить
+mark.all Всё
+mark.none Снять отметки
+mark.mask По маске…
+mask.title Отметить по маске
+mask.text * — любые знаки, ? — один знак; несколько масок — через ;
+mark Отметить
 new.title Новая папка
 new.name Новая папка
 rename.title Новое имя
 delete.title Удалить?
+copy.title Копировать?
+move.title Переместить?
+into Куда:
+ask.yes Да
+ask.no Нет
 delete.text Вернуть будет нельзя.
-exists.title Такое уже есть
+delete.shelf Удалятся сами файлы на дисках. Вернуть будет нельзя.
+exists.file Файл уже существует
+exists.folder Папка уже существует
+exists.files Файлы уже существуют
+exists.folders Папки уже существуют
+exists.both Файлы и папки уже существуют
 exists.text совпало имён в этой папке:
 replace Заменить
 skip Оставить прежнее
 cancel Отмена
 yes Готово
+close Закрыть
 no Отмена
 copying Копирую
 percent # %
 of из
-moving Переношу
+moving Перемещаю
 deleting Удаляю
+part.title Сделано не всё
 error.title Не получилось
 error.space На диске не хватает места
 error.readonly С этого диска можно только читать
 error.denied Нет разрешения
 error.media Диска нет на месте
 error.lost Этого здесь больше нет
-error.exists Такое имя уже занято
+error.exists Файл или папка с таким именем уже существует
 error.name Такого имени быть не может
 error.busy Файл сейчас занят
+error.occupied Сейчас занято
 error.inside Папку нельзя положить в неё саму
 error.io Диск не справился
+unpack Распаковать сюда
+unpack.to Распаковать в папку…
+unpack.title Распаковать в папку
+unpack.start Распаковать?
+unpacking Распаковываю
+exists.unpack совпало имён файлов:
+pack Упаковать в ZIP…
+pack.title Упаковать в ZIP
+packing Упаковываю
+error.big Архив вышел бы больше 4 ГБ
+error.many В ZIP помещается не больше 65 535 файлов
+error.archive Архив испорчен
+error.locked Архив закрыт паролем
+error.nested Этот архив лежит в другом. Сначала распакуйте его
+error.crowd В архиве слишком много файлов
+error.method Архив сжат способом, которого ОС не знает
+error.part Испорчено в архиве, остальное распаковано:
+error.part.locked Закрыто паролем, остальное распаковано:
+error.part.method Сжато неизвестным способом, остальное распаковано:
+link.over Копировать как ссылку
+paste.link Вставить ярлык
+link.title Создать ссылку?
+shortcut.title Создать ярлык?
+find Найти…
+find.title Найти файлы
+find.text Часть имени или маска: *.jpg. Ищет и во вложенных папках
+find.shelf Название, исполнитель, альбом или часть имени файла
+find.go Найти
+found Найдено
+finding Ищу… найдено:
+found.none Ничего не найдено
+found.many показаны первые 2000
+found.unread часть папок не прочиталась
+found.library Библиотека не ответила
+reveal Показать в папке
+locate Открыть расположение файла
+key.find найти
+programs Программ
+files.count Файлов
+system Система
+category Категория…
+category.title Категория:
+category.folder папка
+category.theme Категория
+category.genre Жанр
+category.none Не указан
+category.app Приложение OS31
+category.evo Программа Evo
+category.count Программ
+category.count.evo Программ Evo
+category.all Для всех программ в папке:
+category.note ОС запомнит выбор сама. Файл не меняется.
+category.notes ОС запомнит выбор сама. Файлы не меняются.
+category.save Сохранить
+error.nocategory В этой папке нет программ:
+error.library Библиотека ещё не дошла до этой программы:
+error.around Эту папку ссылкой не заменить: в ней лежит то, на что ссылка поведёт
+error.here Это и так лежит здесь
+get Скачать по ссылке…
+get.title Скачать по ссылке
+get.go Скачать
+get.stop Остановить загрузку
+error.link Это не ссылка
+error.server Сервер не отвечает:
+error.closed «Файлам» закрыт выход в сеть:
+error.broken Связь оборвалась, файл не скачан:
+error.nofile По этой ссылке ничего нет:
+error.login Сервер не отдаёт этот файл всем:
+error.answer Сервер не отдал файл:
+error.open Сервер отсылает на незащищённый адрес:

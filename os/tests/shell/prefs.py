@@ -3,7 +3,7 @@ import re
 import time
 
 import host
-from fakes_preferences import JOURNAL, Apps, Audio, Bluetooth, Clock, Input, NetTime, Simple, Tls, Update
+from fakes_preferences import JOURNAL, Apps, Audio, Bluetooth, Clock, Input, NetTime, Simple, Tls, Update, Weather
 from host import ABI
 from test_shell import NOW, SHELL, Desk
 
@@ -18,14 +18,16 @@ class Prefs(Desk):
     def __init__(self, settings: dict | None = None, without=(), **how) -> None:
         self.input, self.audio, self.air, self.internet, self.tls, self.update = Input(), Audio(), Bluetooth(), NetTime(), Tls(), Update()
         self.journal, self.slots = Simple("journal", lambda request: b"" if request.arg[0] else JOURNAL), Simple("slots")
-        self.lastlog, self.time, self.apps_service = Simple("lastlog"), Clock(NOW), Apps()
-        more = [self.audio, self.air, self.internet, self.tls, self.update, self.journal, self.slots, self.lastlog]
+        self.degrees = 474                                                              # десятые доли градуса, как отвечает датчик
+        self.thermometer = Simple("thermometer", ret=lambda: self.degrees & 0xFFFFFFFF)
+        self.lastlog, self.time, self.apps_service, self.weather = Simple("lastlog"), Clock(NOW), Apps(), Weather()
+        more = [self.audio, self.air, self.internet, self.tls, self.update, self.journal, self.slots, self.lastlog, self.weather, self.thermometer]
         for part in without:
             part = getattr(self, part)
             part.stop()
             more.remove(part)
         super().__init__(settings=START | (settings or {}), own={"clock": self.time, "keyboard": self.input, "programs": self.apps_service}, more=more, extra=("preferences",), **how)
-        self.input.settings = self.settings
+        self.input.settings = self.weather.settings = self.settings
         self.window = self.parts[-1]
         self.client = host.Client("program", host.PROGRAM)
 
@@ -71,7 +73,7 @@ class Prefs(Desk):
         """Ответить «Да»: эти же две буквы есть и в других словах, поэтому — те, что на одной строке с «Нет»."""
         self.see("Нет")
         self.tang.settle()
-        x, y = [at for at in self.places("Да") if any(abs(at[1] - no[1]) < 3 and at[0] > no[0] for no in self.places("Нет"))][-1]
+        x, y = [at for at in self.places("Да") if any(abs(at[1] - no[1]) < 3 and at[0] < no[0] for no in self.places("Нет"))][-1]
         self.hand.click(x + 6, y - 4)
 
     def switch(self, row: str) -> None:
@@ -83,6 +85,16 @@ class Prefs(Desk):
             found = [at for at in self.places(row) if at[0] > self.left()]
         _, y = found[-1]
         self.hand.click(self.edge() - 30, y + 6)
+
+    def gear(self, row: str) -> None:
+        """Шестерёнка стоит слева от выключателя строки."""
+        found = []
+        while not found:
+            self.see(row)
+            self.tang.settle()
+            found = [at for at in self.places(row) if at[0] > self.left()]
+        _, y = found[-1]
+        self.hand.click(self.edge() - 88, y + 6)
 
     def left(self) -> int:
         """Левый край содержимого вкладки: левее — список вкладок."""

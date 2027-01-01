@@ -2,6 +2,7 @@
 //!
 //! Контрольной суммы у линии нет, и изредка чтение приходит с ошибкой (`abi/tang.h`). Поэтому всё, от чего что-то зависит, читается
 //! дважды, а скорость берётся на ступень ниже той, на которой линия ещё работает.
+use crate::flash::SLOT;
 use core::time::Duration;
 use os::{
     Call, Service,
@@ -36,7 +37,7 @@ mod core_os {
     pub const LEAVE_MAGIC: u32 = 0x424F_4F54;
 }
 /// TS-Config (`ts_fb_core.sv`): мост к своей flash и ящик, через который ESP просит BL616.
-mod core_ts {
+pub mod core_ts {
     pub const ANSWER: u32 = 0x30;
     pub const PAGE: u32 = 0x34;
     pub const BOX: u32 = 0x200;
@@ -49,8 +50,6 @@ mod core_ts {
     pub const ANSWER_MAGIC: u32 = 0xC2;
     pub const LOADING: u32 = 0x10;
 }
-/// Слот 4 во flash Tang.
-const SLOT: u32 = 4 * 0x10_0000;
 
 const SPEEDS: [u32; 6] = [40_000_000, 26_666_667, 20_000_000, 13_333_333, 10_000_000, 5_000_000];
 const FIRST_SPEED: u32 = 1_000_000;
@@ -64,7 +63,7 @@ impl Timer {
         clock_us() - self.0 >= ms * 1000
     }
 }
-fn nap(ms: u64) {
+pub fn nap(ms: u64) {
     sleep(Duration::from_millis(ms));
 }
 
@@ -74,14 +73,21 @@ pub struct Link {
     hz: u32,
     /// Столько слов очередь ещё точно примет.
     credit: usize,
+    /// Драйвер от 1.4 может сам проверять очередь между порциями.
+    batch: bool,
     /// Номер последней просьбы к BL616.
     number: u32,
     broken: Option<&'static str>,
+    /// Команды, которые сейчас уходят: стол отдаёт их сюда и свободен. Память одна и та же, раз за разом.
+    pub words: Vec<u32>,
+    pub video: bool,
 }
+/// Сколько слов места под команды держим постоянно: больше бывает нужно только в начале, под буквы.
+const SPARE_WORDS: usize = 16 * 1024;
 
 impl Link {
     pub const fn new() -> Link {
-        Link { wire: None, hz: 0, credit: 0, number: 0, broken: None }
+        Link { wire: None, hz: 0, credit: 0, batch: true, number: 0, broken: None, words: Vec::new(), video: false }
     }
 
     // ---- Провод ----
@@ -90,12 +96,12 @@ impl Link {
         let wire = self.wire.as_ref().ok_or("this board has no line to it")?;
         wire.call(call).map(|answer| answer.ret).map_err(|_| "the line failed")
     }
-    fn read<const N: usize>(&self, address: u32) -> Done<[u32; N]> {
+    pub fn read<const N: usize>(&self, address: u32) -> Done<[u32; N]> {
         let mut words = [0; N];
         self.call(Call::new(TANG_READ).args([address, 0, 0, 0]).receive(bytes_of_mut(&mut words)))?;
         Ok(words)
     }
-    fn write(&self, address: u32, words: &[u32]) -> Done {
+    pub fn write(&self, address: u32, words: &[u32]) -> Done {
         self.call(Call::new(TANG_WRITE).args([address, 0, 0, 0]).send(bytes_of(words))).map(drop)
     }
     /// Одно слово, прочитанное дважды одинаково.
@@ -175,44 +181,14 @@ impl Link {
 
     // ---- Переход на ядро ОС ----
 
-    /// Мост TS-Config к flash Tang: послать слова (в них байты, старший первый) или принять 64 байта. `keep` — разговор продолжится.
-    fn bridge(&self, send: Option<u32>, keep: bool) -> Done<[u8; 64]> {
-        const TROUBLE: &str = "its flash is not readable";
-        if let Some(word) = send {
-            self.write(core_ts::FLASH_BUFFER, &[word])?;
-            if self.read(core_ts::FLASH_BUFFER)? != [word] {
-                return Err(TROUBLE);
-            }
-        }
-        let size = if send.is_some() { 4 } else { 64 << 8 };
-        self.write(core_ts::FLASH_COMMAND, &[size | u32::from(keep) << 16])?;
-        let timer = Timer::start();
-        while self.read::<1>(core_ts::FLASH_STATUS)?[0] & 1 != 0 {
-            if timer.passed(50) {
-                return Err(TROUBLE);
-            }
-        }
-        let mut bytes = [0; 64];
-        if send.is_none() {
-            let words: [u32; 16] = self.read(core_ts::FLASH_BUFFER)?;
-            bytes.as_chunks_mut().0.iter_mut().zip(words).for_each(|(to, word)| *to = word.to_be_bytes());
-        }
-        Ok(bytes)
-    }
     /// TS-Config → ядро ОС из слота 4: попросить BL616 и дождаться.
     pub fn boot(&mut self) -> Done {
         if self.version() & 0xFFFF < core_ts::OLDEST {
             return Err("its TS-Config core is too old");
         }
-        // Есть ли в слоте 4 ядро: синхрослово и номер микросхемы. Пустой слот оставил бы Tang без картинки.
-        const SYNC: [u8; 10] = [0xA5, 0xC3, 0x06, 0, 0, 0, 0, 0, 0x08, 0x1B];
-        const READ: u32 = 0x03 << 24;
-        self.bridge(Some(READ | SLOT), true)?;
-        let head = [self.bridge(None, true)?, self.bridge(None, false)?].concat();
-        if !head.windows(SYNC.len()).take(64).any(|part| part == SYNC) {
-            return Err("no OS core in slot 4");
+        if !self.slot_has_core()? {
+            return Err("no OS core in slot 4; to write it: update core");
         }
-
         self.number = self.number % 0xFFFF + 1;
         self.write(core_ts::PAGE, &[0])?;
         self.write(core_ts::BOX + 4, &[SLOT])?;
@@ -230,10 +206,15 @@ impl Link {
             }
             nap(5);
         }
-        let timer = Timer::start();
+        // Негодное ядро молчит, и секунды через три BL616 возвращает TS-Config. Значит, Tang замолчала, а потом ответила прежним ядром — ждать
+        // больше нечего.
+        let (timer, mut silent) = (Timer::start(), 0);
         while !timer.passed(15_000) {
-            if self.runs(TANG_CORE_OS) {
-                return Ok(());
+            match self.version() >> 24 {
+                TANG_CORE_OS => return Ok(()),
+                TANG_CORE_TS if silent > 2 => break,
+                TANG_CORE_TS => silent = 0,
+                _ => silent += 1,
             }
             nap(50);
         }
@@ -258,6 +239,7 @@ impl Link {
         self.write(core_os::CONTROL, &[3])?; // очередь пуста, ошибка и признаки сняты
         nap(2);
         (self.credit, self.broken) = (0, None);
+        self.video = version & 0xFFFF >= 0x000B;
         Ok(())
     }
     /// Вернуть Tang в TS-Config.
@@ -291,11 +273,39 @@ impl Link {
     pub fn broken(&self) -> Option<&'static str> {
         self.broken
     }
-    /// Слова команд — в очередь, сколько бы их ни было.
-    pub fn feed(&mut self, mut words: &[u32]) {
+    /// Команды из `words` — в очередь, сколько бы их ни было.
+    pub fn feed(&mut self, video: bool) {
+        let mut own = core::mem::take(&mut self.words);
+        self.send(&own, video);
+        own.clear();
+        // Два чередующихся списка команд, каждый кадр AVI обычно больше
+        // 64 КБ. После закрытия плоскости сразу вернуть обычный предел.
+        own.shrink_to(if video { 3 * SPARE_WORDS } else { SPARE_WORDS });
+        self.words = own;
+    }
+    fn send(&mut self, mut words: &[u32], video: bool) {
         while !words.is_empty() && self.broken.is_none() {
+            if video && self.batch && words.len() >= core_os::QUEUE_WORDS && let Some(wire) = &self.wire {
+                let part = &words[..words.len().min(TANG_WRITE_WORDS as usize)];
+                self.credit = 0;
+                match wire.call(Call::new(TANG_QUEUE).send(bytes_of(part))) {
+                    Ok(answer) if answer.ret[0] as usize <= part.len() => {
+                        let done = answer.ret[0] as usize;
+                        if done != 0 {
+                            words = &words[done..];
+                            continue;
+                        }
+                        // Очередь заполнена. Ждём обычным способом с проверкой ядра.
+                    }
+                    Err(os::Error::NO_OPERATION) => self.batch = false,
+                    _ => {
+                        self.broken = Some("the line failed");
+                        return;
+                    }
+                }
+            }
             if self.credit == 0
-                && let Err(why) = self.room(words.len().min(128))
+                && let Err(why) = self.room(words.len().min(128), video)
             {
                 self.broken = Some(why);
                 return;
@@ -308,11 +318,21 @@ impl Link {
     }
     /// Дождаться места хотя бы под столько слов. Место ядро отдаёт кодом Грея. Читаем дважды и берём меньшее: между чтениями оно только
     /// растёт, значит, меньшее из двух верных — верное, а испорченное большим не обманет. Старшие разряды — всегда нули.
-    fn room(&mut self, wanted: usize) -> Done {
+    ///
+    /// Тем же чтением проверяем, что в Tang всё ещё ядро ОС: сбросили Evo — Tang сама вернулась в TS-Config, а у неё по этим адресам
+    /// другое. Каждое чтение — это вызов драйвера, и отдельные чтения места, личности и снова личности стоили экрану дороже рисования.
+    fn room(&mut self, wanted: usize, video: bool) -> Done {
         let (mut last, mut moved) = (0, Timer::start());
+        let mut retries = if video { 3 } else { 0 };
         loop {
-            let ([a], [b]) = (self.read(core_os::FREE)?, self.read(core_os::FREE)?);
-            if (a | b) >> 10 == 0 {
+            // От начала регистров до места в очереди: личность линии, личность ядра, состояние, ещё одно слово, место.
+            let look = || self.read::<{ core_os::FREE as usize / 4 + 1 }>(TANG_ID);
+            let ([_, one, .., a], [_, two, .., b]) = (look()?, look()?);
+            let ours = |version: u32| version >> 24 == TANG_CORE_OS;
+            if !ours(one) && !ours(two) && !self.runs(TANG_CORE_OS) {
+                return Err("Tang left the OS core");
+            }
+            if (a | b) >> 10 == 0 && ours(one) && ours(two) {
                 let from_gray = |code: u32| [1, 2, 4, 8].iter().fold(code, |code, shift| code ^ code >> shift);
                 let free = from_gray(a).min(from_gray(b)) as usize;
                 self.credit = if free > core_os::QUEUE_WORDS { 0 } else { free };
@@ -329,9 +349,14 @@ impl Link {
             if moved.passed(2000) {
                 return Err("the accelerator hangs");
             }
-            nap(1);
+            // Сотня слов часто уходит за время следующего чтения FREE.
+            // При долгом ожидании FLIP по-прежнему отдаём процессор.
+            if retries > 0 {
+                retries -= 1;
+            } else {
+                nap(1);
+            }
         }
-        // Сбросили Evo — Tang сама вернулась в TS-Config, а у неё по этим адресам другое. Проверить, прежде чем писать.
-        if self.runs(TANG_CORE_OS) { Ok(()) } else { Err("Tang left the OS core") }
+        Ok(())
     }
 }

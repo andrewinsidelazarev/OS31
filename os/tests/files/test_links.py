@@ -1,5 +1,6 @@
 """Символические ссылки: файл XSym, как у macOS, и всё, что с ним делает служба."""
 import hashlib
+import time
 import unittest
 
 from bench import ABI, CREATE, E, EMPTY, F, NEW, READ, WRITE, App, FilesTest, advance, host, images
@@ -163,6 +164,41 @@ class LinksTest(FilesTest):
         self.app.flush("/evo")
         self.sound(self.evo.image())
 
+    def test_unreadable_link(self):
+        """Файл ссылки сейчас не читается. Писать «в неё» нельзя: пропала бы она сама. Ответ — ошибка, и потом всё на месте."""
+        image = images.make("fat16", {**self.tree, "one": File(xsym("note.txt"))})
+        disk = self.insert(image)
+        disk.set(bad_block=image.find(xsym("note.txt")) // 512)
+        self.refuse("IO", self.app.put, "/evo/one", b"rewritten")
+        self.refuse("IO", self.app.get, "/evo/one")
+        self.refuse("IO", self.app.real, "/evo/one", ITSELF)
+        disk.set(bad_block=-1)
+        self.assertEqual(self.app.stat("/evo/one", ITSELF)[0], LINK)
+        self.app.put("/evo/one", b"rewritten")
+        self.assertEqual(self.app.get("/evo/note.txt"), b"rewritten")
+
+    def test_damaged_system_disk_is_kept(self):
+        """Первый блок диска ОС стёрт, а во втором что-то есть: это не новый диск, и заново его не размечают."""
+        self.files.stop(restart=True)
+        size = self.system_blocks * 4096
+
+        def ready() -> int:
+            self.start()
+            self.app = self.program()
+            return self.wait_ready("sys")["state"]
+
+        for at in (4096, 4096 + 2048, 2048):
+            with self.subTest(at):
+                image = bytearray(b"\xFF" * size)
+                image[at:at + 16] = b"something of mine"[:16]
+                self.system.load(bytes(image))
+                self.assertEqual(ready(), F["VOLUME_STRANGE"])
+                self.assertEqual(self.system.image(), bytes(image))
+                self.files.stop(restart=True)
+        self.system.load(b"\xFF" * size)
+        self.assertEqual(ready(), F["VOLUME_READY"])                                    # а новый — размечают
+        self.app.put("/sys/a", b"1")
+
     def test_bad_requests(self):
         self.two()
         for data in (b"/evo/x", b"/evo/x\0", b"/evo/x\0a\0b", b"/evo/x\0a\\b", b"/evo/x\0\xFF", b"/evo/x\0" + b"y" * 1025, b"/\0y", b"x\0y"):
@@ -170,7 +206,7 @@ class LinksTest(FilesTest):
         self.app.link("/evo/x", "y" * 1024)
         self.assertEqual(self.app.real("/evo/x", ITSELF), "y" * 1024)
         self.refuse("BAD_VALUE", self.app.open_file, "/evo/note.txt", ITSELF)
-        self.refuse("BAD_VALUE", self.app.open_file, "/evo/note.txt", READ | 64)
+        self.refuse("BAD_VALUE", self.app.open_file, "/evo/note.txt", READ | 128)
         self.refuse("BAD_VALUE", lambda: self.app.path("SET", "/evo/note.txt", ITSELF))
 
     def test_only_real_links(self):
@@ -215,20 +251,47 @@ class LinksTest(FilesTest):
     def test_own_folder_moved(self):
         """Хозяин диска перенёс данные приложения на другой диск и оставил ссылку. Приложению без прав это незаметно."""
         self.two()
-        for path in ("/evo/data", "/usb/saves/hello"):
+        for path in ("/evo/data", "/usb/saves/data", "/usb/saves/data/hello"):
             self.app.folder(path)
-        self.app.link("/evo/data/hello", "/usb/saves/hello")
+        self.app.link("/evo/data/hello", "/usb/saves/data/hello")
         app = self.program("").placed("/evo/GAMES/Hello.app", data="/evo/data/hello")
         self.assertEqual(app.list("/data"), {})
         app.put("/data/level", b"9")
         app.folder("/data/deep")
         app.rename("/data/level", "/data/deep/level")
-        self.assertEqual(self.app.get("/usb/saves/hello/deep/level"), b"9")
+        self.assertEqual(self.app.get("/usb/saves/data/hello/deep/level"), b"9")
         self.assertEqual(app.real("/data/deep/level"), "/data/deep/level")
-        self.refuse("DENIED", app.stat, "/usb/saves/hello/deep/level")
+        self.refuse("DENIED", app.stat, "/usb/saves/data/hello/deep/level")
         self.app.remove("/evo/data/hello")
-        self.app.link("/evo/data/hello", "/sys")                                        # а на диск ОС так не попасть
-        self.refuse("DENIED", app.put, "/data/x", b"1")
+        self.app.remove("/evo/data")                                                    # уехала вся папка записей, со всеми играми
+        self.app.link("/evo/data", "/usb/saves/data")
+        self.assertEqual(app.get("/data/deep/level"), b"9")
+        self.app.remove("/evo/data")
+        self.app.folder("/evo/data")
+        for folder in ("/sys/data", "/sys/data/Other"):
+            self.app.folder(folder)
+        self.app.put("/sys/data/Other/secret", b"s")
+        for target in ("/sys", "/sys/data/Other"):                                      # а на диск ОС так не попасть, и к чужим записям тоже
+            self.app.link("/evo/data/hello", target)
+            self.refuse("DENIED", app.put, "/data/x", b"1")
+            self.refuse("DENIED", app.list, "/data")
+            self.app.remove("/evo/data/hello")
+        self.assertEqual((sorted(self.app.list("/sys")), list(self.app.list("/sys/data/Other"))), (["data"], ["secret"]))
+
+    def test_own_folder_is_not_a_door(self):
+        """Ссылку рядом с программой мог положить её автор: через неё ни целый диск, ни чужая папка не открываются."""
+        self.two()
+        for path in ("/evo/data", "/evo/hello", "/usb/hello", "/usb/data"):
+            self.app.folder(path)
+        self.app.put("/evo/hello/secret", b"s")
+        app = self.program("").placed("/evo/GAMES/Hello.app", data="/evo/data/hello")
+        for target in ("/evo", "/usb", "/", "/evo/hello", "/usb/hello", "..", "../..", "../hello", "/usb/data"):
+            self.app.link("/evo/data/hello", target)
+            for step in (lambda: app.list("/data"), lambda: app.get("/data/secret"), lambda: app.put("/data/x", b"1"), lambda: app.folder("/data/new"), lambda: app.space("/data")):
+                with self.assertRaises(host.OsError, msg=target):
+                    step()
+            self.app.remove("/evo/data/hello")
+        self.assertEqual((list(self.app.list("/evo/hello")), list(self.app.list("/usb/hello")), list(self.app.list("/usb/data"))), (["secret"], [], []))
 
     def test_inside_the_app(self):
         self.insert(images.make("fat32", {"Hello.app": {"program.elf": File(b"E"), "res": {"en.txt": File(b"hello"), "now.txt": File(xsym("en.txt")), "top": File(xsym("/app/program.elf")), "out": File(xsym("../../secret"))}}, "secret": File(b"s")}))
@@ -244,14 +307,14 @@ class LinksTest(FilesTest):
         bundle = {"program.elf": File(b"E"), "res": {"a": File(b"original a"), "b": File(b"original b"), "la": File(xsym("a"))}}
         copy = {"program.elf": File(b"E"), "res": {"a": File(b"copied a"), "la": File(xsym("a"))}}
         self.insert(images.make("fat32", {"Hello.app": bundle}))
-        usb = self.insert(images.make("fat32", {"SYSTEM": {"CACHE": {"hello": copy}}}), "usb")
-        app = self.program("").placed("/evo/Hello.app", "/usb/SYSTEM/CACHE/hello", "/evo/data/hello")
+        usb = self.insert(images.make("fat32", {"SYSTEM31": {"CACHE": {"hello": copy}}}), "usb")
+        app = self.program("").placed("/evo/Hello.app", "/usb/SYSTEM31/CACHE/hello", "/evo/data/hello")
         self.assertEqual((app.get("/app/res/a"), app.get("/app/res/la"), app.get("/app/res/b")), (b"copied a", b"copied a", b"original b"))
         self.refuse("NOT_FOUND", app.stat, "/app/res/c")
         self.refuse("READ_ONLY", app.put, "/app/res/a", b"x")
         app.put("/data/x", b"1")
         self.assertEqual(self.app.get("/evo/data/hello/x"), b"1")
-        self.app.remove("/usb/SYSTEM/CACHE/hello/res/a")
+        self.app.remove("/usb/SYSTEM31/CACHE/hello/res/a")
         self.assertEqual((app.get("/app/res/a"), app.get("/app/res/la")), (b"original a", b"original a"))
         number, _ = app.open_file("/app/program.elf")
         usb.set(present=0)
@@ -290,6 +353,10 @@ class LinksTest(FilesTest):
         work()
         blocks = self.files.memory()[1]
         work()
+        # Служба отвечает раньше, чем убирает за собой: в тот же миг у неё ещё могут лежать куски последнего дела.
+        end = time.time() + 5
+        while self.files.memory()[1] > blocks + 2 and time.time() < end:
+            time.sleep(0.01)
         self.assertLessEqual(self.files.memory()[1], blocks + 2)
 
     def test_no_place_for_a_link(self):

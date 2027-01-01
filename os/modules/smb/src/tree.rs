@@ -106,7 +106,9 @@ impl Data {
     }
     /// Дописать нулями хвост, который объявили, но так и не прислали.
     fn settle(&mut self) -> Done {
-        if let Some(file) = &self.file && self.real < self.info.size {
+        if let Some(file) = &self.file
+            && self.real < self.info.size
+        {
             file.resize(self.info.size).map_err(status_of)?;
             self.real = self.info.size;
         }
@@ -139,6 +141,12 @@ impl Data {
 impl Node {
     pub fn path(&self) -> String {
         self.data.lock().path.clone()
+    }
+    /// Имя и размер — для рассказа о передаче. Размер 0 — записывают, а сколько будет всего, не сказали.
+    pub fn title(&self, comes: bool) -> (String, u64) {
+        let data = self.data.lock();
+        let size = if comes && data.real >= data.info.size { 0 } else { data.info.size };
+        (data.path.rsplit('/').next().unwrap_or("").into(), size)
     }
     pub fn info(&self) -> Info {
         self.data.lock().info.clone()
@@ -271,7 +279,13 @@ pub fn open(files: &'static Files, want: &Wanted, now: u32) -> Done<(Arc<Node>, 
             // Нет самого файла или даже папки, где он должен лежать? Windows это различает.
             let folder = parent(want.path);
             let there = folder.is_empty() || files.info(folder).is_ok_and(|info| info.folder);
-            return Err(if !there { OBJECT_PATH_NOT_FOUND } else if read_only && !matches!(want.disposition, 1 | 4) { ACCESS_DENIED } else { OBJECT_NAME_NOT_FOUND });
+            return Err(if !there {
+                OBJECT_PATH_NOT_FOUND
+            } else if read_only && !matches!(want.disposition, 1 | 4) {
+                ACCESS_DENIED
+            } else {
+                OBJECT_NAME_NOT_FOUND
+            });
         }
         return create(files, want, me, key, &mut table, now);
     };
@@ -293,7 +307,9 @@ pub fn open(files: &'static Files, want: &Wanted, now: u32) -> Done<(Arc<Node>, 
     if want.delete_on_close && info.marks & FILES_READ_ONLY != 0 {
         return Err(CANNOT_DELETE);
     }
-    if let Some(at) = known && table[at].opens.iter().any(|other| other.minds(&me) || me.minds(other)) {
+    if let Some(at) = known
+        && table[at].opens.iter().any(|other| other.minds(&me) || me.minds(other))
+    {
         return Err(SHARING_VIOLATION);
     }
     let node = match known {
@@ -313,7 +329,14 @@ pub fn open(files: &'static Files, want: &Wanted, now: u32) -> Done<(Arc<Node>, 
         Some(at) => table[at].opens.push(me),
         None => table.push(Entry { key, node: node.clone(), opens: [me].into(), doomed: false }),
     }
-    Ok((node, match want.disposition { 0 => 0, 4 | 5 => 3, _ => OPENED }))
+    Ok((
+        node,
+        match want.disposition {
+            0 => 0,
+            4 | 5 => 3,
+            _ => OPENED,
+        },
+    ))
 }
 
 fn new_node(path: &str, info: Info) -> Arc<Node> {
@@ -432,6 +455,10 @@ pub fn rename(files: &'static Files, node: &Arc<Node>, to: &str, replace: bool) 
     let mut data = node.data.lock();
     data.settle()?;
     data.close()?;
+    // Ярлык поверх своего же файла не кладём: файла бы не стало. Узнать в нём ярлык можно только теперь, когда он закрыт.
+    if new_key != old_key && files.leads_to(&from, to) {
+        return Err(ACCESS_DENIED);
+    }
     files.rename(&from, to).map_err(|why| if why == Error::NOT_FOUND { OBJECT_PATH_NOT_FOUND } else { status_of(why) })?;
     data.path = to.into();
     drop(data);
@@ -459,7 +486,11 @@ pub fn list(files: &'static Files, folder: &str) -> Done<Vec<(String, Info)>> {
     let mut found = files.list(folder).map_err(status_of)?;
     let key = key_of(folder);
     for entry in TABLE.lock().iter() {
-        if let Some((above, name)) = entry.key.rsplit_once('/') && above == key && !entry.node.folder && let Some(place) = found.iter_mut().find(|(other, _)| key_of(other) == name) {
+        if let Some((above, name)) = entry.key.rsplit_once('/')
+            && above == key
+            && !entry.node.folder
+            && let Some(place) = found.iter_mut().find(|(other, _)| key_of(other) == name)
+        {
             place.1 = entry.node.info();
         }
     }

@@ -1,0 +1,14 @@
+name songs
+about Проверка проигрывателя из os::music
+kind service
+version 0.1.0
+provides test.songs 1.0
+needs music 1.5
+needs formats 1.0
+needs audio 1.1
+wants evo.sound 1.2
+wants net 1.1
+wants tls 1.0
+right files
+right net
+restart always

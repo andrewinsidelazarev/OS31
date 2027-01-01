@@ -7,7 +7,10 @@
 //!
 //! Полосы получаются так: последние 80 отсчётов умножаются на окно (`window`), складываются с шагом 16, а потом умножаются на косинусы.
 //! Обратно — то же в другом порядке.
-use os::alloc::{boxed::Box, vec::Vec};
+use os::{
+    alloc::{boxed::Box, vec::Vec},
+    fma,
+};
 
 pub const MONO: u8 = 0;
 pub const DUAL: u8 = 1;
@@ -366,7 +369,7 @@ impl Encoder {
                     let bits = bits[channel][band];
                     if bits != 0 {
                         let (slope, middle) = slope[channel][band];
-                        let value = (self.bands[channel][block][band] * slope + middle) as u32; // отрицательное `as` превращает в ноль
+                        let value = fma(self.bands[channel][block][band], slope, middle) as u32; // отрицательное `as` превращает в ноль
                         pen.put(value.min((1 << bits) - 2), bits as u32);
                     }
                 }
@@ -380,24 +383,30 @@ fn scale(most: f32) -> usize {
     ((most.to_bits() >> 23) as usize).saturating_sub(127).min(15)
 }
 /// Разделить новые восемь отсчётов на полосы. В `near` новейший — последний.
+///
+/// Это делается одиннадцать тысяч раз в секунду, поэтому записано так, чтобы процессор не ждал: умножение со сложением — одной командой, и
+/// суммы копятся по четыре сразу. Следующее сложение с той же суммой может начаться, только когда кончится прежнее, а с другой — сразу.
 fn split(near: &[f32; 80], window: &[f32; 80], waves: &Waves<8>, out: &mut [f32; 8]) {
-    let mut part = [0f32; 16];
-    for (piece, window) in near.rchunks_exact(16).zip(window.chunks_exact(16)) {
-        for (i, part) in part.iter_mut().enumerate() {
-            *part += piece[15 - i] * window[i];
+    #[inline(always)]
+    fn four(near: &[f32; 80], window: &[f32; 80], places: [usize; 4]) -> [f32; 4] {
+        let mut sums = places.map(|i| near[79 - i] * window[i]);
+        for turn in 1..5 {
+            sums = core::array::from_fn(|n| fma(near[79 - 16 * turn - places[n]], window[16 * turn + places[n]], sums[n]));
         }
+        sums
     }
-    // Косинус чётный и повторяется, поэтому из 16 сумм остаётся восемь.
-    let mut half = [0f32; 8];
-    half[0] = part[4];
-    for i in 1..=4 {
-        half[i] = part[4 + i] + part[4 - i];
-    }
-    for i in 5..8 {
-        half[i] = part[4 + i] - part[20 - i];
-    }
-    for (out, row) in out.iter_mut().zip(&waves.0) {
-        *out = row.iter().zip(&half).map(|(wave, half)| wave * half).sum();
+    // Косинус чётный и повторяется, поэтому из 16 сумм остаётся восемь, а двенадцатая не нужна вовсе: косинус там ноль.
+    let [a0, a1, a2, a3] = four(near, window, [0, 1, 2, 3]);
+    let [a4, a5, a6, a7] = four(near, window, [4, 5, 6, 7]);
+    let [a8, a9, a10, a11] = four(near, window, [8, 9, 10, 11]);
+    let [a13, a14, a15, _] = four(near, window, [13, 14, 15, 15]);
+    let half = [a4, a5 + a3, a6 + a2, a7 + a1, a8 + a0, a9 - a15, a10 - a14, a11 - a13];
+    // Строка косинусов номер 7 − i — та же, что i, только нечётные места с другим знаком: хватает половины умножений.
+    for (i, row) in waves.0[..4].iter().enumerate() {
+        let even = (fma(row[2], half[2], half[0]), fma(row[6], half[6], row[4] * half[4]));
+        let odd = (fma(row[3], half[3], row[1] * half[1]), fma(row[7], half[7], row[5] * half[5]));
+        let (even, odd) = (even.0 + even.1, odd.0 + odd.1);
+        (out[i], out[7 - i]) = (even + odd, even - odd);
     }
 }
 

@@ -47,8 +47,17 @@ InputPoll:
         in a,(c)
         ld (hl),a
         inc hl
+        ld a,(InKept)                   ; байты клавиатуры, которые в прошлый раз уйти не смогли, уже лежат здесь
+        ld e,a
+        ld d,0
+        add hl,de
+        ld a,PS2_DRAIN
+        sub e
+        ld e,a                          ; на столько байтов место ещё есть
         call Ps2Open
-        ld e,PS2_DRAIN
+        ld a,e
+        or a
+        jr z,.send
 .drain:
         in a,(c)
         or a
@@ -91,20 +100,26 @@ InputPoll:
 .send:
         ld a,INPUT_GAP
         ld (InWait),a
-        push hl
-        ld hl,InBuf                     ; что ушло — запомнить для сравнения
-        ld de,InLast
-        ld bc,4
-        ldir
-        pop hl
         ld de,InBuf
         or a
         sbc hl,de
         ld b,h
         ld c,l                          ; длина кадра
+        ld a,l
+        sub 4
+        ld (InKept),a                   ; пока кадр не ушёл, байты клавиатуры — наш долг: второй раз AVR их не даст
         ld hl,InBuf
+        push hl
         ld a,C_INPUT
-        jp Proto_Send
+        call Proto_Send
+        pop hl
+        ret c                           ; не ушёл: и отпущенная клавиша, и кнопки мыши уйдут следующим кадром
+        xor a
+        ld (InKept),a
+        ld de,InLast                    ; что ушло — запомнить для сравнения
+        ld bc,4
+        ldir
+        ret
 
 ; Очередь PS/2 AVR: открыть регистры Gluk, в первый раз — сброс буфера и приём с клавиатуры.
 ; Выход: BC = #BFF7, выбран #F0 — IN A,(C) даёт очередной байт (0 — пусто). HL, DE не портит.
@@ -137,6 +152,7 @@ Ps2Open:
         ret
 
 Ps2Ready:       db 0                    ; очередь PS/2 AVR включена
+InKept:         db 0                    ; сколько байтов клавиатуры в InBuf ещё не ушло
 InWait:         db 0                    ; опросов до следующего кадра «только мышь»
 InLast:         db #FF,#FF,#FF,#FF      ; джойстик и мышь прошлого кадра
 InBuf:          ds 4+PS2_DRAIN

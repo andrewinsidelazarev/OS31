@@ -36,12 +36,18 @@ bool Little::mount() {
   config_.read_size = 128; config_.prog_size = 128; config_.cache_size = 1024; config_.lookahead_size = 512;
   config_.block_size = info.block_size; config_.block_count = info.blocks;
   config_.block_cycles = 500;  // после стольких перезаписей блок меняется на другой: flash изнашивается ровно
-  if (lfs_mount(&fs_, &config_) == LFS_ERR_OK) return true;
+  const int fault = lfs_mount(&fs_, &config_);
+  if (fault == LFS_ERR_OK) return true;
   // Отформатировать можно только пустой диск. Если файлы на нём были, а он не читается, это решает
-  // пользователь: служба молча ничего не стирает.
-  uint32_t first[64];
-  if (disk_.read(0, 0, first, sizeof first) < 0) return false;
-  for (const uint32_t word : first) if (word != 0xFFFFFFFF) { env::print(env::Error, "volume /%s cannot be read", name()); return false; }
+  // пользователь: служба молча ничего не стирает. Не хватило памяти или не ответил сам диск — это тоже не «пустой». Начало диска записано
+  // дважды, в двух первых блоках, и один из них бывает стёрт: смотрим оба.
+  bool empty = fault == LFS_ERR_CORRUPT;
+  uint32_t words[64];
+  for (uint32_t at = 0; empty && at < 2 * info.block_size; at += sizeof words) {
+    if (disk_.read(at / info.block_size, at % info.block_size, words, sizeof words) < 0) return false;
+    for (const uint32_t word : words) empty = empty && word == 0xFFFFFFFF;
+  }
+  if (!empty) { env::print(env::Error, "volume /%s cannot be read: %d", name(), fault); return false; }
   env::print(env::Info, "volume /%s is empty, creating a file system", name());
   return lfs_format(&fs_, &config_) == LFS_ERR_OK && lfs_mount(&fs_, &config_) == LFS_ERR_OK;
 }

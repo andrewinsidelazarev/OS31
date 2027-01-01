@@ -12,11 +12,13 @@
 use crate::{facts::Facts, work::Job};
 use os::{
     alloc::{
+        boxed::Box,
         collections::BTreeMap,
         string::{String, ToString},
         vec::Vec,
     },
-    icons::Icon,
+    icons::{self, Icon},
+    net::Access,
     screen::*,
     ui::{Canvas, Line},
     words::Words,
@@ -31,8 +33,12 @@ pub enum Act {
     Search,
     /// Настройка: ключ и значение; `None` — убрать её, то есть вернуть обычное.
     Set(&'static str, Option<String>),
+    /// Несколько настроек разом, по порядку: место для погоды — это и название, и координаты, и страна.
+    Sets(Vec<(&'static str, Option<String>)>),
     /// То же, но без ответа человека за 15 секунд всё вернётся.
     Risky(&'static str, Option<String>),
+    /// То же, но сразу несколько настроек: они имеют смысл только вместе.
+    Risks(Vec<crate::trial::Change>),
     /// Долгое дело — в своём потоке.
     Do(Job),
     /// Писать в этом поле.
@@ -44,6 +50,11 @@ pub enum Act {
     /// Место, где пробуют двойной щелчок.
     Twice,
     Bar,
+    /// Кнопка без слов: ключ слов для подсказки и само дело. Подсказку рисует оболочка, когда на кнопке стоит указатель.
+    Named(&'static str, Box<Act>),
+    /// Кого пускать в сеть: открыть список и то, что в нём выбрали.
+    Access(String),
+    Give(String, Access),
     // Плита поверх окна.
     Yes,
     No,
@@ -53,6 +64,8 @@ pub enum Act {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Dialog {
     City,
+    /// Место для погоды: его ищут по названию в интернете.
+    Place,
     Languages,
     /// Выбрать файл или папку. Второе — с какой папки начать.
     Files(Files, String),
@@ -62,8 +75,12 @@ pub enum Dialog {
     Address,
     Time,
     Server,
+    /// Сертификат из файла: он сам, кому выдан и может ли подписывать другие.
+    Certificate(Vec<u8>, String, bool),
     /// Своё сочетание клавиш.
     Keys,
+    /// Кэш переезжает на этот диск: брать ли с собой готовые копии.
+    Cache(String),
     /// Вопрос: ключ слов, о чём речь и что сделать, если «да».
     Ask(&'static str, String, Job),
 }
@@ -92,8 +109,9 @@ pub enum Style {
     Plain,
     /// Это выбрано сейчас.
     On,
-    /// Главное, что здесь делают.
-    Main,
+    /// Добавить ещё одно: стоит у заголовка раздела, слева плюс, буквы сиреневые. У кнопок в строках буквы как у всех, белые:
+    /// сиреневые рядом с ними похожи на кнопку, которую нажать нельзя.
+    Add,
     /// Главный ответ на плите.
     Strong,
     Danger,
@@ -110,11 +128,12 @@ impl Chip {
     pub fn new(text: &str, act: Act) -> Chip {
         Chip { text: text.into(), icon: None, act, style: Style::Plain }
     }
-    pub fn icon(icon: Icon, act: Act) -> Chip {
-        Chip { text: String::new(), icon: Some(icon), act, style: Style::Plain }
+    /// Кнопка-значок. Слов на ней нет, поэтому она обязана назвать подсказку: `hint` — ключ слов.
+    pub fn icon(icon: Icon, hint: &'static str, act: Act) -> Chip {
+        Chip { text: String::new(), icon: Some(icon), act: Act::Named(hint, Box::new(act)), style: Style::Plain }
     }
-    pub fn main(text: &str, act: Act) -> Chip {
-        Chip { style: Style::Main, ..Chip::new(text, act) }
+    pub fn add(text: &str, act: Act) -> Chip {
+        Chip { style: Style::Add, ..Chip::new(text, act) }
     }
     pub fn strong(text: &str, act: Act) -> Chip {
         Chip { style: Style::Strong, ..Chip::new(text, act) }
@@ -137,6 +156,10 @@ pub enum Control {
     Choice(Vec<Chip>),
     Chips(Vec<Chip>),
     Switch(bool, Act),
+    /// Кнопка со списком: что выбрано сейчас. Список общий с другими программами, его рисует оболочка.
+    Access(String, Access),
+    /// Просто слова: выбирать нечего.
+    Word(&'static str),
     Slide {
         what: Slide,
         value: i32,
@@ -343,6 +366,8 @@ pub struct Drawing<'a> {
     pub edit: Option<&'a Edit>,
     /// Строка, к которой привёл поиск.
     pub found: Option<&'a str>,
+    /// У какой программы открыт список доступа.
+    pub open: Option<&'a str>,
 }
 
 // ---- Размеры строки ----
@@ -351,11 +376,14 @@ pub struct Drawing<'a> {
 fn wide(inner: i32) -> i32 {
     (inner * 46 / 100).clamp(318, 364)
 }
+/// Сколько места на кнопке занимает плюс вместе с промежутком до слов.
+const PLUS: i32 = 24;
 /// Кнопки ряд за рядом: не помещается — на следующий ряд. Ответ — места и сколько они заняли.
 fn flow(screen: &Screen, chips: &[Chip], width: i32, high: i32) -> (Vec<Rect>, (i32, i32)) {
     let (mut x, mut y, mut used, mut places) = (0, 0, 0, Vec::new());
     for chip in chips {
-        let wide = if chip.icon.is_some() { high } else { (screen.width(BODY, &chip.text) + 32).max(high).min(width) };
+        let plus = if chip.style == Style::Add { PLUS } else { 0 };
+        let wide = if chip.icon.is_some() { high } else { (screen.width(BODY, &chip.text) + 32 + plus).max(high).min(width) };
         if x > 0 && x + wide > width {
             (x, y) = (0, y + high + 8);
         }
@@ -394,10 +422,13 @@ fn parts(screen: &Screen, chips: &[Chip], inner: i32) -> (Vec<Rect>, (i32, i32))
     (places.collect(), (total, FIELD))
 }
 /// Сколько места занимает управление.
-fn control(screen: &Screen, row: &Row, inner: i32) -> (i32, i32) {
+fn control(screen: &Screen, words: &Words, row: &Row, inner: i32) -> (i32, i32) {
     match &row.control {
         Control::None | Control::Whole(_) => (0, 0),
         Control::Switch(..) => (52 + row.also.as_ref().map_or(0, |chip| flow(screen, core::slice::from_ref(chip), inner, 34).1.0 + 18), 34),
+        // Все такие кнопки одной ширины: по самому длинному ответу.
+        Control::Access(..) => (Access::ALL.map(|access| screen.width(BODY, words.say(access.word()))).into_iter().max().unwrap_or(0) + 70, 34),
+        Control::Word(text) => (screen.width(BODY, text), LINE),
         Control::Slide { .. } => (wide(inner), 36),
         Control::Field { .. } => (wide(inner), FIELD),
         Control::Choice(chips) => parts(screen, chips, inner).1,
@@ -414,8 +445,8 @@ fn indent(row: &Row) -> i32 {
     }
 }
 /// Ширина под название и пояснение.
-fn words_width(screen: &Screen, row: &Row, inner: i32) -> i32 {
-    let taken = control(screen, row, inner).0;
+fn words_width(screen: &Screen, words: &Words, row: &Row, inner: i32) -> i32 {
+    let taken = control(screen, words, row, inner).0;
     inner - indent(row) - if taken > 0 { taken + 16 } else { 0 }
 }
 /// «Вернуть обычное» — рядом с названием, если помещается, а нет — под пояснением.
@@ -423,7 +454,7 @@ fn beside(screen: &Screen, words: &Words, row: &Row, width: i32) -> bool {
     screen.width(LABEL, &row.title) + 16 + screen.width(SMALL, words.say("usual")) <= width
 }
 fn text_height(screen: &Screen, words: &Words, d: &mut Drawing, row: &Row, inner: i32) -> i32 {
-    let width = words_width(screen, row, inner);
+    let width = words_width(screen, words, row, inner);
     let lines = d.wrapped.lines(screen, BODY, &row.about, width).len() as i32;
     TITLE_LINE + lines * LINE + if row.usual.is_some() && !beside(screen, words, row, width) { LINE } else { 0 }
 }
@@ -441,7 +472,7 @@ pub fn layout(screen: &Screen, words: &Words, d: &mut Drawing, rows: &[Row], wid
         let high = match row.kind {
             Kind::Head => HEAD + d.wrapped.lines(screen, BODY, &row.about, width - 8).len() as i32 * LINE + if row.about.is_empty() { 0 } else { 4 },
             kind => {
-                let (text, control) = (text_height(screen, words, d, row, width - 2 * PAD), control(screen, row, width - 2 * PAD).1);
+                let (text, control) = (text_height(screen, words, d, row, width - 2 * PAD), control(screen, words, row, width - 2 * PAD).1);
                 (text + if kind == Kind::Item { 18 } else { 24 }).max(control + 20).max(if kind == Kind::Item { 56 } else { 60 })
             }
         };
@@ -498,7 +529,7 @@ pub fn draw(c: &mut Canvas<Act>, d: &mut Drawing, row: &Row, at: Rect, first: bo
     }
 
     // Слева: значок, название, пояснение.
-    let (x, width) = (inner.x + indent(row), words_width(c.screen, row, inner.w));
+    let (x, width) = (inner.x + indent(row), words_width(c.screen, c.words, row, inner.w));
     if let Some(code) = &row.code {
         let place = Rect::new(inner.x, at.y + (at.h - 30) / 2, 42, 30);
         c.steps.round(place, look.head, 7);
@@ -523,7 +554,7 @@ pub fn draw(c: &mut Canvas<Act>, d: &mut Drawing, row: &Row, at: Rect, first: bo
     }
 
     // Справа: управление.
-    let (wide, high) = control(c.screen, row, inner.w);
+    let (wide, high) = control(c.screen, c.words, row, inner.w);
     let place = Rect::new(inner.right() - wide, at.y + (at.h - high) / 2, wide, high);
     match &row.control {
         Control::None | Control::Whole(_) => {}
@@ -535,6 +566,8 @@ pub fn draw(c: &mut Canvas<Act>, d: &mut Drawing, row: &Row, at: Rect, first: bo
             }
             switch(c, Rect::new(inner.right() - 52, at.y + (at.h - 28) / 2, 52, 28), *on, act);
         }
+        Control::Access(program, now) => access(c, place, program, *now, d.open == Some(program)),
+        Control::Word(text) => c.text(BODY, place.x, place.y, place.h, text, look.dim),
         Control::Slide { what, value, low, high, text, .. } => slider(c, place, what, (value - low) * 1000 / (high - low).max(1), text),
         Control::Field { key, value, hint, secret } => field(c, d.edit, place, key, value, hint, *secret),
     }
@@ -574,7 +607,7 @@ pub fn button(c: &mut Canvas<Act>, at: Rect, chip: &Chip) {
         Style::Strong => (look.accent, look.deep),
         Style::Danger if hot => (look.red, look.deep),
         Style::Danger => (look.lift, look.red),
-        Style::Main => (if hot { look.hover } else { look.lift }, look.accent),
+        Style::Add => (if hot { look.hover } else { look.lift }, look.accent),
         Style::On => (look.lift, look.ink),
         Style::Plain => (if hot { look.hover } else { look.lift }, look.ink),
     };
@@ -586,8 +619,27 @@ pub fn button(c: &mut Canvas<Act>, at: Rect, chip: &Chip) {
     }
     match chip.icon {
         Some(icon) => c.icon(icon, at.x + (at.w - 20) / 2, at.y + (at.h - 20) / 2, 20, Some(ink)),
+        None if chip.style == Style::Add => {
+            // Плюс 14 × 14 из двух полосок и слова — вместе посередине кнопки.
+            let left = at.x + (at.w - c.screen.width(BODY, &chip.text) - PLUS) / 2;
+            let middle = at.y + at.h / 2;
+            c.steps.fill(Rect::new(left, middle - 1, 14, 2), ink);
+            c.steps.fill(Rect::new(left + 6, middle - 7, 2, 14), ink);
+            c.short(BODY, Rect::new(left + PLUS, at.y, at.right() - 4 - left - PLUS, at.h), &chip.text, ink);
+        }
         None => c.center(BODY, at.inside(4), &chip.text, ink),
     }
+}
+/// Кнопка со стрелкой: под ней открывается список.
+fn access(c: &mut Canvas<Act>, at: Rect, program: &str, now: Access, open: bool) {
+    let look = c.look;
+    let hot = c.zone(at, Act::Access(program.into()));
+    c.steps.round(at, if hot && !open { look.hover } else { look.lift }, 9);
+    if hot || open {
+        c.steps.border(at, if open { look.accent } else { look.edge }, 9);
+    }
+    c.text(BODY, at.x + 16, at.y, at.h, c.say(now.word()), if now == Access::Nowhere { look.dim } else { look.ink });
+    c.icon(&icons::DOWN, at.right() - 28, at.y + (at.h - 18) / 2, 18, Some(look.ink));
 }
 fn switch(c: &mut Canvas<Act>, at: Rect, on: bool, act: &Act) {
     let look = c.look;
@@ -628,6 +680,12 @@ fn field(c: &mut Canvas<Act>, edit: Option<&Edit>, at: Rect, key: &'static str, 
     let (text, ink) = if value.is_empty() { (hint, look.muted) } else { (value, look.ink) };
     c.short(LABEL, Rect::new(at.x + 12, at.y, at.w - 24, at.h), text, ink);
 }
+/// Нажали в поле: курсор — к ближайшей букве. Пароль показан точками, и букву ищем по их числу.
+pub fn put(screen: &os::screen::Screen, line: &mut Line, at: Rect, x: i32) {
+    let shown = shown(line, line.secret);
+    let before = shown.text[..shown.field(at, true).place(screen, x)].chars().count();
+    line.put(line.text.char_indices().nth(before).map_or(line.text.len(), |(at, _)| at));
+}
 /// Пароль на экране — точки, и курсор между ними там же, где в самом пароле.
 pub fn shown(line: &Line, secret: bool) -> Line {
     if !secret {
@@ -635,5 +693,5 @@ pub fn shown(line: &Line, secret: bool) -> Line {
     }
     let dots = |text: &str| "•".repeat(text.chars().count());
     let before = dots(&line.text[..line.at]);
-    Line { at: before.len(), text: before + &dots(&line.text[line.at..]) }
+    Line { at: before.len(), mark: line.mark.map(|mark| dots(&line.text[..mark]).len()), text: before + &dots(&line.text[line.at..]), secret: true }
 }

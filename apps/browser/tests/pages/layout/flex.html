@@ -1,0 +1,31 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><script src="rects.js"></script><style>
+body { font: 16px/20px "Liberation Sans"; margin: 8px }
+section { display: flex; border: 1px solid #888; margin: 0 0 10px; width: 600px }
+section > * { background: #cde }
+</style></head><body>
+<section id="s1"><div>one</div><div>two two</div><div>three</div></section>
+<section id="s2"><div style="flex:1">1</div><div style="flex:2">2</div><div style="flex:1 1 200px">basis</div></section>
+<section id="s3"><div style="width:400px">shrinks</div><div style="width:400px;flex-shrink:3">shrinks more</div><div style="flex:none;width:50px">no</div></section>
+<section id="s4" style="justify-content:space-between;align-items:center;height:80px"><div>a</div><div style="height:40px">b</div><div style="align-self:flex-end">c</div><div style="align-self:stretch">d</div></section>
+<section id="s5" style="justify-content:space-around"><div>a</div><div>b</div><div>c</div></section>
+<section id="s6" style="justify-content:space-evenly;gap:10px"><div>a</div><div>b</div><div>c</div></section>
+<section id="s7" style="flex-wrap:wrap;gap:10px 20px"><div style="width:180px">1</div><div style="width:180px;height:50px">2</div><div style="width:180px">3</div><div style="width:180px">4</div><div style="flex:1">5</div></section>
+<section id="s8" style="flex-direction:column;gap:5px"><div>col 1</div><div style="align-self:center">col 2</div><div style="width:100px">col 3</div></section>
+<section id="s9" style="flex-direction:column;height:200px"><div>head</div><div style="flex:1">body</div><div>foot</div></section>
+<section id="s10"><div style="margin-left:auto">pushed</div><div style="margin:auto">auto</div><div>x</div></section>
+<section id="s11" style="align-items:baseline"><div style="font-size:30px;line-height:40px">Big</div><div>small</div><div style="padding-top:20px">padded</div></section>
+<section id="s12" style="flex-direction:row-reverse"><div>1</div><div>2</div><div style="order:-1">3</div></section>
+<section id="s13" style="width:200px"><div style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">a very long text that does not fit</div><div>end</div></section>
+<section id="s14" style="width:200px"><div>unbreakablelongword</div><div style="flex:1">another text</div></section>
+<section id="s15"><img width="100" height="50"><div style="flex:1"><div style="display:flex;justify-content:flex-end"><span>nested</span></div></div></section>
+<section id="s16" style="display:inline-flex;width:auto"><div>inline</div><div>flex</div></section> tail
+<section id="s17" style="flex-wrap:wrap;height:150px;align-content:center"><div style="width:400px">1</div><div style="width:400px">2</div></section>
+<section id="s18" style="min-height:60px;align-items:center"><div>min height center</div></section>
+<section id="s19" style="flex-direction:column;align-items:flex-start"><div>start</div><div style="max-width:200px">text that is longer than two hundred pixels wide</div></section>
+<section id="s20"><div style="max-width:100px;flex:1">max</div><div style="flex:1">rest</div><div style="flex:1;min-width:300px">min</div></section>
+<section id="s21" style="flex-direction:column;height:100px"><div style="overflow:auto;flex:1;min-height:0"><div style="height:300px">tall</div></div><div>foot</div></section>
+<section id="s22">text directly <b>bold</b> in flex</section>
+<section id="s23" style="padding:10px;box-sizing:border-box"><div style="width:50%;height:100%">50%</div><div style="flex:0 0 25%">25%</div></section>
+<section id="s24" style="flex-wrap:wrap-reverse"><div style="width:400px">1</div><div style="width:400px">2</div></section>
+<section id="s25"><button>Btn</button><input style="flex:1"><div style="aspect-ratio:1;height:40px"></div></section>
+</body></html>

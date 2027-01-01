@@ -2,6 +2,10 @@
 #![allow(clippy::missing_safety_doc)]
 
 extern crate self as os; // кодек берёт память из `os::alloc`: здесь это обычная библиотека Rust
+/// На плате это одна команда процессора.
+pub fn fma(a: f32, b: f32, c: f32) -> f32 {
+    a * b + c
+}
 pub mod alloc {
     pub use std::{boxed, vec};
 }

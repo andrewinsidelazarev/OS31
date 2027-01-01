@@ -1,0 +1,5 @@
+kind text
+format plain Text
+mime text/plain
+names txt text md ini cfg conf log csv json xml htm html asm a80 c h cpp hpp rs py bas js css sh bat ps1 nfo diz
+any text

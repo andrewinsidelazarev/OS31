@@ -1,0 +1,16 @@
+<!DOCTYPE html><meta charset=utf-8><title>xml</title><script>
+const lines = [], say = (name, value) => lines.push(name + ': ' + value), read = (text, type = 'application/xml') => new DOMParser().parseFromString(text, type);
+const svg = read('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0"/><linearGradient id="a"/></svg>', 'image/svg+xml');
+say('svg', svg.firstChild.nodeName + ' ' + svg.firstChild.getAttribute('viewBox') + ' ' + svg.firstChild.children.length + ' ' + (svg.documentElement instanceof SVGElement) + ' ' + svg.firstChild.lastChild.localName);
+say('type', svg.contentType + ' ' + svg.nodeType);
+const feed = read('<?xml version="1.0"?><rss xmlns:dc="u:dc"><channel><Title>A &amp; B</Title><title>small</title><dc:creator>me</dc:creator><text><![CDATA[<b>raw</b>]]></text><!-- c --></channel></rss>');
+say('exact names', feed.getElementsByTagName('Title').length + ' ' + feed.getElementsByTagName('title')[0].textContent + ' ' + feed.querySelector('Title').textContent);
+say('prefix', feed.getElementsByTagName('dc:creator').length + ' ' + feed.getElementsByTagName('dc:creator')[0].localName + ' ' + feed.getElementsByTagName('dc:creator')[0].tagName);
+say('cdata', feed.getElementsByTagName('text')[0].textContent);
+say('root', feed.documentElement.tagName + ' ' + feed.documentElement.namespaceURI + ' ' + (feed.documentElement instanceof HTMLElement));
+const bad = read('<a><b></a>'); say('bad', bad.getElementsByTagName('parsererror').length);
+say('bad attr', read('<a b=1/>').getElementsByTagName('parsererror').length + ' ' + read('<a/>junk').getElementsByTagName('parsererror').length);
+const page = read('<p>one<p>two', 'text/html'); say('html', page.body.children.length + ' ' + page.contentType + ' ' + page.body.firstChild.tagName);
+say('out', new XMLSerializer().serializeToString(read('<a x="1&amp;2"><B/>t&lt;</a>')));
+document.title = 'done'; console.log(lines.join('\n')); window.end = lines.join('\n');
+</script>

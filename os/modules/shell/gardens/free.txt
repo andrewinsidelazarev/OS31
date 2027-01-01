@@ -1,12 +1,18 @@
 # Без панелей: виджеты стоят прямо на обоях, и окна программ ложатся поверх всех, «Пуска» и «Файлов» тоже: floor=-1.
 # Места под виджеты окна здесь не оставляют, так что виджет выше окон закрывал бы программу. Из-под окна «Пуск»
 # вызывают клавишей Windows или правой кнопкой мыши: он есть в любом её меню.
+# Часы и группа значков под ними стоят на одинаковом «стекле»: look=glass даёт группе общую подложку той же прозрачности.
+# Порядок значков: язык, потом радио — Bluetooth и Wi-Fi рядом, — потом громкость.
 clock place=top-right date=long size=big floor=-1
-panel place=top-right floor=-1 look=none
+# Погода — сразу под часами, на таком же «стекле»: время, число и погода читаются вместе.
+weather place=top-right size=big floor=-1
+panel place=top-right floor=-1 look=glass
   language
   bluetooth
-  sound
   wifi
+  sound
+# Свёрнутый плеер — под группой значков; ничего не играет — места не занимает.
+playing place=top-right size=big floor=-1
 panel place=bottom-left margin=16 floor=-1 look=dock
   start size=big
   app name=files size=big

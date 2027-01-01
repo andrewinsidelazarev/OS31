@@ -29,7 +29,8 @@ from msvc import find_vcvars, short                                             
 
 MODULES = Path(os.environ.get("OS_MODULES", OS_ROOT / "modules"))                       # другой путь — проверка порчей
 BUILD = Path(os.environ.get("OS_BENCH_DIR", r"E:\zx\cache\tmp\s31os\bench"))
-SOURCES = ("common/orders", "evodisk/disk", "evosound/cards", "evosound/gs", "evosound/music", "evoinput/decode")
+SOURCES = ("common/orders", "evodisk/disk", "evosound/cards", "evosound/gs", "evosound/level", "evosound/module", "evosound/music",
+           "evosound/records", "evosound/song", "evoinput/decode")
 OK, TIMEOUT, SUM, SESSION, PARAM, READ_ONLY, CHANGED, VERIFY, MEMORY, CLOCK = range(10)
 PULL_LOST, WAIT_OVER = 0xD4, 0xD6
 MS = SECOND // 1000
@@ -92,7 +93,7 @@ class Callbacks(ct.Structure):
 
 class Link(ct.Structure):
     """Служба evo для служб на C++: она сама и её функции."""
-    _fields_ = [(name, ct.c_void_p) for name in ("self", "order", "read", "write", "state")]
+    _fields_ = [(name, ct.c_void_p) for name in ("self", "order", "read", "write", "store", "state")]
 
 
 class Library:
@@ -110,7 +111,7 @@ class Library:
         if self.link is not None:
             self.evo.link_free(self.link)
         self.link = ct.c_void_p(self.evo.link_new(ct.byref(calls), boot))
-        functions = (ct.cast(getattr(self.evo, f"agent_{name}"), ct.c_void_p) for name in ("order", "read", "write", "state"))
+        functions = (ct.cast(getattr(self.evo, f"agent_{name}"), ct.c_void_p) for name in ("order", "read", "write", "store", "state"))
         self.rest.bench_new(ct.byref(calls), ct.byref(Link(self.link, *functions)))
 
     def __getattr__(self, name: str):
@@ -408,6 +409,10 @@ class Services:
     def write(self, device: int, sector: int, data: bytes, session: int = 0) -> int:
         return self.call("agent_write", device, sector, len(data) // 512, data, session)
 
+    def store(self, device: int, sector: int, data: bytes, session: int = 0) -> int:
+        """Записать и сверить."""
+        return self.call("agent_store", device, sector, len(data) // 512, data, session)
+
     def stats(self) -> dict:
         return self._numbers("agent_stats", "orders", "repeats", "timeouts", "bad_sums", "stale")
 
@@ -415,9 +420,13 @@ class Services:
         return self._numbers("channel_stats", "turns", "repeats", "bad", "blocks", "bad_blocks", "gave_up", "portions",
                              "bad_portions", "lost_ends", "lost_frames")
 
-    def disk_read(self, sector: int, count: int) -> tuple[int, bytes]:
+    def disk_read(self, sector: int, count: int, direct: bool = False, fast_read: bool = False) -> tuple[int, bytes]:
         data = ct.create_string_buffer(count * 512 or 1)
-        return self.call("disk_get", sector, count, data), data.raw[:count * 512]
+        return self.call("disk_fast_read" if fast_read else "disk_direct" if direct else "disk_get", sector, count, data), data.raw[:count * 512]
+
+    def disk_smart(self) -> tuple[int, tuple]:
+        data = ct.create_string_buffer(12 + 512 * 2)
+        return self.call("disk_smart", data), struct.unpack("<3I512s512s", data.raw)
 
     def disk_write(self, sector: int, data: bytes) -> int:
         return self.call("disk_put", sector, len(data) // 512, data)
@@ -435,9 +444,9 @@ class Services:
 
     # --- звук ---
 
-    def cards(self) -> tuple[int, int, int, int]:
-        """(итог, карты, микросхем AY, страниц General Sound)."""
-        out = (ct.c_uint8 * 3)()
+    def cards(self) -> tuple[int, int, int, int, int, int]:
+        """(итог, карты, микросхем AY, страниц General Sound, карты, которых не видно, карты, для которых OS.SPG стара)."""
+        out = (ct.c_uint8 * 5)()
         return self.call("cards_find", out), *out
 
     def music_open(self, steps: list, cards: int, rate: int = 50, period: int = 1, ram: bytes = b"", address: int = 0x200000) -> int:

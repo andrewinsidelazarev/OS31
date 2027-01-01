@@ -68,6 +68,53 @@ class GamesTest(ShelfCase):
         self.played(SPG, SPG, HOB)
         self.linked(**{SPG: "games", HOB: "demo"})
 
+    def test_unsaved_disk(self) -> None:
+        """Диск Evo не принял последнее записанное: игра не запускается, пока человек не согласится это потерять."""
+        d = self.begin()
+        d.evorun.refusal = ABI["OS_E_IO"], ABI["EVORUN_E_DISK"], list(d.disks.volumes).index("evo")
+        for answer in ("Отмена", "Всё равно запустить"):
+            self.ask(HOB)
+            d.click("Запустить")
+            d.see("Не всё сохранено", "«Карта Evo»", "пропадёт", hidden=["Загружается"])
+            self.played()
+            d.click(answer)
+            d.see(hidden=["Не всё сохранено"])
+        self.played(HOB)
+
+    def test_game_on_busy_disk(self) -> None:
+        """SHELL_OPEN из «Файлов». Игра на занятом диске, недоступен даже заголовок."""
+        from fakes_shell import GuardedDisks
+        d = self.begin(real=GuardedDisks)
+        d.disks.block()
+        d.disks.busy_path = SPG.encode()
+        self.ask(SPG)
+        d.see("console (PID 14)", "Отложить", "Остановить", hidden=["OS_E_BUSY"])
+        self.assertEqual(d.evorun.looked, [])
+        d.click("Отложить")
+        d.see("Продолжим автоматически")
+        d.disks.blocker = None
+        d.see("«Elite» запускается в первый раз", BACK)
+        self.played()
+        d.click("Запустить")
+        self.played(SPG)
+
+    def test_guard_does_not_skip_game_options(self) -> None:
+        """Отложили уже настроенную дискету. Сохраняются выбор и обычное подтверждение."""
+        from fakes_shell import GuardedDisks
+        d = self.begin(real=GuardedDisks)
+        self.ask(TRD)
+        d.click("TR-DOS")
+        d.click("7 МГц")
+        d.disks.block()
+        d.click("Запустить")
+        d.see("console (PID 14)", "Остановить", hidden=["Загружается"])
+        d.click("Отложить")
+        d.see("Продолжим автоматически")
+        self.played()
+        d.disks.blocker = None
+        self.played((TRD, pack(way=1, clock=1)))
+        self.assertEqual(d.evorun.stops, 0)
+
     def test_disk_options(self) -> None:
         d = self.begin()
         self.ask(TRD)

@@ -1,0 +1,18 @@
+interrupt.restart Перезагрузка OS31
+interrupt.install Установка OS31
+interrupt.back Возврат к предыдущей версии OS31
+interrupt.core Обновление ядра Tang
+interrupt.evo Запуск на Evo
+interrupt.wc Запуск Wild Commander
+interrupt.busy Будет прервана операция
+interrupt.wait Отложить
+interrupt.stop Остановить
+interrupt.cancel Отмена
+interrupt.resume Продолжить
+interrupt.free Блокировка снята
+interrupt.later Действие отложено
+interrupt.stopping Ожидаем остановки операции…
+interrupt.auto Продолжим автоматически, когда ресурс освободится.
+interrupt.ask Можно дождаться окончания операции или остановить её.
+interrupt.safe Безопасно остановить эту операцию нельзя.
+interrupt.count Активных операций

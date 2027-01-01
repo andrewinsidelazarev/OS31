@@ -1,0 +1,5 @@
+kind archive
+format 7z 7Z
+mime application/x-7z-compressed
+names 7z
+starts 37 7A BC AF 27 1C

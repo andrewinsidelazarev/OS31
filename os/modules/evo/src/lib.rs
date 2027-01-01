@@ -10,6 +10,8 @@ extern crate alloc;
 mod agent;
 mod channel;
 mod inputs;
+mod ram_driver;
+mod ram_map;
 
 use agent::{Agent, World};
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
@@ -23,7 +25,7 @@ os::program!(main);
 static INPUTS: Mutex<Inputs> = Mutex::new(Inputs::new());
 /// Кому сообщать о начале и конце сеанса.
 static WATCHERS: Mutex<Watchers> = Mutex::new(Watchers::new());
-static ORDERS: Queue = Queue { waiting: Mutex::new([VecDeque::new(), VecDeque::new()]), bell: Bell::new() };
+static ORDERS: Queue = Queue { passed: atomic::AtomicU32::new(0), waiting: Mutex::new([VecDeque::new(), VecDeque::new()]), bell: Bell::new() };
 
 /// Провод — драйвер evospi.
 struct Wire(Service);
@@ -37,8 +39,8 @@ impl Line for Wire {
     fn listen(&self, size: usize) -> bool {
         self.0.call(Call::new(EVO_SPI_LISTEN).args([size as u32, 0, 0, 0])).is_ok()
     }
-    fn take(&self, to: &mut [u8]) {
-        let _ = self.0.call(Call::new(EVO_SPI_TAKE).receive(to));
+    fn take(&self, to: &mut [u8]) -> bool {
+        self.0.call(Call::new(EVO_SPI_TAKE).receive(to)).is_ok_and(|answer| answer.size == to.len())
     }
     fn drop_block(&self) -> bool {
         self.0.call(Call::new(EVO_SPI_DROP).args([EVO_SPI_SENDING, 0, 0, 0])).is_ok()
@@ -100,21 +102,30 @@ fn exchange(agent: &Agent<Around>) {
             sending: open & EVO_SPI_SENDING != 0,
             listening: open & EVO_SPI_LISTENING != 0,
         };
-        side.turn(channel, &event, &mut |code, data| agent.frame(code, data));
+        side.turn(channel, &event, &mut |code, data| agent.frame(code, data), &mut |ask, block| agent.give(ask, block));
     }
 }
 
 // ---- Приказы ----
 
-/// Две очереди к Evo: быстрые приказы и приказы дискам. Первая — раньше.
+/// Две очереди к Evo: быстрые приказы и приказы дискам. Первая — раньше, но столько раз подряд, не больше: диск тоже ждёт.
+const AHEAD: u32 = 16;
+
 struct Queue {
+    /// Сколько быстрых прошло подряд, пока приказ диску стоял в очереди.
+    passed: atomic::AtomicU32,
     waiting: Mutex<[VecDeque<Request>; 2]>,
     bell: Bell,
 }
 impl Queue {
     /// Своя доля очереди может быть занята: программа бросала вызовы, не дождавшись. Тогда — отказ.
     fn add(&self, request: Request) {
-        let slow = request.code() != EVO_ORDER || matches!(request.arg()[0], EVO_ORDER_SYNC | EVO_ORDER_INFO | EVO_ORDER_FETCH);
+        let slow = request.code() != EVO_ORDER
+            || matches!(
+                // Последние два отдают Evo другой программе: всё, что раньше них велели записать на диски, должно быть уже записано.
+                request.arg()[0],
+                EVO_ORDER_SYNC | EVO_ORDER_INFO | EVO_ORDER_FETCH | EVO_ORDER_START | EVO_ORDER_RUN_WC
+            );
         let mut waiting = self.waiting.lock();
         let queue = &mut waiting[usize::from(slow)];
         if !Owner::of(&request).may_take(queue.iter().map(Owner::of), OS_CALL_LIMIT as usize) {
@@ -129,7 +140,15 @@ impl Queue {
     fn next(&self) -> Request {
         loop {
             let heard = self.bell.count();
-            if let Some(request) = self.waiting.lock().iter_mut().find_map(VecDeque::pop_front) {
+            let mut waiting = self.waiting.lock();
+            let [fast, slow] = &mut *waiting;
+            let turn = !slow.is_empty() && self.passed.fetch_add(1, atomic::Ordering::Relaxed) >= AHEAD;
+            let request = if turn { slow.pop_front() } else { fast.pop_front().or_else(|| slow.pop_front()) };
+            if turn || slow.is_empty() {
+                self.passed.store(0, atomic::Ordering::Relaxed);
+            }
+            drop(waiting);
+            if let Some(request) = request {
                 return request;
             }
             self.bell.wait(heard, FOREVER);
@@ -143,6 +162,13 @@ fn work(agent: &Agent<Around>) {
     let mut on_tang = 0; // сеанс, в котором монитор отдан Tang
     loop {
         let request = ORDERS.next();
+        if request.given_up() {
+            continue; // пока приказ ждал очереди, тот, кто его дал, ушёл: исполнять уже не для кого
+        }
+        if matches!(request.code(), XMEM_DEVICE_READ | XMEM_DEVICE_WRITE) {
+            let _ = ram_driver::serve(agent, request, &mut data);
+            continue;
+        }
         answer.clear();
         let _ = match perform(agent, &request, &mut data, &mut answer, &mut on_tang) {
             Ok(0) => {
@@ -163,7 +189,8 @@ fn work(agent: &Agent<Around>) {
 /// Исполнить один приказ. Возвращает итог `EVO_...`.
 fn perform(agent: &Agent<Around>, request: &Request, data: &mut Vec<u8>, answer: &mut Vec<u8>, on_tang: &mut u32) -> Result<u8> {
     let [what, first, count, session] = request.arg();
-    let bytes = if count <= EVO_SECTORS { (count * EVO_SECTOR) as usize } else { 0 };
+    let limit = if request.code() == EVO_STORE && count > EVO_SECTORS { agent::store_limit(what, u32::from(agent.session().version)) } else { EVO_SECTORS };
+    let bytes = if count <= limit { (count * EVO_SECTOR) as usize } else { 0 };
     if request.code() == EVO_READ {
         if bytes == 0 || request.out_size() < bytes {
             return Err(Error::BAD_VALUE);
@@ -174,17 +201,18 @@ fn perform(agent: &Agent<Around>, request: &Request, data: &mut Vec<u8>, answer:
         }
         return Ok(result);
     }
-    if request.in_size() > (EVO_SECTORS * EVO_SECTOR) as usize {
+    if request.in_size() > (limit * EVO_SECTOR) as usize {
         return Err(Error::TOO_BIG);
     }
     data.resize(request.in_size(), 0);
     let size = request.fetch(0, data)?;
     data.truncate(size);
-    if request.code() == EVO_WRITE {
+    if matches!(request.code(), EVO_WRITE | EVO_STORE) {
         if bytes == 0 || data.len() != bytes {
             return Err(Error::BAD_VALUE);
         }
-        return Ok(agent.write(what as u8, first, data, session));
+        let store = request.code() == EVO_STORE;
+        return Ok(if store { agent.store(what as u8, first, data, session) } else { agent.write(what as u8, first, data, session) });
     }
     let now = agent.session();
     let refused = match what {
@@ -213,7 +241,7 @@ fn known(request: &Request) -> bool {
     if request.code() == EVO_ORDER {
         (EVO_ORDER_SYNC..=EVO_ORDER_START).contains(&what) && request.in_size() < FRAME
     } else {
-        what < EVO_DEVICES && what != EVO_SERIAL
+        agent::disk_device(request.code(), what)
     }
 }
 
@@ -248,12 +276,22 @@ fn main() -> Result {
                     Err(why) => request.refuse(why),
                 }
             }
-            EVO_ORDER | EVO_READ | EVO_WRITE | EVO_INPUT if !request.has_right("evo") => request.refuse(Error::DENIED),
+            XMEM_DEVICE_INFO..=XMEM_DEVICE_WRITE
+                if request.kind() != OS_KIND_SERVICE || request.from() != "xmem" || !request.has_right("xmem.device") =>
+            {
+                request.refuse(Error::DENIED)
+            }
+            XMEM_DEVICE_INFO | XMEM_DEVICE_MAP => ram_driver::describe(agent, request),
+            XMEM_DEVICE_READ | XMEM_DEVICE_WRITE => {
+                ORDERS.add(request);
+                Ok(())
+            }
+            EVO_ORDER | EVO_READ | EVO_WRITE | EVO_STORE | EVO_INPUT if !request.has_right("evo") => request.refuse(Error::DENIED),
             EVO_INPUT => {
                 INPUTS.lock().ask(request);
                 Ok(())
             }
-            EVO_ORDER | EVO_READ | EVO_WRITE => {
+            EVO_ORDER | EVO_READ | EVO_WRITE | EVO_STORE => {
                 if known(&request) {
                     ORDERS.add(request);
                     Ok(())

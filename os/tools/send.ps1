@@ -1,4 +1,5 @@
 ﻿# Отправить выпуск ОС на плату VDAC4 по домашней сети. Работает на любом компьютере с Windows: нужны только этот файл и выпуск.
+# Так же отправляют и ядро ОС для Tang: .\send.ps1 os_core.bin. Перезапуска после него нет, гаснет и возвращается только экран.
 #   .\send.ps1 os-0.2.0.bin              плату найдёт сам
 #   .\send.ps1 os-0.2.0.bin -To 192.168.1.50
 #   .\send.ps1                           только показать платы в сети
@@ -96,14 +97,19 @@ if(-not $To) {
 }
 if(-not $File) { Write-Host 'Give the release file: send.ps1 os-0.2.0.bin'; exit 1 }
 $data=[IO.File]::ReadAllBytes((Resolve-Path $File).Path)
-if($data.Length -lt 512 -or $ascii.GetString($data,0,7) -ne 'VDAC4OS') { Write-Host 'This is not an OS release.'; exit 1 }
-$version=$ascii.GetString($data,28,24).Trim([char]0)
-$build='{0:X8}' -f [BitConverter]::ToUInt32($data,52)
+# Ядро для Tang узнаём по началу: синхрослово A5C3 и номер микросхемы. Остальное проверит плата.
+$core=$data.Length -ge 512 -and [BitConverter]::ToString($data,0,80).Contains('A5-C3-06-00-00-00-00-00-08-1B')
+if(-not $core -and ($data.Length -lt 512 -or $ascii.GetString($data,0,7) -ne 'VDAC4OS')) { Write-Host 'This is neither an OS release nor an OS core for Tang.'; exit 1 }
+if(-not $core) {
+  $version=$ascii.GetString($data,28,24).Trim([char]0)
+  $build='{0:X8}' -f [BitConverter]::ToUInt32($data,52)
+}
 $sum=Get-Hex ([Security.Cryptography.SHA256]::Create().ComputeHash($data))
 
 $board=Open-Board $To
 if(-not $board) { Write-Host "The board at $To does not answer. On the board run: update lan on"; exit 1 }
-Write-Host ('{0}: OS {1}, build {2}. Sending {3}, build {4}, {5} KB' -f $To,$board['version'],$board['build'],$version,$build,[int]($data.Length/1024))
+$what=if($core) { 'the core of Tang' } else { "$version, build $build" }
+Write-Host ('{0}: OS {1}, build {2}. Sending {3}, {4} KB' -f $To,$board['version'],$board['build'],$what,[int]($data.Length/1024))
 if($Code) { $given=$true } else { $Code=Get-Code $To; $given=-not $Code }
 if(-not $Code) {
   $Code=Read-Host 'Code of the board (update lan on shows it)'
@@ -132,9 +138,11 @@ try {
   }
 } catch {}                                 # почему — плата скажет ниже
 Write-Progress -Activity 'Sending' -Completed
+if($core) { $stream.ReadTimeout=300000 }   # плата пишет ядро и пробует его; не заработает — вернёт прежнее
 try { $answer=Read-Line $stream } catch { $answer='' }
 $board.Tcp.Close()
 if($answer -ne 'done') { Write-Host ('Failed: '+$(if($answer) { $answer -replace '^error ','' } else { 'the connection was cut' })); exit 1 }
+if($core) { Write-Host ('The core is written and checked in {0:0.0} s.' -f $clock.Elapsed.TotalSeconds); exit 0 }
 Write-Host ('Written and checked in {0:0.0} s. The board restarts.' -f $clock.Elapsed.TotalSeconds)
 if($NoWait) { exit 0 }
 

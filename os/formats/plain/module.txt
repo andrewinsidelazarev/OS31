@@ -1,0 +1,8 @@
+name plain
+about Простой текст: UTF-8, CP1251, CP866, KOI8-R
+kind program
+version 0.1.0
+needs codec.text 1.0
+memory 8M
+stack 32K
+priority 3

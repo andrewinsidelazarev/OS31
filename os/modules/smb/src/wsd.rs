@@ -164,8 +164,16 @@ pub fn details(me: &Me, question: &str) -> Option<String> {
     }
     let (id, uuid, name) = (element(question, "MessageID")?, me.uuid(), &me.name);
     let section = |what: &str, inside: &str| format!("<wsx:MetadataSection Dialect=\"{PROFILE}/{what}\">{inside}</wsx:MetadataSection>");
-    let device = section("ThisDevice", &format!("<wsdp:ThisDevice><wsdp:FriendlyName>{name}</wsdp:FriendlyName><wsdp:FirmwareVersion>1.0</wsdp:FirmwareVersion><wsdp:SerialNumber>1</wsdp:SerialNumber></wsdp:ThisDevice>"));
-    let model = section("ThisModel", "<wsdp:ThisModel><wsdp:Manufacturer>OS31</wsdp:Manufacturer><wsdp:ModelName>OS31</wsdp:ModelName><pnpx:DeviceCategory>Computers</pnpx:DeviceCategory></wsdp:ThisModel>");
+    let device = section(
+        "ThisDevice",
+        &format!(
+            "<wsdp:ThisDevice><wsdp:FriendlyName>{name}</wsdp:FriendlyName><wsdp:FirmwareVersion>1.0</wsdp:FirmwareVersion><wsdp:SerialNumber>1</wsdp:SerialNumber></wsdp:ThisDevice>"
+        ),
+    );
+    let model = section(
+        "ThisModel",
+        "<wsdp:ThisModel><wsdp:Manufacturer>OS31</wsdp:Manufacturer><wsdp:ModelName>OS31</wsdp:ModelName><pnpx:DeviceCategory>Computers</pnpx:DeviceCategory></wsdp:ThisModel>",
+    );
     let host = section(
         "Relationship",
         &format!(
@@ -270,7 +278,9 @@ fn request(guest: &Socket) -> Option<String> {
             if !text.starts_with("POST ") {
                 return None;
             }
-            let size = text.lines().find_map(|line| line.split_once(':').filter(|(key, _)| key.eq_ignore_ascii_case("content-length")).map(|(_, value)| value.trim()))?;
+            let size = text
+                .lines()
+                .find_map(|line| line.split_once(':').filter(|(key, _)| key.eq_ignore_ascii_case("content-length")).map(|(_, value)| value.trim()))?;
             (head, length) = (Some(end + 4), size.parse().ok().filter(|&size: &usize| size <= LONGEST)?);
         }
     }
@@ -301,7 +311,10 @@ pub fn answers() {
                 Ok((guest, from)) => {
                     let answer = about(&net, Some(from)).and_then(|me| details(&me, &request(&guest)?));
                     let text = match answer {
-                        Some(body) => format!("HTTP/1.1 200 OK\r\nContent-Type: application/soap+xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+                        Some(body) => format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/soap+xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        ),
                         None => "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
                     };
                     let _ = guest.send(text.as_bytes(), Duration::from_secs(5));
