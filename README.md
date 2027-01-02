@@ -1,8 +1,8 @@
 # OS31
 
-Операционная система для ZX Evolution с платой VDAC4 и модулем ESP32-S31-Zero N32R32: рабочий стол 1280×720, файлы, сеть, игры Evo.
+Операционная система для ZX Evolution с платой VDAC4 и модулем [ESP32-S31-Zero](https://github.com/waveshareteam/ESP32-S31-Zero) N32R32: рабочий стол 1280×720, файлы, сеть, игры Evo.
 
-*An operating system for the ZX Evolution with the VDAC4 board and an ESP32-S31 Zero N32R32 module. Documentation is in Russian.*
+*An operating system for the ZX Evolution with the VDAC4 board and an [ESP32-S31-Zero](https://github.com/waveshareteam/ESP32-S31-Zero) N32R32 module. Documentation is in Russian.*
 
 ![Рабочий стол и «Пуск»](docs/pictures/start.png)
 
@@ -95,7 +95,7 @@ OS31 работает на модуле ESP32-S31, который стоит в 
 ## Что нужно
 
 - ZX Evolution с TS-Config и плата [VDAC4](https://github.com/andrewinsidelazarev/VDAC4) с Tang Nano 20K; ядро ОС — в слоте 4 её flash.
-- Модуль Waveshare ESP32-S31-Zero N32R32 на месте ESP32-S3-Zero.
+- Модуль [Waveshare ESP32-S31-Zero](https://github.com/waveshareteam/ESP32-S31-Zero) N32R32 на месте ESP32-S3-Zero.
 - Карта Evo: `boot.$C` в корне, `OS.SPG` в папке `zifi`, Wild Commander в папке `WC` со своим `boot.$C`. Держите пробел при включении —
   загрузчик спросит, что запустить: OS31 или Wild Commander.
 
