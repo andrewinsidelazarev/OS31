@@ -97,6 +97,12 @@ pub struct Mask {
 }
 #[derive(Default)]
 pub struct List {
+    pub(super) tang: bool,
+    pub(super) grain_y: i32,
+    pub(super) rail_start: Option<usize>,
+    // Для ленты: номер операции, файл страницы, прямоугольник источника
+    // в экранных координатах. Не держит ссылок на сами растры.
+    pub(super) sources: Vec<(usize,u32,u32,Area)>,
     pub items: Vec<Item>,
     /// Полуоткрытые интервалы верхних слоёв в координатах окна.
     pub fixed: Vec<(usize, usize)>,
@@ -115,6 +121,31 @@ pub struct List {
     pub(super) deferred: Vec<[i32;4]>,
     /// Цвет, на котором лежит страница.
     pub ground: u32,
+}
+impl List {
+    // У движущихся теней матрица полутонов едет вместе с документом.
+    // У неподвижных слоёв она по-прежнему привязана к экрану.
+    pub(super) fn shadow_phase(&self, index: usize) -> i32 {
+        if self.grain_y == 0 || self.fixed.iter().chain(&self.sticky)
+            .any(|&(a,b)| a<=index && index<b) { 0 } else { self.grain_y }
+    }
+
+    // Tang копирует готовые точки без альфа-слоя. Внешняя тень
+    // закреплённой шапки иначе запечётся в картинку и уедет с ней.
+    // Обрезаем только хвост под сплошной по ширине шапкой. Тени
+    // карточек, текст, содержимое меню и внутренние тени остаются.
+    pub(super) fn separate_header(&mut self) {
+        for &(from,to) in self.sticky.iter().chain(&self.fixed) {
+            for item in &mut self.items[from..to] {
+                if let What::Shadow {inner:false,hole,..}=item.what {
+                    let [l,t,r,b]=self.rounds[hole as usize].area;
+                    if l<=0 && r>=1280 && t<=0 && (48..=360).contains(&b) {
+                        item.area[3]=item.area[3].min(b).max(item.area[1]);
+                    }
+                }
+            }
+        }
+    }
 }
 /// Система координат коробки: куда на экране попадает её угол и что обрезано.
 #[derive(Clone, Copy)]
@@ -184,6 +215,9 @@ impl<'a> Painter<'a> {
                 self.layer(at);
             }
         }
+        if self.list.tang && self.bar.is_some() {
+            self.list.rail_start=Some(self.list.items.len());
+        }
         self.page_bar();
     }
     /// Подложка окна верхнего слоя (`::backdrop`). У модального окна она не даёт нажать на то, что под ней.
@@ -214,6 +248,15 @@ impl<'a> Painter<'a> {
         let thumb = crate::input::Thumb::new(high, room, layout.scroll.1);
         let colors = layout.view.bar;
         let place = Place { matrix: SAME, clip: 0 };
+        if self.list.tang {
+            // SCREEN_PAN закрывает шесть столбцов от края до края.
+            // При обновлении фона под бегунком нужна та же геометрия.
+            let x=wide-14.0;
+            self.rect(&place,[x,0.0,6.0,high],Painter::plain(colors.track));
+            let ink=if held {colors.drag} else {colors.thumb};
+            self.rect(&place,[x,round(thumb.from),6.0,round(thumb.long)],Painter::plain(ink));
+            return
+        }
         self.rounded(&place, [wide - 12.0, 8.0, 4.0, high - 16.0], &[(2.0, 2.0); 4], None, Painter::plain(colors.track));
         let (x, thick, color) = if held { (wide - 14.0, 6.0, colors.drag) } else { (wide - 12.0, 4.0, colors.thumb) };
         self.rounded(&place, [x, thumb.from, thick, thumb.long], &[(thick / 2.0, thick / 2.0); 4], None, Painter::plain(color));
@@ -262,7 +305,9 @@ impl<'a> Painter<'a> {
             }
         }
         // Запоминаем только то, от чего считают место другие: у коробки без содержимого посчитать заново дешевле, чем искать.
-        if !bx.kids.is_empty() || inner.clip != own.clip {
+        // В описи узкой полосы не держим координаты всего документа.
+        // Обрезки запоминаем всегда, чтобы потомки разделяли один номер.
+        if inner.clip != own.clip || !bx.kids.is_empty() && (!self.stock.preview || self.places.len() < 192) {
             self.places.insert(at, (own, inner));
         }
         (own, inner)

@@ -30,7 +30,10 @@ pub(super) struct WindowPan {
 // Ниже порога оставляем запас JS и не форсируем подготовку в простое.
 const GUARD: usize = js::LAST + (64 << 10);
 fn duration(_top: i32, delta: i32) -> u32 {
-    delta.unsigned_abs().div_ceil(18).clamp(2, 7)
+    // У каждой позиции Tang свой FLIP и копирование видимой части.
+    // Стрелка проходит две позиции по 20 строк, колесо — четыре по 30.
+    // Для длинных переходов сохраняем промежуточные кадры.
+    delta.unsigned_abs().div_ceil(32).clamp(2, 6)
 }
 impl WindowPan {
     pub(super) fn input(&mut self, order: &Order) {
@@ -112,6 +115,7 @@ impl Engine {
                 page.world().rail_changed=true;
             }
             g.back = p.shown < g.shown;
+            g.intent(p.target-g.shown,os::clock_us());
             if g.position(p.shown) && let Some(page)=self.tab.page.as_mut() {
                 page.world().redraw=true;
             }
@@ -152,10 +156,26 @@ pub(super) struct Glide {
     // Полные строки, уже записанные в Tang. Поступление новой версии
     // картинки не делает прежнюю версию непригодной для движения.
     buffered: Option<(i32,i32)>,
+    // Направление длинного шага не меняется от одной встречной стрелки.
+    page_up: bool,
+    balance_at: u64,
     pub(super) list: Option<Preview>,
 }
 
 impl Glide {
+    fn intent(&mut self, delta:i32, now:u64) {
+        if delta.unsigned_abs() >= 500 { self.page_up = delta < 0 }
+        // Щелчок колеса занимает 120 строк. Не отбирать у встречного
+        // щелчка 30 из них, пока продолжается серия движений колеса.
+        self.balance_at=now+if (90..500).contains(&delta.unsigned_abs()) {4_500_000} else {1_300_000};
+    }
+    fn idle_lead(&self,end:i32)->i32 {
+        // 720 строк вне видимой части. Шаг PageDown/Up равен 7/8 окна.
+        // Остальные 90 строк остаются для немедленного обратного хода.
+        let extra=self.bottom-720;
+        let prefer=if self.page_up {630} else {extra-630};
+        prefer.clamp((extra-(end-self.shown)).max(0).min(self.shown),self.shown.min(extra))
+    }
     fn available(&self)->(i32,i32) {
         let (a,b) = self.range();
         self.buffered.map_or((a,b),|(l,h)|(a.min(l),b.max(h)))
@@ -333,6 +353,7 @@ impl Engine {
             // потребуется только по таймеру или при смене её состояния.
             w.rail_changed = false;
             w.request_visible();
+            self.cache.scan=true;
             self.take_pan();
             return
         }
@@ -368,7 +389,13 @@ impl Engine {
         self.lend_pan();
         let g = &self.glide;
         let page = self.tab.page.as_mut().unwrap();
-        if g.in_motion() { page.world().brush.shifted_below(g.top) }
+        // Лента сохраняет переданные строки даже когда JS уже завершён.
+        // Сверяемся с ней и при получении нового растра без нового сдвига.
+        page.world().brush.shifted_below(g.top);
+        if g.in_motion() && page.world().bar_seen && page.world().brush.tang {
+            page.world().rail_changed=false;
+        }
+        page.world().brush.check_strip(g.top,room()>=448<<10);
         let start = os::clock_us();
         let (mut pixels,mut count,mut failed) = (0,0,false);
         let glass = &self.glass;
@@ -440,6 +467,7 @@ impl Engine {
             // Один шаг подготовки идёт между проверками ввода. Направление
             // можно изменить сразу, ожидание без прогресса ограничено.
             g.back = delta < 0;
+            g.intent(delta,now);
             if ready != y && delta.abs() <= 720 && (ready-g.shown).abs() < 24 && room() >= 256 << 10 {
                 if g.waiting == 0 { g.waiting = now + 280_000 }
                 if now < g.waiting { return true }
@@ -469,7 +497,10 @@ impl Engine {
                     os::info!("pan y={} frames={} range={}..{} call={}ms top={} free={} KB",y,frames,g.origin+(g.lo-g.top).max(0),g.origin+g.hi-720,(os::clock_us()-now)/1000,g.top,room()>>10);
                     return true
                 }
-                if g.renew(&self.glass.lock(),delta,now) { return true }
+                if g.renew(&self.glass.lock(),delta,now) {
+                    w.brush.begin_strip();
+                    return true
+                }
             }
             os::info!("pan missed y={} range={}..{}",y,g.origin+(g.lo-g.top).max(0),g.origin+g.hi-720);
             return self.copy_motion(old)
@@ -500,7 +531,9 @@ impl Engine {
         // до одного щелчка колеса. Между полосами проверяется очередь ввода.
         // Если остановиться ровно на краю запаса, следующий такт JS
         // оставит окно без обратного хода. Бережём и обратный шаг.
-        let (before,after) = (120,120);
+        let (before,after) = if g.key!=0 {
+            ((y-g.origin).clamp(0,120), (g.origin+g.bottom-720-y).clamp(0,120))
+        } else { (120,120) };
         if g.key != 0 && (lo <= (y-before).max(0) && hi >= (y+after).min(w.pan_limit()) || g.shown != y) { return false }
         self.extend_pan(true) == Some(1.0) && self.glide.key != 0
     }
@@ -512,12 +545,21 @@ impl Engine {
         let free = room() >> 10;
         // Короткая опись, холст 8 строк (40 КиБ) и запас на передачу.
         // Когда запас исчерпан, уже подготовленные строки остаются в Tang.
-        if free < 256 || self.tab.round() != self.round || guard && free < (GUARD >> 10) {
+        let reuse = g.list.is_some() && g.in_motion() && g.key != 0;
+        if free < (if reuse { 200 } else { 256 }) || self.tab.round() != self.round || guard && free < (GUARD >> 10) {
             g.list = None;
             return None
         }
         let page = self.tab.page.as_mut()?;
         let w = page.world();
+        // Цель уже в окне. При давлении на память не начинать новую
+        // опись ради скрытых строк, даже по запросу guard_pan. Ключ и
+        // готовые строки остаются у окна, а реальное движение приоритетно.
+        if g.key != 0 && g.shown == w.layout.scroll.1 as i32 && g.waiting == 0
+            && free < 448 {
+            g.list = None;
+            return None
+        }
         // Во время распаковки растров не конкурируем за последние
         // страницы. Заполненная часть ленты всё равно доступна вводу.
         if !guard && free < 896 && w.stock.decoding() && g.until == 0 && g.waiting == 0
@@ -617,13 +659,24 @@ impl Engine {
             return Some(1.0)
         }
         let at = g.shown - g.origin;
-        if !g.back && at > 528 && g.origin+g.bottom < end+720 || g.back && at < 192 && g.origin > 0 {
+        if !guard && !g.in_motion() && g.retained() && g.balance_at!=0 && now>=g.balance_at
+            && g.shown == w.layout.scroll.1 as i32 && free>=384 {
+            let lead=g.idle_lead(end);
+            g.balance_at=0;
+            g.back=g.page_up;
+            if lead != at && !g.rebase(&self.glass.lock(),lead) {
+                self.stop_pan();
+                return Some(1.0)
+            }
+        } else if !g.back && at > (if g.page_up {680} else {528}) && g.origin+g.bottom < end+720
+            || g.back && at < (if g.page_up {192} else {40}) && g.origin > 0 {
             let lead = if g.back { 576.min(g.shown) } else { 144.max(g.bottom-720 - (end-g.shown)) };
             if !g.rebase(&self.glass.lock(),lead) {
                 self.stop_pan();
                 return Some(1.0)
             }
         }
+        let at = g.shown - g.origin;
         let up = g.lo.min(g.origin+g.lo-g.top);
         let down = (g.bottom-g.hi).min(end+720-g.origin-g.hi);
         if up <= 0 && down <= 0 {
@@ -639,27 +692,39 @@ impl Engine {
             let step = if prev.min(next) < 40 { 40 } else { 120 };
             prev < step && (g.back || next >= step)
         } else { g.back || next >= 120 && prev < 120 });
-        let rows = if above { up } else { down }.min(if free < 384 { 8 } else if free < 512 { 16 } else { 24 });
+        let mut rows = if above { up } else { down }.min(if free < 384 { 8 } else if free < 512 { 16 } else { 24 });
+        let buffered=g.buffered.is_some_and(|(lo,hi)| {
+            let stored=if above {g.origin+g.lo-(lo+g.top)} else {hi+720-(g.origin+g.hi)};
+            if stored>0 { rows=rows.min(stored); true } else { false }
+        });
+        // Совместить следующий стык с сеткой документа. После первого
+        // неполного блока все следующие полосы состоят из целых восьмёрок.
+        if rows>=8 {
+            let edge=if above {g.origin+g.lo} else {g.origin+g.hi};
+            let cut=if above {rows-edge} else {rows+edge};
+            rows-=cut.rem_euclid(8);
+        }
         let row = if above { g.lo-rows } else { g.hi };
         let mut ok = false;
         // Начало ленты уже зафиксировано. Пока строим одну полосу за
         // экраном, окно вправе показывать только ранее готовые строки.
         Self::publish(g, &self.glass, w,true);
         let mut preview = g.list.take();
-        w.pan_rows(&mut preview,g.origin+row,rows,&mut |dots| {
+        let wrote=w.update_rows(&mut preview,g.origin+row,rows,buffered,&mut |dots| {
             ok = g.send(&self.glass.lock(),row,0,dots)
         });
+        if !wrote { ok=true }
         if ok {
-            if room() >= 264 << 10 && let Some(p) = preview.as_mut() {
+            if wrote && room() >= 264 << 10 && let Some(p) = preview.as_mut() {
                 w.brush.sent_rows(p,g.origin+row,rows);
-            } else {
+            } else if wrote {
                 // Недостоверна только сейчас переданная полоса.
                 w.brush.unsaved_rows(g.origin+row,rows);
             }
             if above { g.lo -= rows } else { g.hi += rows }
             // Во время одного движения следующие восемь строк используют
             // ту же опись. Не выкидывать её только из-за временного холста.
-            if room() >= 288 << 10 || g.waiting!=0 && room()>=200 << 10 { g.list = preview; }
+            if room() >= 288 << 10 || g.in_motion() && room()>=200 << 10 { g.list = preview; }
         }
         self.take_pan();
         if !ok {

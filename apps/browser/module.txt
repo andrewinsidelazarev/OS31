@@ -1,7 +1,7 @@
 name browser
 about TSafari: страницы интернета
 kind program
-version 0.1.42
+version 0.1.50
 theme internet
 title TSafari
 tags браузер, интернет, сайт, веб, поиск, duckduckgo, html

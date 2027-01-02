@@ -112,7 +112,8 @@ struct App {
 
 fn main() -> Result {
     let settings = Settings::open()?;
-    let news = News::new(&settings, &["shell.language", "browser."])?;
+    disk::open_profile(&settings);
+    let news = News::new(&settings, &["shell.language"])?;
     let screen = Screen::open()?;
     let (port, view, menus) = (Port::new()?, Port::new()?, Port::new()?);
     screen.watch(&view)?;

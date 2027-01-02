@@ -57,8 +57,14 @@ impl Wish {
         if n >= 256 * 256 { n.div_ceil(2) } else { n }
     }
     /// Какой буфер годится следующей картинке при текущем запасе.
-    fn preferred(self, room: usize) -> Wish {
+    pub fn preferred(self, room: usize) -> Wish {
         let mut size = self;
+        // Резерв для следующих карточек и восьми строк ленты. При
+        // освобождении кучи перезапрашиваем исходный размер видимых фото.
+        if room < 6 * js::LAST && (80 << 10..=256 << 10).contains(&self.need(false))
+            && let Some(small) = self.half() {
+            size = small;
+        }
         while size.need(false) >= 80 << 10 && size.need(false) + 3 * js::LAST > room {
             let Some(half) = size.half() else { break };
             size = half;
@@ -142,10 +148,26 @@ mod tests {
         assert!(free.next_picture(false, true, 0.0).is_some());
     }
     #[test]
+    fn release_reopens_exhausted_thumbnail_and_preserves_pixels() {
+        let mut s = Stock::default();
+        let (w, dots) = sample(&s, 1);
+        assert!(s.unavailable(w, Some(dots.clone()), 0.0));
+        for _ in 0..DELAYS.len() { s.unavailable(w, None, 1.0); }
+        assert_eq!(s.retry_at(), None);
+        assert!(s.retries[0].attempts > DELAYS.len());
+        s.memory_released();
+        assert_eq!(s.retries[0].attempts, 0);
+        assert_eq!(s.retries[0].due, None);
+        assert!(Arc::ptr_eq(s.list[0].dots.as_ref().unwrap(), &dots));
+        assert_eq!(s.wish(), None);
+    }
+    #[test]
     fn recycling_matches_resolution_and_keeps_the_current_frame() {
         let mut s = Stock::default();
         let wish = Wish { number: 2, width: 256, height: 192 };
         assert_eq!(wish.preferred(3 << 20), wish);
+        assert_eq!(wish.preferred(1280 << 10), wish.half().unwrap());
+        assert_eq!(wish.preferred(1536 << 10), wish);
         assert_eq!(wish.preferred(768 << 10), wish.half().unwrap());
         s.begin();
         let mut dots = s.pool.block::<u16>(128 * 96).unwrap();
@@ -215,6 +237,27 @@ mod tests {
         assert_eq!(order, [3, 2]);
         assert!(!s.has_raster(wish(2)));
         assert!(s.has_raster(wish(1)) && s.has_raster(wish(6)));
+    }
+    #[test]
+    fn preview_from_external_memory_cannot_cancel_the_full_image() {
+        let mut s=Stock::default();
+        s.cache_cold=true;
+        s.begin();
+        let (small,dots)=sample(&s,3);
+        let original=Wish {width:128,height:128,..small};
+        s.remember_band(3,10,138);
+        assert!(s.unavailable(original,Some(dots),0.0));
+        s.begin();
+        s.keep_edges(420,720,640<<10);
+        s.sweep(true);
+        let mut entry=None;
+        s.cold(&mut |w,d,_| {entry=Some((w,d.clone()));true});
+        let (w,dots)=entry.expect("cold preview");
+        assert_eq!(w,small);
+        s.enqueue(original);
+        assert!(s.accept_ahead(w,dots));
+        assert_eq!(s.preview_dots(original).unwrap().width,64);
+        assert_eq!(s.wish(),Some(original));
     }
     #[test]
     fn tight_sweep_holds_one_raster_and_preserves_recycling() {
@@ -377,6 +420,14 @@ impl Stock {
         }
         self.bands.push((number, top, bottom));
     }
+    // У временного превью может оставаться запрос полного размера.
+    // Передаём в xmem его настоящий размер. Возврат такого растра
+    // никогда не удовлетворяет и не отменяет запрос оригинала.
+    fn preview_wish(r:&Ready) -> Option<Wish> {
+        let d=r.dots.as_ref()?;
+        if d.width==0 || d.height==0 || d.width>=r.wish.width as usize || d.height>=r.wish.height as usize {return None}
+        Some(Wish{number:r.wish.number,width:d.width as u32,height:d.height as u32})
+    }
     fn busy(&self, wish: Wish) -> bool {
         self.working.contains(&wish) || self.retries.iter().any(|r| r.wish == wish)
     }
@@ -511,6 +562,15 @@ impl Stock {
         self.retries.push(Retry { wish, due: DELAYS.get(attempts).map(|ms| now + ms), attempts: attempts + 1, used: self.turn });
         changed
     }
+    /// Очередь заполнит следующий обход видимой области. Не выкидываем
+    /// промежуточный растр и не запускаем распаковку за пределами окна.
+    pub fn memory_released(&mut self) {
+        for r in &mut self.retries {
+            r.attempts = 0;
+            r.due = None;
+        }
+        self.deferred = None;
+    }
     pub(crate) fn retry_at(&self) -> Option<f64> {
         self.retries.iter().filter(|r| r.used == self.turn).filter_map(|r| r.due).reduce(f64::min)
     }
@@ -518,6 +578,14 @@ impl Stock {
         for i in 0..self.retries.len() {
             let r = &mut self.retries[i];
             if r.used == self.turn && r.due.is_some_and(|due| due <= now) {
+                // Пока декодер всё равно вернул бы такое же превью, оставляем
+                // его на месте. После освобождения JS таймер сбрасывается.
+                let size = r.wish.preferred(js::room());
+                if size != r.wish && self.list.iter().any(|old| old.wish == r.wish
+                    && old.dots.as_ref().is_some_and(|d| d.width >= size.width as usize && d.height >= size.height as usize)) {
+                    r.due = Some(now + 1500.0);
+                    continue
+                }
                 r.due = None;
                 let wish = r.wish;
                 self.enqueue(wish);
@@ -563,12 +631,40 @@ impl Stock {
         // Если картинку пропустили на целый кадр, при возвращении ей положен
         // новый шанс. Временное превью не должно стать копией полного размера.
         self.retries.retain(|r| {
-            if r.used == self.turn { return true }
+            if r.used == self.turn || self.list.iter().any(|one| one.wish == r.wish && one.used == self.turn && one.dots.is_some()) { return true }
             self.list.retain(|one| one.wish != r.wish);
             false
         });
         self.turn = self.turn.wrapping_add(1);
         self.wishes.clear();
+    }
+    /// Растр, начатый на предыдущем экране, нужен для следующих строк
+    /// ленты даже при развороте. Не копируем точки, сохраняем не более
+    /// 96 КиБ в том же пуле. Не ставим заэкранные повторы в очередь.
+    pub(super) fn keep_edges(&mut self, y:i32, height:i32, room:usize) {
+        let mut budget = room.saturating_sub(320 << 10).min(96 << 10);
+        if budget == 0 { return }
+        // Один уже ушедший с экрана уменьшенный растр за такт можно
+        // отдать драйверу. Остальные, включая частично видимые, остаются.
+        let mut offer_preview=self.cache_cold && room>=448<<10;
+        for &(number, t, b) in self.bands.iter().rev() {
+            if t >= y + 2*height || b <= y-height || (t >= y && b <= y+height) { continue }
+            if let Some(old) = self.list.iter_mut().find(|old| old.wish.number==number
+                && old.used != self.turn && old.dots.is_some()) {
+                let bytes = old.dots.as_ref().unwrap().bytes();
+                if offer_preview && (b<=y || t>=y+height) && (8192..=128<<10).contains(&bytes)
+                    && Self::preview_wish(old).is_some() && self.retries.iter().any(|r| r.wish==old.wish)
+                    && !self.working.contains(&old.wish) {
+                    offer_preview=false;
+                    continue
+                }
+                if bytes <= budget {
+                    budget -= bytes;
+                    old.used = self.turn;
+                    if budget == 0 { break }
+                }
+            }
+        }
     }
     /// Освободить место от того, чего давно не видно. `tight` — памяти мало: оставить только то, что на экране сейчас.
     pub fn sweep(&mut self, tight: bool) {
@@ -592,9 +688,13 @@ impl Stock {
             let turn = self.turn;
             let old = self.list.iter().enumerate().filter(|(_, one)| one.used != turn && Some(one.wish) != spare && Some(one.wish) != self.warm && one.dots.is_some()).min_by_key(|(_, one)| one.used).map(|(at, _)| at);
             let Some(at) = old else { return };
-            let old = self.list.swap_remove(at);
+            let mut old = self.list.swap_remove(at);
             let bytes = old.dots.as_ref().unwrap().bytes();
             total -= bytes;
+            if offer && !self.working.contains(&old.wish) && self.retries.iter().any(|r| r.wish==old.wish)
+                && let Some(small)=Self::preview_wish(&old) {
+                old.wish=small;
+            }
             // Сначала уходят самые старые. До cold доживёт один из самых недавних.
             if offer && (8192..=128 << 10).contains(&bytes) && !self.busy(old.wish) && self.band(old.wish.number).is_some() {
                 self.candidate = Some(old);
@@ -760,13 +860,17 @@ impl Painter<'_> {
             let doc = [a[0],a[1].saturating_add(y),a[2],a[3].saturating_add(y)];
             if dots.is_some() {
                 self.stock.seen_at(number,doc);
-            } else if !self.stock.preview && self.stock.shown.contains(&(number,doc))
+            } else if self.stock.shown.contains(&(number,doc))
                 && self.list.deferred.try_reserve(1).is_ok() {
                 self.list.deferred.push(super::ink::cross(a,self.list.clips[place.clip as usize].area));
             }
         }
         let Some(dots) = dots else { return };
         let back = mapping(&place.matrix, target, (dots.width as f32, dots.height as f32));
+        let stable = self.list.tang && place.is_plain() && picture.format!=Format::Svg
+            && dots.mask().is_none() && dots.width!=0 && dots.height!=0;
+        let revision=picture.revision;
+        let op=self.list.items.len();
         let paint = self.dots(dots, Shown { back, again: false, smooth: !sharp, part: 255 });
         // Видно то, что попало и в картинку, и в содержимое коробки.
         let (x0, y0) = (target[0].max(content[0]), target[1].max(content[1]));
@@ -780,6 +884,9 @@ impl Painter<'_> {
             self.rect(&Place { matrix: place.matrix, clip }, [x0, y0, x1 - x0, y1 - y0], paint);
         } else {
             self.rect(place, [x0, y0, x1 - x0, y1 - y0], paint);
+        }
+        if stable && self.list.items.len()==op+1 && self.list.sources.try_reserve(1).is_ok() {
+            self.list.sources.push((op,number,revision,snapped(place,target)));
         }
     }
 }

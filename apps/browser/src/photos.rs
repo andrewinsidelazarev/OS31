@@ -50,7 +50,7 @@ pub fn start() -> Result {
             let planned = wish.for_file(file);
             // Такой размер определяется самим файлом и пределом пула, а не
             // случайным остатком памяти. При возврате читаем его с карты.
-            let mut size = planned;
+            let mut size = planned.preferred(crate::engine::room());
             if let Some(ref block) = spare {
                 if size.width as usize * size.height as usize != block.len() { spare = None }
             }
@@ -83,7 +83,8 @@ pub fn start() -> Result {
         };
         let ready = |number, size: Wish| {
             let bytes = size.width as usize * size.height as usize * 2 + size.mask_bytes();
-            if crate::engine::room() < bytes + js::LAST { return None }
+            let room = crate::engine::room();
+            if room < bytes + js::LAST || size.preferred(room) != size { return None }
             crate::cache::dots(&pool, number, size.width, size.height)
         };
         let mut expected = wish;

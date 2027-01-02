@@ -378,6 +378,12 @@ impl Engine {
                 self.saved = None;
             }
             self.save_memory();
+            // Сборщик JS видит уже уменьшенный запас. Вернуть холсты и
+            // временные отпечатки до входа в задачу страницы. Готовые
+            // строки в Tang и ключ управления окном при этом сохраняются.
+            if self.glide.key != 0 && room() < 384<<10 && let Some(page)=self.tab.page.as_mut() {
+                page.world().release_paint_buffers();
+            }
             let running = self.tab.page.as_ref().is_some_and(|p| !p.scripts_off());
             let mut wait = self.tab.step_observed(|page| {
                 let (why,used,held,nodes,laid,boxes) = page.pressure();
@@ -396,6 +402,7 @@ impl Engine {
                 // распаковку. Окно по-прежнему распоряжается лентой.
                 self.decoding_until=0;
                 if (self.announce_reading || self.glide.retained()) && room()>=1<<20 && w.scroll_surface {
+                    w.stock.memory_released();
                     w.request_visible();
                     self.decoding_until=os::clock_us()+400_000;
                 }
@@ -615,13 +622,17 @@ impl Engine {
                 // В ленте уже могут лежать строки за нижней или верхней
                 // границей окна. Они были подготовлены до прихода картинки.
                 // Возвращаем их в очередь подготовки, как при чтении xmem.
-                if done.dots.is_some() && self.glide.key != 0 {
+                let changed = if done.retry { page.unavailable(done.wish, done.dots) }
+                    else {
+                        let ready = done.dots.is_some();
+                        page.unpacked(done.wish, done.dots);
+                        ready
+                    };
+                if changed && self.glide.key != 0 {
                     if let Some((t,b)) = page.world().stock.band(done.wish.number) {
                         decoded = Some(decoded.map_or((t,b),|(l,h)| (t.min(l),b.max(h))));
                     } else { self.glide.list = None }
                 }
-                if done.retry { page.unavailable(done.wish, done.dots) }
-                else { page.unpacked(done.wish, done.dots) }
             }
         }
         decoded
@@ -796,6 +807,7 @@ impl Engine {
             ok
         };
         let movement = web::paint::MoveRows { top: crate::glass::STRIP, bottom, copy: &mut shift };
+        page.world().brush.tang = glass.lock().can_pan();
         page.paint_moving(&mut |area, dots| {
             pixels += dots.len();
             let sent = os::clock_us();

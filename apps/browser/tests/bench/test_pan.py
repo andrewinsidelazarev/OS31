@@ -39,7 +39,7 @@ class PanTest(unittest.TestCase):
                 # иначе на медленном ПК проверяем резервный COPY вместо PAN.
                 self.until(lambda: any("pan begin y=40 " in s for s in host.journal()),"новая лента",15)
             self.key("down" if n else "up")
-            self.until(lambda: any(f"pan y={40*n} frames=3 " in entry or
+            self.until(lambda: any(f"pan y={40*n} frames=2 " in entry or
                                    f"pan ui y={40*n} target={40*n} " in entry
                                    for entry in host.journal()), "сдвиг на 40", 10)
             self.desk.quiet(1.4)

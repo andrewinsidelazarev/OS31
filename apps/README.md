@@ -4,7 +4,7 @@
 
 | Приложение и исходный код | Версия | Пакет | Куда копировать на карте |
 |---|---|---|---|
-| [Браузер TSafari](browser/) | 0.1.42 | [TSafari.app](browser/builds/0.1.42/TSafari.app/) | `SYSTEM31/APPS/` |
+| [Браузер TSafari](browser/) | 0.1.50 | [TSafari.app](browser/builds/0.1.50/TSafari.app/) | `SYSTEM31/APPS/` |
 | [Редактор «Тексты»](texts/) | 0.5.0 | [texts.app](texts/builds/0.5.0/texts.app/) | `SYSTEM31/APPS/` |
 | [Видеоплеер «Видео»](video/) | 0.1.1 | [Video.app](video/builds/0.1.1/Video.app/) · [ZIP](https://github.com/andrewinsidelazarev/OS31/raw/main/apps/video/builds/0.1.1/Video-0.1.1.zip) | `SYSTEM31/APPS/` |
 
@@ -23,7 +23,7 @@
 При обновлении заменяйте `program.elf` и ресурсы, сохраняя `data/`. Перед удалением приложения
 сохраните нужные данные. Для переноса на другую карту скопируйте всю папку `.app`.
 
-Кэш TSafari остаётся в `SYSTEM31/CACHE/` на быстром диске независимо от расположения браузера.
+Настройки TSafari хранятся в `TSafari.app/data/settings`. Кэш TSafari остаётся в `SYSTEM31/CACHE/` на быстром диске независимо от расположения браузера.
 
 ## Структура проекта
 

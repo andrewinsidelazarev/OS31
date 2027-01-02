@@ -5,10 +5,11 @@
 //!
 //! СВОИ ЗАПИСИ — печенье сайтов, их записки, закладки и где человек был — лежат в `/data`: это папка программы, и чужим её не видно.
 use os::{
-    Mutex, Result,
+    Error, Mutex, Result,
     abi::*,
     alloc::{boxed::Box, format, string::String, vec::Vec},
     files::{File, Files},
+    settings::Settings,
 };
 use web::{
     font::{Fonts, ttf::{Face, Source}},
@@ -121,6 +122,80 @@ pub fn row(parts: &[&str]) -> String {
 pub fn rows(text: &str) -> impl Iterator<Item = Vec<String>> + '_ {
     text.lines().map(|line| line.split('\t').map(plain).collect())
 }
+
+// Личные настройки переезжают вместе с TSafari.app. Кэш страниц остаётся
+// на быстром диске, его расположение по-прежнему выбирает ОС.
+const PROFILE: &str = "settings";
+const KEYS: [&str; 3] = ["home", "search", "folder"];
+static PROFILE_VALUES: Mutex<Option<[String; 3]>> = Mutex::new(None);
+
+fn store_profile(values: &[String; 3]) -> Result {
+    let mut text = String::new();
+    for (name, value) in KEYS.iter().zip(values) {
+        text += &row(&[name, value]);
+    }
+    if text.len() > 32 << 10 {
+        return Err(Error::TOO_BIG);
+    }
+    write(PROFILE, &text)
+}
+
+fn load_profile(settings: &Settings) -> Result<[String; 3]> {
+    let mut values = [String::new(), String::new(), String::new()];
+    match files()?.read_most("/data/settings", 32 << 10) {
+        Ok(bytes) => {
+            let text = core::str::from_utf8(&bytes).map_err(|_| Error::BAD_VALUE)?;
+            for parts in rows(text) {
+                if let [name, value] = parts.as_slice()
+                    && let Some(i) = KEYS.iter().position(|key| *key == name)
+                {
+                    values[i] = value.clone();
+                }
+            }
+        }
+        Err(Error::NOT_FOUND) => {
+            // Только первый запуск. Пустое значение в локальном файле
+            // означает сброс на умолчания, старое значение ему не мешает.
+            for (name, value) in KEYS.iter().zip(&mut values) {
+                match settings.get(&format!("browser.{name}")) {
+                    Ok(old) => *value = old,
+                    Err(Error::NOT_FOUND) => {}
+                    Err(why) => return Err(why),
+                }
+            }
+            if values.iter().any(|value| !value.is_empty()) && let Err(why) = store_profile(&values) {
+                os::warn!("cannot import browser settings: {why}");
+            }
+        }
+        Err(why) => return Err(why),
+    }
+    Ok(values)
+}
+
+pub fn open_profile(settings: &Settings) {
+    match load_profile(settings) {
+        Ok(values) => *PROFILE_VALUES.lock() = Some(values),
+        Err(why) => os::warn!("cannot read browser settings: {why}"),
+    }
+}
+
+pub fn setting(name: &str, usual: &str) -> String {
+    let values = PROFILE_VALUES.lock();
+    KEYS.iter().position(|key| *key == name)
+        .and_then(|i| values.as_ref().map(|v| &v[i]))
+        .filter(|value| !value.trim().is_empty())
+        .cloned().unwrap_or_else(|| usual.into())
+}
+
+pub fn save_settings(home: String, search: String) -> Result {
+    let mut profile = PROFILE_VALUES.lock();
+    let folder = profile.as_ref().ok_or(Error::IO)?[2].clone();
+    let values = [home, search, folder];
+    store_profile(&values)?;
+    *profile = Some(values);
+    Ok(())
+}
+
 /// Печенье и записки сайтов — текстом. Печенье без срока живёт, пока открыт браузер: его не пишем.
 pub fn sites(shared: &Shared, now: f64) -> String {
     let mut out = String::new();

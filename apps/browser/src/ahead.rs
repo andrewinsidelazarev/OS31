@@ -61,14 +61,12 @@ impl Entry {
 }
 
 enum Job {
-    Open,
     Save(Entry, Arc<Dots>),
     Fetch(Entry, Pool),
     Release,
 }
 enum Done {
-    Opened(usize),
-    Saved(Entry),
+    Saved(Entry, usize),
     Fetched(Entry, Option<Arc<Dots>>),
     Released,
 }
@@ -92,10 +90,13 @@ fn transfer(job: Job, block: &mut Option<Pages>, pipe: &Pipe) -> Result<Done> {
     if stop(pipe) {
         return Err(Error::BUSY);
     }
-    if matches!(job, Job::Open) {
+    // Открываем драйвер только вместе с первой записью. Если сначала
+    // ждать Open, следующий кадр успевает выбросить предложенный растр.
+    if let Job::Save(e, _) = &job && block.is_none() {
         // При занятом устройстве помещаемся и в меньшую долю. Выбор
         // физического драйвера и проверка квоты остаются за OS31.
         for n in [MAX, 8, 4] {
+            if n < e.end() { break }
             if stop(pipe) {
                 return Err(Error::BUSY);
             }
@@ -103,13 +104,13 @@ fn transfer(job: Job, block: &mut Option<Pages>, pipe: &Pipe) -> Result<Done> {
                 Ok(pages) => {
                     os::info!("xmem online driver={} session={} pages={}", pages.driver(), pages.session(), n);
                     *block = Some(pages);
-                    return Ok(Done::Opened(n));
+                    break;
                 }
                 Err(Error::NO_SPACE) => continue,
                 Err(why) => return Err(why),
             }
         }
-        return Err(Error::NO_SPACE);
+        if block.is_none() { return Err(Error::NO_SPACE) }
     }
     let pages = block.as_ref().ok_or(Error::BAD_HANDLE)?;
     let start = os::clock_us();
@@ -137,7 +138,7 @@ fn transfer(job: Job, block: &mut Option<Pages>, pipe: &Pipe) -> Result<Done> {
                 }
             }
             os::info!("xmem saved #{} bytes={} us={}", e.wish.number, e.bytes, os::clock_us() - start);
-            Ok(Done::Saved(e))
+            Ok(Done::Saved(e, pages.len()/PAGE))
         }
         Job::Fetch(e, pool) => {
             if room() < e.bytes + GUARD {
@@ -263,10 +264,12 @@ impl Cache {
                     self.count = 0;
                     self.discard = false;
                 }
-                Ok(Done::Opened(n)) => self.count = n,
-                Ok(Done::Saved(e)) if !self.discard => {
-                    self.entries[e.first] = Some(e);
-                    self.cursor = e.end();
+                Ok(Done::Saved(e,n)) => {
+                    self.count = n;
+                    if !self.discard {
+                        self.entries[e.first] = Some(e);
+                        self.cursor = e.end();
+                    }
                 }
                 Ok(Done::Fetched(e, Some(dots))) if !self.discard => {
                     let s = stock?;
@@ -343,8 +346,8 @@ impl Cache {
         false
     }
 
-    fn store(&mut self, stock: &mut Stock) {
-        if self.busy || self.count == 0 || !self.scan {
+    fn store(&mut self, stock: &mut Stock, now:u64) {
+        if self.busy || !self.scan {
             return;
         }
         self.scan = false;
@@ -355,7 +358,7 @@ impl Cache {
                 return false;
             }
             if let Some(e) = Entry::from(wish, dots, band)
-                && e.end() <= self.count
+                && (self.count==0 || e.end() <= self.count)
             {
                 candidate = Some((e, dots.clone()));
                 return true;
@@ -363,6 +366,13 @@ impl Cache {
             false
         });
         let Some((mut e, dots)) = candidate else { return };
+        if self.link.is_none() {
+            let Ok(link) = Link::start() else {
+                self.retry = now + 5_000_000;
+                return;
+            };
+            self.link = Some(link);
+        }
 
         e.fetched = Some(self.y);
         if self.cursor + e.end() <= self.count {
@@ -395,6 +405,9 @@ impl Engine {
         let stock = &mut w.stock;
         let y = w.layout.scroll.1 as i32;
         if y != cache.y {
+            // При чистом PAN не вызывается paint. Новый набор видимых
+            // растров всё равно может вытеснить предыдущий.
+            cache.scan=true;
             let back = y < cache.y;
             if back != cache.back {
                 for entry in cache.entries.iter_mut().flatten() {
@@ -415,7 +428,7 @@ impl Engine {
             cache.hits = stock.ahead_hits;
             os::info!("xmem hits={} y={}", cache.hits, y);
         }
-        stock.cache_cold = cache.count != 0 || cache.busy;
+        stock.cache_cold = now >= cache.retry;
         if cache.busy || now < cache.retry {
             return;
         }
@@ -426,29 +439,15 @@ impl Engine {
         if cache.count == 0 {
             // Пока всё помещается локально, отмечаем положение картинок,
             // но не резервируем страницы и стек фонового потока.
-            if free >= js::TIGHT && stock.pool.free() >= 128 << 10 {
-                stock.cache_cold = true;
+            if free < 448 << 10 || w.layout.root == 0 {
                 return;
             }
-            if free < 448 << 10 || stock.bytes() < 8 << 10 || w.layout.root == 0 {
-                return;
-            }
-            if cache.link.is_none() {
-                let Ok(link) = Link::start() else {
-                    cache.retry = now + 5_000_000;
-                    return;
-                };
-                cache.link = Some(link);
-            }
-            cache.submit(Job::Open);
-            stock.cache_cold = true;
-            return;
         }
         if cache.approach(stock, free, w.brush.pan_top().unwrap_or(0), w.view.height as i32) {
             return;
         }
         if !self.glide.in_motion() && free >= 384 << 10 && (free < js::TIGHT || stock.pool.free() < 128 << 10) {
-            cache.store(stock)
+            cache.store(stock, now)
         }
     }
 }

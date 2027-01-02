@@ -732,11 +732,12 @@ fn cold_scroll_moves_pixels_without_uploading_the_middle() {
 #[test]
 fn interrupted_patch_keeps_confirmed_pixels_and_repairs_the_rest_after_pan() {
     use web::paint::MoveRows;
+    for edge in [96i32,101,119] {
     let make = || {
         let view = View { width:1280.0, height:720.0, dark:false, bar:Default::default() };
         let mut tab = Tab::new(Rc::new(RefCell::new(Shared::default())), SYSTEM, view, 12 << 20, 1 << 20);
         assert!(tab.open("https://test.example/persistent"));
-        let html = format!("<!doctype html><style>body{{margin:0}}header{{position:sticky;top:0;height:96px;background:#888;z-index:2}}
+        let html = format!("<!doctype html><style>body{{margin:0}}header{{position:sticky;top:0;height:{edge}px;background:#888;z-index:2;box-shadow:0 3px 10px 3px #0003}}
             section{{height:87px;background:#48638a;margin:12px}}</style>
             <header></header>{}", "<section></section>".repeat(40));
         deliver(&mut tab,&html);
@@ -754,19 +755,22 @@ fn interrupted_patch_keeps_confirmed_pixels_and_repairs_the_rest_after_pan() {
     };
     let mut calls = 0;
     let mut copy = |_:i32,_:i32,_:i32|panic!("Tang already moved the page");
+    page.world().brush.check_strip(edge,true);
     page.paint_while(&mut |area,dots| {
         calls += 1;
         if calls==9 { return false }
         put(&mut surface,area,dots);
         true
-    },Some(MoveRows {top:96,bottom:720,copy:&mut copy}));
+    },Some(MoveRows {top:edge,bottom:720,copy:&mut copy}));
     assert_eq!(calls,9);
     let w=page.world();
     assert!(w.redraw);
     w.system.room = || 304<<10;
     w.scroll_surface=true;
+    assert_eq!(w.brush.pan_top(),Some(edge));
     w.brush.begin_strip();
-    surface.copy_within(136*1280..720*1280,96*1280);
+    w.brush.check_strip(edge,true);
+    surface.copy_within((edge as usize+40)*1280..720*1280,edge as usize*1280);
     let mut preview=None;
     for row in (720..760).step_by(8) {
         w.pan_rows(&mut preview,row,8,&mut |buf| {
@@ -776,18 +780,20 @@ fn interrupted_patch_keeps_confirmed_pixels_and_repairs_the_rest_after_pan() {
     }
     w.scroll_to(w.dom.html(),0.0,40.0);
     w.bar_seen=false;
-    w.brush.shifted_below(96);
+    w.brush.shifted_below(edge);
     let mut pixels=0;
+    w.brush.check_strip(edge,false);
     page.paint_while(&mut |area,dots| {
         pixels+=dots.len();
         put(&mut surface,area,dots);
         true
-    },Some(MoveRows {top:96,bottom:720,copy:&mut copy}));
-    page.world().brush.committed(136,760);
+    },Some(MoveRows {top:edge,bottom:720,copy:&mut copy}));
+    page.world().brush.committed(edge+40,760);
     assert!(pixels>0 && pixels<1280*624);
     let expected=frame(&mut full,40.0);
     assert_eq!(surface.iter().zip(expected).position(|(&a,b)|a!=b),None);
-    page.paint_while(&mut |_,_|panic!("no new content"),Some(MoveRows {top:96,bottom:720,copy:&mut copy}));
+    page.paint_while(&mut |_,_|panic!("no new content"),Some(MoveRows {top:edge,bottom:720,copy:&mut copy}));
+    }
 }
 
 #[test]
@@ -822,8 +828,16 @@ fn late_thumbnail_reports_full_extent_and_continues_past_prepared_edge() {
     page.unpacked(wish,Some(Arc::new(Dots {serial:3,width:256,height:192,stride:256,dots,solid:None})));
     let w=page.world();
     let (top,bottom)=w.stock.band(wish.number).unwrap();
+    // Ушли в обратную сторону, несколько раз запросили видимую часть.
+    // К моменту возврата описи старой полосы уже нет. Растр нужен целиком.
+    w.scroll_surface=true;
+    for y in [470.0,230.0,350.0] {
+        w.scroll_to(w.dom.html(),0.0,y);
+        w.request_visible();
+    }
     preview=None;
     for row in (top..bottom).step_by(8) {
+        if row == top+120 { preview = None; }
         w.pan_rows(&mut preview,row,8,&mut |buf| {
             assert!(buf.chunks_exact(1280).all(|line|line[128]==0x1234),"gap at {row}");
         });
@@ -839,12 +853,165 @@ fn late_thumbnail_reports_full_extent_and_continues_past_prepared_edge() {
     let w=page.world();
     w.brush.committed(1020,1620);
     w.stock.drop_drawn();
+    // Уже показанные строки нельзя затирать фоном при наполнении
+    // обратного запаса. Пока нет старых строк, заполнение обязательно.
+    let mut cached=None;
+    assert!(!w.update_rows(&mut cached,1310,16,true,&mut |_|panic!("overwrote a retained thumbnail")));
+    assert!(w.update_rows(&mut cached,1310,16,false,&mut |_|{}));
     w.brush.shifted_below(120);
     page.paint_while(&mut |[l,t,_,b],_| {
         assert!(l>=256 || t>=526 || b<=334,"erased previously shown thumbnail at {l},{t}..{b}");
         true
     },Some(web::paint::MoveRows{top:120,bottom:720,copy:&mut copy}));
     assert!(page.wish().is_some(),"missing bitmap was not requested again");
+}
+
+#[test]
+fn tang_separates_a_new_image_from_a_redecode_of_the_same_file() {
+    use web::{layout::Natural, paint::{MoveRows,ink::Dots}, pictures::{Raster,Format}};
+    use std::sync::Arc;
+    let view=View {width:1280.0,height:720.0,dark:false,bar:Default::default()};
+    let mut tab=Tab::new(Rc::new(RefCell::new(Shared::default())),SYSTEM,view,12<<20,1<<20);
+    assert!(tab.open("https://test.example/news"));
+    deliver(&mut tab,"<!doctype html><body>First");
+    idle(&mut tab,10.0);
+    assert!(tab.rest());
+    assert!(tab.restore_html("https://test.example/news",br#"<!doctype html><body style="margin:0">
+        <header style="position:sticky;top:0;height:96px;background:white;z-index:5"></header>
+        <div style="height:600px"></div><img style="display:block;width:256px;height:192px" src="/thumbnail">
+        <div style="height:1400px"></div>"#));
+    tab.page.as_mut().unwrap().world().pictures.catalogue = Some(Box::new(|_| {
+        let natural=Natural {width:Some(256.0),height:Some(192.0),ratio:None,base:None};
+        Some(Raster {format:Format::Png,natural,read:Arc::new(||None)})
+    }));
+    idle(&mut tab,20.0);
+    let page=tab.page.as_mut().unwrap();
+    let w=page.world();
+    w.brush.tang=true;
+    w.scroll_to(w.dom.html(),0.0,352.0);
+    w.bar_seen=false;
+    let mut copy=|_:i32,_:i32,_:i32|false;
+    page.paint_while(&mut |_,_|true,Some(MoveRows {top:48,bottom:720,copy:&mut copy}));
+    let (wish,_)=page.wish().unwrap();
+    let w=page.world();
+    w.scroll_surface=true;
+    w.brush.begin_strip();
+    w.brush.committed(448,1072);
+    for (serial,width,height) in [(1,128,96),(2,256,192),(3,256,192)] {
+        let w=page.world();
+        if serial==3 {
+            // По тому же URL получена новая версия файла, такого же размера.
+            w.stock.drop_drawn();
+            w.stock.memory_released();
+            let mut png=b"\x89PNG\r\n\x1A\n\0\0\0\rIHDR".to_vec();
+            png.extend(256u32.to_be_bytes());
+            png.extend(192u32.to_be_bytes());
+            w.picture_arrived(wish.number,Some(png),0);
+        }
+        let mut dots=w.stock.pool.block::<u16>(width*height).unwrap();
+        for _ in 0..width*height { dots.push(0x1234+serial as u16) }
+        page.unpacked(wish,Some(Arc::new(Dots {serial,width,height,stride:width,dots,solid:None})));
+        let w=page.world();
+        w.brush.shifted_below(96);
+        w.brush.check_strip(96,true);
+        let mut pixels=0;
+        page.paint_while(&mut |_,dots|{pixels+=dots.len();true},Some(MoveRows {top:96,bottom:720,copy:&mut copy}));
+        let w=page.world();
+        w.brush.committed(448,1072);
+        if serial==1 {
+            assert!(pixels>=256*192,"late image was lost");
+            w.stock.drop_drawn();
+            w.stock.memory_released();
+        } else if serial==2 {
+            assert_eq!(pixels,0,"same file sent twice");
+        } else {
+            assert!(pixels>=256*192,"new version of the same URL was lost");
+        }
+    }
+}
+
+#[test]
+fn tang_retains_all_rows_below_a_shadowed_header_on_vm_release() {
+    use web::paint::MoveRows;
+    fn setup()->Tab {
+        let view=View { width:1280.0, height:720.0, dark:false, bar:Default::default() };
+        let mut tab=Tab::new(Rc::new(RefCell::new(Shared::default())),SYSTEM,view,12<<20,1<<20);
+        assert!(tab.open("https://test.example/pan"));
+        let html=format!("<!doctype html><style>body{{margin:0}}header{{position:sticky;top:0;height:96px;
+            background:white;z-index:2;box-shadow:0 3px 10px 3px #0007}}
+            section{{height:87px;background:#48638a;margin:12px;border-radius:4px;box-shadow:0 2px 6px #0005}}</style>
+            <header></header>{}","<section></section>".repeat(36));
+        deliver(&mut tab,&html);
+        idle(&mut tab,20.0);
+        tab.page.as_mut().unwrap().world().brush.tang=true;
+        tab
+    }
+    let mut tab=setup();
+    let mut reference=setup();
+    let mut surface=vec![0u16;1280*720];
+    let put=|dst:&mut [u16],[l,t,r,_]:[i32;4],data:&[u16]|{
+        for (i,pixels) in data.chunks_exact((r-l) as usize).enumerate() {
+            let p=(t as usize+i)*1280+l as usize;
+            dst[p..p+pixels.len()].copy_from_slice(pixels);
+        }
+    };
+    let mut copy=|_:i32,_:i32,_:i32|panic!("PAN already moved the surface");
+    let page=tab.page.as_mut().unwrap();
+    page.paint_while(&mut |area,dots|{put(&mut surface,area,dots);true},
+        Some(MoveRows {top:48,bottom:720,copy:&mut copy}));
+    let w=page.world();
+    w.scroll_surface=true;
+    assert_eq!(w.brush.pan_top(),Some(96));
+    w.brush.begin_strip();
+    w.brush.committed(96,720);
+    w.brush.check_strip(96,true);
+    let mut preview=None;
+    let mut tape=vec![0;1280*1440];
+    tape[..1280*720].copy_from_slice(&surface);
+    for row in (720..1440).step_by(24) {
+        w.pan_rows(&mut preview,row,24,&mut |buf| {
+            tape[1280*row as usize..1280*(row as usize+24)].copy_from_slice(buf)
+        });
+        w.brush.sent_rows(preview.as_mut().unwrap(),row,24);
+    }
+    drop(preview);
+    for y in [630,590,550,551,552,553,554,555,556,557,558,518] {
+        let page=tab.page.as_mut().unwrap();
+        let w=page.world();
+        w.scroll_to(w.dom.html(),0.0,y as f32);
+        w.bar_seen=false;
+        w.rail_changed=true;
+        w.brush.shifted_below(96);
+        if y==590 {
+            page.enter(|vm|vm.over=true);
+            tab.step();
+            assert!(tab.is_reading());
+        }
+        let page=tab.page.as_mut().unwrap();
+        page.world().brush.check_strip(96,false);
+        let mut sent=Vec::new();
+        surface[96*1280..].copy_from_slice(&tape[(y+96)*1280..(y+720)*1280]);
+        page.paint_while(&mut |area,dots|{sent.push(area);put(&mut surface,area,dots);true},
+            Some(MoveRows {top:96,bottom:720,copy:&mut copy}));
+        page.world().brush.committed(y as i32+96,y as i32+720);
+        let expected=frame(&mut reference,y as f32);
+        assert_eq!(surface.iter().zip(expected).position(|(&a,b)|a!=b),None,"bad pixel at y={y}");
+        assert!(sent.is_empty(),"unnecessary writes at y={y}: {sent:?}");
+    }
+    // Указатель пришёл к краю экрана и ушёл. Полоса меняется отдельно.
+    let w=tab.page.as_mut().unwrap().world();
+    for visible in [true,false] {
+        w.bar_seen=visible;
+        w.rail_changed=true;
+        let target=MoveRows {top:0,bottom:720,copy:&mut copy};
+        let changed=w.slide_surface(518,target,&mut |area,dots| {
+            assert_eq!((area[0],area[2]),(1266,1272));
+            put(&mut surface,area,dots);
+        });
+        assert_eq!(changed,Some((0,6*720)));
+        assert!(!w.rail_changed);
+        assert_eq!(surface==frame(&mut reference,518.0),!visible);
+    }
 }
 
 #[test]
@@ -880,6 +1047,7 @@ fn prepared_document_rows_survive_long_pan_and_vm_release() {
     let w = tab.page.as_mut().unwrap().world();
     let y = 707;
     w.brush.begin_strip();
+    w.brush.check_strip(96,true);
     let mut preview = None;
     for row in (y+96..y+720).step_by(8) {
         w.pan_rows(&mut preview,row,8,&mut |buf| {

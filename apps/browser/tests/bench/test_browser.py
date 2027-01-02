@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from webdesk import WebDesk, host
+from webdesk import DATA, WebDesk, host
 
 ctypes.windll.winmm.timeBeginPeriod(1)                                                  # иначе Windows спит не меньше 15 мс, и стенд ползёт
 A = host.ABI
@@ -27,7 +27,7 @@ class BrowserTest(unittest.TestCase):
 
     def record(self, name: str) -> list[list[str]]:
         try:
-            text = self.desk.disks.app.get(f"/sys/data/TSafari/{name}").decode()
+            text = self.desk.disks.app.get(f"{DATA}/{name}").decode()
         except host.OsError:
             return []
         return [line.split("\t") for line in text.splitlines()]
@@ -132,9 +132,16 @@ class BrowserTest(unittest.TestCase):
 
     # ---- Свои страницы ----
 
-    def kept(self, name: str, value: str) -> None:
-        self.until(lambda: self.desk.settings.text(name) == value, f"{name} = {value!r}, а там {self.desk.settings.text(name)!r}")
+    def kept(self, home: str = "", search: str = "", folder: str = "") -> None:
+        expected = [["home", home], ["search", search], ["folder", folder]]
+        self.until(lambda: self.record("settings") == expected, f"настройки в {DATA}/settings")
+        self.assertEqual([key for key in self.desk.settings.log if key.startswith("browser.")], [])
         self.desk.quiet(0.4)
+
+    def restart(self) -> None:
+        self.desk.browser.stop()
+        self.desk.browser = None
+        self.desk.open()
 
     def own(self, address: str) -> None:
         self.address(address)
@@ -167,21 +174,21 @@ class BrowserTest(unittest.TestCase):
             ["https://zxaaa.net/", "ZXAAA"],
         ])
         self.ready()
-        self.desk.browser.stop()
-        self.desk.browser = None
-        self.desk.open()
+        self.restart()
         self.ready()
         self.desk.hand.click(232, 391)
         self.opened("second.html", "Вторая")
 
     def test_settings(self) -> None:
-        """Начальную страницу и поисковую систему человек выбирает сам; адрес, где нет места для слов, поисковой системой не станет."""
-        self.start()
+        """Настройки формы живут в TSafari.app и сохраняются после перезапуска."""
+        home, search = SITE + "second.html", SITE + "second.html?q={query}"
+        old, folder = SITE + "index.html", "/evo/Мои файлы"
+        self.start("", browser_home=old, browser_folder=folder)
         self.opened("index.html", "Первая")
         self.own("about:settings")
         self.key("a", CTRL)
-        self.type(SITE + "second.html\r")
-        self.kept("browser.home", SITE + "second.html")
+        self.type(home + "\r")
+        self.kept(home, folder=folder)
         self.key("home", ALT)
         self.opened("second.html", "Вторая")
         self.own("about:settings")
@@ -189,14 +196,64 @@ class BrowserTest(unittest.TestCase):
         self.key("a", CTRL)
         self.type("http://test/find\r")
         self.ready()
-        self.assertIn(self.desk.settings.text("browser.search"), (None, ""))
+        self.kept(home, folder=folder)  # без {query} новый адрес не принимается
         self.key("\t")
         self.key("a", CTRL)
-        self.type(SITE + "second.html?q={query}\r")
-        self.kept("browser.search", SITE + "second.html?q={query}")
+        self.type(search + "\r")
+        self.kept(home, search, folder)
+        self.assertEqual(self.desk.settings.text("browser.home"), old)
+        self.assertIsNone(self.desk.settings.text("browser.search"))
         self.own("about:home")
         self.type("umbra lux\r")
         self.opened("second.html?q=umbra+lux", "Вторая")
+        self.restart()
+        self.opened("second.html", "Вторая")
+        self.kept(home, search, folder)
+
+    def test_import_settings(self) -> None:
+        """Старые ключи ОС переносятся при первом запуске до выбора начальной страницы."""
+        home, search, folder = SITE + "index.html", SITE + "second.html?old={query}", "/evo/Из сети"
+        self.start("", browser_home=home, browser_search=search, browser_folder=folder)
+        self.opened("index.html", "Первая")
+        self.kept(home, search, folder)
+        self.download(folder)
+        self.address("sample words")
+        self.opened("second.html?old=sample+words", "Вторая")
+
+    def test_local_settings(self) -> None:
+        """Программу принесли с другой карты. Читаем её настройки без повторного импорта."""
+        home, search, folder = SITE + "index.html", SITE + "second.html?new={query}", "/evo/С карты"
+        local = f"home\t{home}\nsearch\t{search}\nfolder\t{folder}\n".encode()
+        self.start("", data={"settings": local}, browser_home=SITE + "second.html",
+                   browser_search=SITE + "index.html?old={query}", browser_folder="/evo/Старые")
+        self.opened("index.html", "Первая")
+        self.download(folder)
+        self.address("sample words")
+        self.opened("second.html?new=sample+words", "Вторая")
+        self.assertEqual(self.desk.disks.app.get(f"{DATA}/settings"), local)
+        self.assertFalse({"browser.home", "browser.search", "browser.folder"}.intersection(self.desk.settings.asked))
+
+    def test_reset_settings(self) -> None:
+        """Пустые поля после сброса не должны вернуть старые настройки ОС."""
+        old, search = SITE + "index.html", SITE + "second.html?q={query}"
+        self.start("about:settings", browser_home=old, browser_search=search)
+        self.ready()
+        self.key("a", CTRL)
+        self.key("\b")
+        self.key("\r")
+        self.kept(search=search)
+        self.own("about:settings")
+        self.key("\t")
+        self.key("a", CTRL)
+        self.key("\b")
+        self.key("\r")
+        self.kept()
+        self.desk.address = ""
+        self.restart()
+        self.ready()
+        self.kept()
+        self.assertEqual(self.record("history"), [])
+        self.assertEqual(self.desk.settings.text("browser.home"), old)
 
     def test_site_cannot_change_settings(self) -> None:
         """Сайт дал ссылку на настройки с готовыми значениями: страница откроется, но ничего не изменит."""
@@ -204,6 +261,7 @@ class BrowserTest(unittest.TestCase):
         self.desk.quiet(1.5)
         self.own("about:settings?home=http://evil/&search=http://evil/{query}&key=1")
         self.assertEqual([key for key in self.desk.settings.log if key.startswith("browser.")], [])
+        self.assertIsNone(self.desk.disks.find(f"{DATA}/settings"))
 
     def test_form_and_list(self) -> None:
         self.start()
@@ -275,15 +333,18 @@ class BrowserTest(unittest.TestCase):
         self.key("d", CTRL)
         self.until(lambda: self.record("bookmarks") == [], "закладку убрали")
 
+    def download(self, folder: str) -> None:
+        self.desk.hand.click(150, 275)
+        path = f"{folder}/pack.zip"
+        file = self.until(lambda: self.desk.disks.find(path), path)
+        self.assertEqual(file[:4], b"PK\5\6")
+        self.desk.see("pack.zip")
+        self.assertEqual(self.record("history")[0], [SITE + "index.html", "Первая"])
+
     def test_download(self) -> None:
         self.start()
         self.opened("index.html", "Первая")
-        self.desk.hand.click(150, 275)
-        find = lambda: next((path for path in ("/evo/Downloads/pack.zip", "/sys/Downloads/pack.zip") if self.desk.disks.find(path)), None)
-        path = self.until(find, "файл на диске")
-        self.assertEqual(self.desk.disks.app.get(path)[:4], b"PK\5\6")
-        self.desk.see("pack.zip")
-        self.assertEqual(self.record("history")[0], [SITE + "index.html", "Первая"])
+        self.download("/evo/Downloads")
 
     def test_window_and_back_to_full(self) -> None:
         self.start()

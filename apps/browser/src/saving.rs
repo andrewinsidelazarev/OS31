@@ -8,7 +8,6 @@ use os::{
     alloc::{format, string::String, vec::Vec},
     files::{File, Files},
     net::{Address, Net, Transfer},
-    settings::Settings,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,7 +65,8 @@ pub struct Saving {
 }
 /// Папка для скачанного: её выбрал человек (`browser.folder`), а если нет — «Downloads» на карте Tang, флешке или карте Evo.
 pub fn folder(files: &Files) -> Result<String> {
-    if let Some(own) = Settings::open().and_then(|settings| settings.get("browser.folder")).ok().filter(|path| path.starts_with('/')) {
+    let own = disk::setting("folder", "");
+    if own.starts_with('/') {
         return Ok(own);
     }
     let mut disks = files.disks()?;

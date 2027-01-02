@@ -16,11 +16,13 @@ import host                                                                     
 import winnet                                                                           # noqa: E402
 from disks import RealDisks                                                             # noqa: E402
 from plain import plain                                                                 # noqa: E402
-from test_shell import Desk                                                             # noqa: E402
+from test_shell import Desk, app                                                        # noqa: E402
 
 # test_shell добавляет свои каталоги в начало пути. В os/tests/shell тоже есть test_memory.py.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 BROWSER = plain()
+BUNDLE = "/evo/SYSTEM31/APPS/TSafari.app"
+DATA = f"{BUNDLE}/data"
 PROXY_PORT = int(os.environ.get("TSAFARI_TEST_PORT", "8737"))
 FONTS = Path(r"C:\Windows\Fonts")
 FACES = [f"Liberation{family}-{kind}.ttf" for family in ("Sans", "Serif", "Mono") for kind in ("Regular", "Bold", "Italic", "BoldItalic")]
@@ -43,17 +45,18 @@ class Everywhere(dict):
 class WebDesk(Desk):
     def __init__(self, address: str = "", tree: dict | None = None, own: dict | None = None, data: dict | None = None, fonts: bool = True, flags: int | None = None, **settings) -> None:
         disk = dict(tree or {})
+        system = disk["SYSTEM31"] = dict(disk.get("SYSTEM31", {}))
+        browser = app(theme="internet", name="browser", papers="title TSafari")
+        if data:
+            browser["data"] = data
+        system["APPS"] = {**system.get("APPS", {}), "TSafari.app": browser}
         if fonts:
-            disk["SYSTEM31"] = {**disk.get("SYSTEM31", {}), "FONTS": {face: (FONTS / face).read_bytes() for face in FACES}}
+            system["FONTS"] = {face: (FONTS / face).read_bytes() for face in FACES}
         # Новый рабочий стол получает свои порты. Службы предыдущего теста уже остановлены.
         host.forget()
         self.web, self.tls = winnet.Net(), winnet.Tls()
         self.web.names, self.tls.names = Everywhere(PROXY_PORT + 1, **(own or {})), Everywhere(PROXY_PORT, **(own or {}))
         super().__init__(settings=settings, own={"net": self.web}, more=(self.tls,), pictures=("png", "jpeg", "webp"), disks={"evo": disk}, real=lambda **trees: RealDisks(flags, **trees))
-        for name, text in (data or {}).items():                                         # своё у программы осталось с прошлых запусков
-            for folder in ("/sys/data", "/sys/data/TSafari"):
-                self.disks.app.path("FOLDER", folder)
-            self.disks.app.put(f"/sys/data/TSafari/{name}", text)
         self.address, self.browser, self.language = address, None, settings.get("shell_language", "ru")
 
     def begin(self) -> None:
@@ -64,7 +67,7 @@ class WebDesk(Desk):
     def open(self) -> None:
         # Стенд запускает всё как службы, а браузер — программа: у неё другие права и другая доля памяти.
         with mock.patch.object(host, "SERVICE", host.PROGRAM):
-            self.browser = host.Module("browser", folder=BROWSER, place=("/sys/SYSTEM31/APPS/TSafari.app", "", "/sys/data/TSafari"), arguments=self.address)
+            self.browser = host.Module("browser", folder=BROWSER, place=(BUNDLE, "", DATA), arguments=self.address)
 
     def stop(self) -> None:
         faults = self.browser.faults() if self.browser else 0

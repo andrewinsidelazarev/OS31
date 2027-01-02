@@ -801,7 +801,7 @@ impl Tools {
     }
     /// Мягкая тень прямоугольника. `sigma` — насколько размыта; `inner` — тень внутри рамки, а не вокруг неё.
     #[allow(clippy::too_many_arguments)]
-    pub fn shadow(&mut self, canvas: &mut Canvas, area: Area, body: [f32; 4], radius: f32, sigma: f32, inner: bool, hole: &Round, clip: &Clip, edges: &[Edge], color: u32) {
+    pub fn shadow(&mut self, canvas: &mut Canvas, area: Area, body: [f32; 4], radius: f32, sigma: f32, inner: bool, hole: &Round, clip: &Clip, edges: &[Edge], color: u32, phase: i32) {
         let ink = Ink::Plain(color);
         let half = ((body[2] - body[0]) / 2.0, (body[3] - body[1]) / 2.0);
         let middle = ((body[0] + body[2]) / 2.0, (body[1] + body[3]) / 2.0);
@@ -831,7 +831,7 @@ impl Tools {
                     table_at(&table, run / sigma) * table_at(&table, rise / sigma) * most
                 } else if sigma <= 0.01 { (0.5 - away).clamp(0.0, 1.0) } else { table_at(&table, away / sigma) * most };
                 let value = (if inner { 1.0 - shade } else { shade }) * 255.0;
-                let grain = GRAIN[y as usize & 3][x as usize & 3] as f32 / 8.0 - 0.9375;
+                let grain = GRAIN[(y + phase) as usize & 3][x as usize & 3] as f32 / 8.0 - 0.9375;
                 *part = (value + grain * spread.min(value).min(255.0 - value) + 0.5) as u8;
             }
             if inner { hole.cut(y, from, parts) } else { hole.cut_out(y, from, parts) }

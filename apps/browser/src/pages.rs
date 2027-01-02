@@ -11,12 +11,12 @@ mod tiles;
 use crate::{
     book::{self, Place},
     cache,
+    disk::{self, setting},
     skin::PAGES,
 };
 use os::{
     Mutex,
     alloc::{format, string::String},
-    settings::Settings,
     words::Words,
 };
 use web::{
@@ -109,16 +109,13 @@ fn bare(address: &str) -> &str {
 /// Поиск, если человек не выбрал своего. Вместо `{query}` встанут слова.
 const SEARCH: &str = "https://html.duckduckgo.com/html/?q={query}";
 const START: &str = "about:home";
-fn setting(name: &str, usual: &str) -> String {
-    Settings::open().and_then(|settings| settings.get(name)).ok().filter(|text| !text.trim().is_empty()).unwrap_or_else(|| usual.into())
-}
 /// Начальная страница: её выбрал человек или она наша.
 pub fn home() -> String {
-    setting("browser.home", START)
+    setting("home", START)
 }
 /// Адрес, по которому ищут эти слова.
 pub fn search(words: &str) -> String {
-    setting("browser.search", SEARCH).replacen("{query}", &percent(words), 1)
+    setting("search", SEARCH).replacen("{query}", &percent(words), 1)
 }
 static KEY: Mutex<u64> = Mutex::new(0);
 fn key() -> u64 {
@@ -140,11 +137,10 @@ fn save(query: &str) -> (&'static str, bool) {
     if !search.is_empty() && !(search.contains("{query}") && typed(&search.replacen("{query}", "a", 1)).is_some()) {
         return ("settings.bad.search", true);
     }
-    let put = |settings: &Settings, name: &str, value: &str, usual: &str| if value == usual || value.is_empty() { settings.set(name, "") } else { settings.set(name, value) };
-    let done = Settings::open().and_then(|settings| {
-        put(&settings, "browser.home", &home, START)?;
-        put(&settings, "browser.search", &search, SEARCH)
-    });
+    let done = disk::save_settings(
+        if home == START { String::new() } else { home },
+        if search == SEARCH { String::new() } else { search },
+    );
     match done {
         Ok(()) => ("settings.saved", false),
         Err(why) => {
@@ -165,7 +161,7 @@ fn settings(query: &str, words: &Words) -> String {
         ));
     }
     let mut note = None;
-    let (mut home, mut search) = (home(), setting("browser.search", SEARCH));
+    let (mut home, mut search) = (home(), setting("search", SEARCH));
     if clear.is_some() {
         cache::clear();
         note = Some(("settings.cleared", false));
@@ -222,7 +218,7 @@ pub fn own(name: &str, query: &str, words: &Words) -> String {
         _ => {
             let marks = tiles::grid(words);
             // Чей поиск: у своей поисковой системы называем сайт.
-            let address = setting("browser.search", SEARCH);
+            let address = setting("search", SEARCH);
             let engine = if address == SEARCH { "DuckDuckGo" } else { bare(&address).split('/').next().unwrap_or("").trim_start_matches("www.") };
             let engine = String::from(engine);
             let body = format!(

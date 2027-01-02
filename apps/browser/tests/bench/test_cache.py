@@ -86,6 +86,9 @@ class CacheTest(unittest.TestCase):
         self.addCleanup(self.shop.shutdown)
         self.desk = WebDesk(address, own={"shop.example": self.shop.server_port}, **settings)
         self.addCleanup(self.desk.stop)
+        if settings.get("programs_cache") == "usb":
+            self.desk.disks.attach("usb", {})
+            self.desk.disks.ready("usb")
         self.desk.begin()
 
     def opened(self, address: str, title: str) -> None:
@@ -192,11 +195,12 @@ class CacheTest(unittest.TestCase):
         self.opened("done", "late 17965")
 
     def test_disk_gone(self) -> None:
-        """Диск вынули: новая функция не заработает, но страница и программа живы, а другие страницы открываются из сети."""
-        self.start()
+        """Извлекаем диск кэша. TSafari.app с историей остаётся на карте Evo."""
+        self.start(programs_cache="usb")
         self.opened("one", "Раз true")
+        self.assertTrue(self.desk.disks.app.list("/usb/SYSTEM31/CACHE/JS"))
         self.worked()
-        self.desk.disks.detach("evo")
+        self.desk.disks.detach("usb")
         self.desk.hand.click(150, 315)
         time.sleep(1)
         self.asked()

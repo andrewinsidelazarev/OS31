@@ -308,10 +308,12 @@ impl Page {
     }
     /// Временный отказ или распаковка меньшего размера из-за нехватки памяти.
     /// Файл остаётся пригодным. Новый запрос к сайту не нужен.
-    pub fn unavailable(&mut self, wish: Wish, dots: Option<Arc<Dots>>) {
+    pub fn unavailable(&mut self, wish: Wish, dots: Option<Arc<Dots>>) -> bool {
         let now = self.world.now();
         // Пустой ответ только планирует повтор. На экране ничего не изменилось.
-        self.world.redraw |= self.world.stock.unavailable(wish, dots, now);
+        let changed = self.world.stock.unavailable(wish, dots, now);
+        self.world.redraw |= changed;
+        changed
     }
 
     // ───────── Очередь дел ─────────

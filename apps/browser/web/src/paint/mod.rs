@@ -63,7 +63,10 @@ impl Bands {
 /// Не больше обычной полосы 1280×24, с учётом выравнивания строк RGB565.
 fn changed_regions(size: (i32,i32), before: &[u32], after: &[u32], bands:&Bands) -> Vec<Area> {
     let columns = (size.0 + TILE.0 - 1) / TILE.0;
-    let rows = if bands.top != 0 { bands.top/TILE.1 } else { (size.1 + TILE.1 - 1) / TILE.1 };
+    // У последней плитки шапки и первой полосы документа общая
+    // граница, даже когда высота меню не кратна восьми строкам.
+    let boundary=if bands.top!=0 {bands.top} else {size.1};
+    let rows = (boundary+TILE.1-1)/TILE.1;
     let extra = if bands.top != 0 {
         (size.1+bands.phase-1)/scroll::LINE+1-(bands.top+bands.phase)/scroll::LINE
     } else { 0 };
@@ -72,7 +75,7 @@ fn changed_regions(size: (i32,i32), before: &[u32], after: &[u32], bands:&Bands)
     for row in 0..rows+extra {
         let line = row - rows + (bands.top+bands.phase)/scroll::LINE;
         let (top,bottom) = if row < rows {
-            (row*TILE.1, ((row+1)*TILE.1).min(size.1))
+            (row*TILE.1, ((row+1)*TILE.1).min(boundary))
         } else {
             let y = line*scroll::LINE-bands.phase;
             (y.max(bands.top), (y+scroll::LINE).min(size.1))
@@ -139,10 +142,14 @@ fn narrow_bar_needs_only_one_upload_below_the_panel() {
 /// Всё, что рисованию нужно помнить от раза к разу.
 #[derive(Default)]
 pub struct Brush {
+    /// Аппаратная лента. Программный рендер не зависит от её ограничений.
+    pub tang: bool,
     pub tools: Tools,
     marks: Vec<u32>,
     scroll: scroll::Scroll,
     uploaded: scroll::Uploaded,
+    pixels: scroll::Pixels,
+    check_pixels: bool,
     covers: Vec<Area>,
     pub column: Option<Area>,
     rail: bool,
@@ -157,10 +164,26 @@ impl Brush {
             self.scroll.record(&mut self.uploaded,top,bottom);
         }
     }
-    pub fn unsaved_rows(&mut self,y:i32,rows:i32) { self.uploaded.invalidate(y,rows) }
-    pub fn begin_strip(&mut self) { self.uploaded = Default::default() }
+    pub fn unsaved_rows(&mut self,y:i32,rows:i32) {
+        self.uploaded.invalidate(y,rows);
+        // Список ключей не поместился, но полученные Tang пиксели
+        // известны. Обновление существующей таблицы не выделяет память.
+        self.pixels.sent(y,rows,&self.dots);
+    }
+    pub fn begin_strip(&mut self) {
+        self.uploaded = Default::default();
+        self.pixels=Default::default();
+        self.check_pixels=false;
+    }
+    pub fn check_strip(&mut self,top:i32,allocate:bool) {
+        if allocate { self.pixels.open(top) }
+        else if !self.pixels.matches_top(top) { self.pixels=Default::default() }
+        self.pixels.separate_rail=self.tang;
+        self.check_pixels=true;
+    }
     /// До подтверждения SCREEN_PAN полоса не считается показанной.
     pub fn sent_rows(&mut self, preview: &mut Preview, y:i32, rows:i32) {
+        self.pixels.sent(y,rows,&self.dots);
         if y < 0 || rows <= 0 || y < preview.span.0 || y+rows > preview.span.1 { return }
         if preview.keys.is_empty() {
             preview.keys = scroll::preview_keys(&preview.list,preview.top);
@@ -228,6 +251,7 @@ impl Brush {
     }
     /// То же, но только в этом месте экрана: там побывало что-то, кроме страницы.
     pub fn forget_in(&mut self, area: Area) {
+        self.pixels=Default::default();
         self.scroll.clear();
         let columns = (self.size.0 + TILE.0 - 1) / TILE.0;
         for (at, mark) in self.marks.iter_mut().enumerate() {
@@ -276,7 +300,7 @@ impl Player<'_> {
                 What::Rect(paint) => tools.rect(canvas, item.area, clip, &list.edges, &ink(paint)),
                 What::Round { outer, hole, paint } => tools.round(canvas, &list.rounds[*outer as usize], hole.map(|hole| &list.rounds[hole as usize]), clip, &list.edges, &ink(paint)),
                 What::Shape { from, to, even_odd, paint } => tools.fill(canvas, item.area, &list.edges[*from as usize..*to as usize], *even_odd, clip, &list.edges, &ink(paint)),
-                What::Shadow { body, radius, sigma, inner, hole, color } => tools.shadow(canvas, item.area, *body, *radius, *sigma, *inner, &list.rounds[*hole as usize], clip, &list.edges, *color),
+                What::Shadow { body, radius, sigma, inner, hole, color } => tools.shadow(canvas, item.area, *body, *radius, *sigma, *inner, &list.rounds[*hole as usize], clip, &list.edges, *color, list.shadow_phase(at-1)),
                 What::Text { from, to, size, look, base, paint } => {
                     let ink = ink(paint);
                     for glyph in &list.glyphs[*from as usize..*to as usize] {
@@ -392,17 +416,29 @@ impl World {
     /// Подготовить полосу вне экрана. Здесь нет scroll-события или вызова JS.
     /// Выбираем середину соседнего окна, чтобы не повторять шапку на каждом стыке.
     pub fn pan_rows(&mut self, cache: &mut Option<Preview>, y: i32, rows: i32, send: &mut dyn FnMut(&[u16])) {
+        self.update_rows(cache,y,rows,false,send);
+    }
+    // При повторном наполнении за краем окна не затираем сохранённые
+    // точки фоном, если JS временно вытеснил исходный растр. При первом
+    // заполнении всегда отправляем данные. Возвращаем факт вызова send.
+    pub fn update_rows(&mut self, cache: &mut Option<Preview>, y:i32, rows:i32, buffered:bool, send:&mut dyn FnMut(&[u16])) -> bool {
         let limit = self.pan_limit();
         if cache.as_ref().is_none_or(|p| y < p.span.0 || y + rows > p.span.1) {
             *cache = None;
-            let top = (y - 348).clamp(0,limit);
+            // Стык двух описей не должен разрезать одну восьмёрку.
+            // У конца страницы ограничение важнее выравнивания.
+            let top = ((y - 348).div_euclid(scroll::LINE)*scroll::LINE).clamp(0,limit);
             let saved = core::mem::replace(&mut self.layout.scroll.1, top as f32);
             let bar = core::mem::replace(&mut self.bar_seen,false);
             self.stock.preview = true;
             // В тесноте описываем только соседние строки. Размер окна
             // для CSS и расчёта sticky не меняется.
-            let (lo,hi) = if (self.system.room)() < 896 << 10 {
-                ((y-top-96).max(0), (y-top+rows+96).min(720))
+            let free = (self.system.room)();
+            let (lo,hi) = if free < 896 << 10 {
+                let pad = if free < 448 << 10 { 32 } else { 96 };
+                let first=(y-pad).div_euclid(scroll::LINE)*scroll::LINE;
+                let last=(y+rows+pad+scroll::LINE-1)/scroll::LINE*scroll::LINE;
+                ((first-top).max(0), (last-top).min(720))
             } else { (0,720) };
             let (list,_) = self.describe_band(None,Some((lo,hi)));
             self.stock.preview = false;
@@ -411,13 +447,21 @@ impl World {
             self.layout.slide(&self.dom, self.system.room);
             *cache = Some(Preview { top, span:(top+lo,top+hi), list, keys:Vec::new() });
         }
-        let p = cache.as_ref().unwrap();
+        let p = cache.as_mut().unwrap();
         let line = y - p.top;
+        if buffered {
+            if p.list.deferred.iter().any(|a| a[1] < line+rows && a[3] > line) { return false }
+            if p.keys.is_empty() && (self.system.room)() >= 320 << 10 {
+                p.keys = scroll::preview_keys(&p.list,p.top);
+            }
+            if self.brush.uploaded.same(p,y,rows) { return false }
+        }
         let mut canvas = Canvas::new([0,line,1280,line+rows], premultiplied(p.list.ground | 0xFF00_0000));
         Player { list:&p.list, fonts:&mut self.layout.fonts, brush:&mut self.brush }.play(0,p.list.items.len(), &mut canvas);
         canvas.finish(&mut self.brush.dots);
         drop(canvas);
         send(&self.brush.dots);
+        true
     }
     /// Опись страницы. Раскладка должна быть свежей.
     fn describe(&mut self, aim: Option<(f32, f32)>) -> (List, Id) {
@@ -428,6 +472,8 @@ impl World {
         let mut fonts = core::mem::take(&mut self.layout.fonts);
         let bar = self.bar_seen.then(|| self.holds_page());
         let mut painter = Painter::new(&self.layout, &self.dom, &mut self.styles, &mut fonts, &self.pictures, &mut self.stock, &mut self.brush.tools.corners);
+        painter.list.tang = self.brush.tang && self.view.width==1280.0 && self.view.height==720.0 && aim.is_none();
+        if painter.list.tang { painter.list.grain_y=(self.layout.scroll.1 as i32)&3; }
         painter.focus = self.live.focus;
         painter.caret = self.caret_seen;
         painter.bar = bar;
@@ -435,8 +481,15 @@ impl World {
         painter.found = if aim.is_some() { self.dom.html() } else { 0 };
         if let Some((lo,hi)) = band {
             painter.list.clips[0].area = [0,lo,1280,hi];
+        } else if painter.list.tang && self.brush.check_pixels {
+            // Отпечаток последней восьмёрки должен быть одинаков при
+            // подходе снизу и сверху. Расширяем только опись, не viewport
+            // CSS и не область вывода. Максимум семь строк за окном.
+            let phase=(self.layout.scroll.1 as i32).rem_euclid(scroll::LINE);
+            painter.list.clips[0].area[3]+=(-phase).rem_euclid(scroll::LINE);
         }
         painter.page();
+        if painter.list.tang { painter.list.separate_header() }
         let (list, found) = (painter.list, painter.found);
         self.layout.fonts = fonts;
         (list, found)
@@ -496,7 +549,13 @@ impl World {
                 if a[3]-a[1]<=280 { add(a) }
             }
         }
-        if self.brush.rail || self.bar_seen || self.rail_changed { add([width-20,0,width,height]) }
+        if self.brush.rail || self.bar_seen || self.rail_changed {
+            if list.tang && delta==0 && target.top==0 {
+                add([width-14,0,width-8,height]);
+            } else {
+                add([width-20,0,width,height]);
+            }
+        }
         self.rail_changed = false;
         self.brush.rail = self.bar_seen;
         let ground = premultiplied(list.ground | 0xff00_0000);
@@ -517,7 +576,7 @@ impl World {
             }
         }
         self.brush.dots = dots;
-        self.stock.sweep((self.system.room)() < js::TIGHT);
+        self.finish_stock();
         Some((if delta==0 {0} else {count},pixels))
     }
 
@@ -530,7 +589,19 @@ impl World {
         let (list,_)=self.describe(None);
         self.ask_visible(&list);
         drop(list);
-        self.stock.sweep((self.system.room)()<js::TIGHT);
+        self.finish_stock();
+    }
+    pub fn release_paint_buffers(&mut self) {
+        self.brush.relieve();
+        let room=(self.system.room)();
+        if room<320<<10 { self.stock.relieve(room,384<<10) }
+    }
+    fn finish_stock(&mut self) {
+        let room = (self.system.room)();
+        if self.scroll_surface && room < js::TIGHT {
+            self.stock.keep_edges(self.layout.scroll.1 as i32,self.view.height as i32,room);
+        }
+        self.stock.sweep(room < js::TIGHT);
     }
     fn ask_visible(&mut self, list:&List) {
         for url in &list.asks {
@@ -563,7 +634,9 @@ impl World {
         let rows = (size.1 + TILE.1 - 1) / TILE.1;
         let mut marks = alloc::vec![list.ground; (columns * rows) as usize];
         let mut at = 0;
-        while at < list.items.len() {
+        let overlay = list.tang && self.brush.check_pixels;
+        let end = if overlay {list.rail_start.unwrap_or(list.items.len())} else {list.items.len()};
+        while at < end {
             let item = &list.items[at];
             at = if let What::Layer { end, .. } = item.what { end as usize } else { at + 1 };
             let area = cross(item.area, [0, 0, size.0, size.1]);
@@ -593,6 +666,8 @@ impl World {
             }
         }
         let mut brush = core::mem::take(&mut self.brush);
+        let check=core::mem::take(&mut brush.check_pixels) && size==(1280,720);
+        if !check { brush.pixels=Default::default() }
         if brush.size != size || brush.marks.len() != marks.len() {
             brush.forget();
             brush.size = size;
@@ -623,8 +698,10 @@ impl World {
         brush.sticky = !list.sticky.is_empty();
         brush.covers = covers(&list,size);
         brush.rail = self.bar_seen;
-        let rail_damage = self.rail_changed && self.scroll_surface;
-        self.rail_changed = false;
+        // Дорожка живёт поверх ленты. После сверки отдельная операция
+        // скрывает её точно в шести столбцах, не меняя меток документа.
+        let rail_damage = self.rail_changed && self.scroll_surface && !overlay;
+        if !overlay { self.rail_changed = false; }
         let column = brush.column.take().filter(|_| brush.scroll.shifted);
         let hold = brush.scroll.held;
         let mut bands = Bands::new();
@@ -689,7 +766,8 @@ impl World {
             Player { list: &list, fonts: &mut self.layout.fonts, brush: &mut brush }.play(0, list.items.len(), &mut canvas);
             canvas.finish(&mut dots);
             drop(canvas);
-            if !out(area, &dots) {
+            let ok=if check {brush.pixels.forward(area,self.layout.scroll.1 as i32,&mut dots,out)} else {out(area,&dots)};
+            if !ok {
                 // Ввод опередил передачу. Подтверждённые плитки уже в ленте.
                 // Не разрешать ни обычному сравнению, ни PAN пропустить
                 // прямоугольники, которые ещё не дошли до видеоконтроллера.
@@ -714,7 +792,7 @@ impl World {
         if complete { brush.marks = marks }
         self.brush = brush;
         if self.layout.reading { self.stock.window(&self.layout) }
-        self.stock.sweep((self.system.room)() < js::TIGHT);
+        self.finish_stock();
     }
     /// Что лежит под точкой экрана.
     pub(crate) fn find_under(&mut self, x: f32, y: f32) -> Id {

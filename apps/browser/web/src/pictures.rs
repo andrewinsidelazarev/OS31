@@ -63,6 +63,9 @@ pub(crate) struct Decode {
     pub bad: js::value::Value,
 }
 pub struct Picture {
+    // Уникален для содержимого файла. Повторная распаковка того же
+    // файла при освобождении JS не является сменой источника.
+    pub(crate) revision: u32,
     pub url: Url,
     /// Адрес одной строкой: по нему картинку ищут.
     key: Box<str>,
@@ -77,6 +80,7 @@ pub struct Picture {
 }
 impl Picture {
     fn ready(&mut self, format: Format, natural: Natural, file: File) {
+        self.revision=self.revision.wrapping_add(1);
         self.state = State::Ready;
         self.format = format;
         self.natural = natural;
@@ -104,7 +108,7 @@ impl Pictures {
         if let Some(number) = self.known(&text) {
             return number;
         }
-        let mut picture = Picture { url, key: text.into(), state: State::Idle, format: Format::Png, size: (0.0, 0.0), natural: Natural::default(), file: File::Here(Arc::default()), users: Vec::new() };
+        let mut picture = Picture { revision:0, url, key: text.into(), state: State::Idle, format: Format::Png, size: (0.0, 0.0), natural: Natural::default(), file: File::Here(Arc::default()), users: Vec::new() };
         if let Some(raster) = self.catalogue.as_ref().and_then(|lookup| lookup(&picture.key)) {
             picture.ready(raster.format, raster.natural, File::Section(raster.read));
         }
