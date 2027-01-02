@@ -118,11 +118,11 @@ impl Player {
             let name = self.screen.fit_file(BODY, name, right - left);
             text(paper, left, y - 12, BODY, &name, ink);
         }
-        let label = if s.ended { self.words.say("replay") } else if s.paused { self.words.say("play") } else { self.words.say("pause") };
+        let label = if s.ended { self.words.say("replay") } else if s.paused { self.words.say("pause") } else { "" };
         let clock = format!("{} / {}", time(pos), time(total));
         text(paper, left, y + 12, SMALL, &clock, soft);
         let x = left + 10 + self.screen.width(SMALL, &clock);
-        if s.about.is_some() && x + self.screen.width(SMALL, label) <= right {
+        if s.about.is_some() && !label.is_empty() && x + self.screen.width(SMALL, label) <= right {
             text(paper, x, y + 12, SMALL, label, signal);
         }
         if clock_only { return }
@@ -367,7 +367,9 @@ impl Player {
                     at.h = bottom;
                 }
                 self.plane = frame.width <= 640 && frame.height <= 480 && frame.width <= at.w && rows <= at.h
-                    && match if frame.tiled != 0 {
+                    && match if frame.blocked {
+                        self.screen.video_blocks(self.window, at, frame.width, rows, frame.tiles())
+                    } else if frame.tiled != 0 {
                         self.screen.video_tiles(self.window, at, frame.width, rows, frame.height, frame.tiles())
                     } else {
                         self.screen.video(self.window, Some((at, (frame.width, rows), &frame.pixels()[..rows as usize * frame.stride()])))

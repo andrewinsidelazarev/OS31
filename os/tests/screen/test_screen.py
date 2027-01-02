@@ -306,6 +306,8 @@ class WindowTest(unittest.TestCase):
         self.tang = Tang(core=OS_CORE)
         if self._testMethodName == "test_video_legacy":
             self.tang.revision = 0x01000A
+        elif self._testMethodName == "test_video_upload4":
+            self.tang.revision = 0x01000C
         self.settings, self.keyboard = Settings(), Keyboard()
         self.hand = Hand(self.keyboard)
         self.parts = [self.tang, Evo(tang=self.tang), self.settings, self.keyboard, Module("screen")]
@@ -429,6 +431,52 @@ class WindowTest(unittest.TestCase):
             self.assertLess(time.monotonic(), end, self.tang.failure)
             time.sleep(0.01)
         self.assertEqual(self.tang.surfaces[10].points[20, 20], 23)
+
+    def test_video_without_upload4(self) -> None:
+        # 000B поддерживает видеоплоскость, но команду 0x13 ещё не знает.
+        window = self.open(400, 200, "Видео")
+        self.see("Видео")
+        self.assertEqual(self.client.call(self.desk, ABI["SCREEN_VIDEO"], window)[0][0], 0)
+        args = (ABI["SCREEN_VIDEO"], window, 0, 400 | 200 << 16, 1 << 30 | 7 << 16 | 8)
+        self.assertIn("NO_OPERATION", self.refused(*args, data=bytes(32)))
+        self.assertFalse(self.tang.movies)
+        self.assertFalse(self.tang.error, self.tang.failure)
+
+    def test_video_upload4(self) -> None:
+        window = self.open(400, 200, "Блоки")
+        self.see("Блоки")
+        self.assertEqual(self.client.call(self.desk, ABI["SCREEN_VIDEO"], window)[0][0], 1)
+        # В четырёх блоках разные палитры. У третьего градации каналов 0 и 4:
+        # промежуточные 1,5 и 2,5 округляются вверх до 2 и 3.
+        palettes = [(0x0000, 0x630C, 0x9CF3, 0xFFFF), (0xF800, 0x9B0C, 0x64F3, 0x07FF),
+                    (0x0000, 0x1042, 0x1863, 0x2084), (0xD92D, 0x934F, 0x6CD0, 0x26F1)]
+        stream = b"".join(struct.pack("<HHI", a, b, 0x934E39E4) for a, _, _, b in palettes)
+        args = (ABI["SCREEN_VIDEO"], window, 0, 400 | 200 << 16, 1 << 30 | 7 << 16 | 8)
+        for bad in (stream[:-4], stream + bytes(4)):
+            self.assertIn("BAD_VALUE", self.refused(*args, data=bad))
+        grid = Surface.grid
+
+        def all_pixels(x0, y0, x1, y1):
+            if x1 <= 8 and y1 <= 8:
+                return ((x, y) for y in range(y0, y1) for x in range(x0, x1))
+            return grid(x0, y0, x1, y1)
+
+        with patch.object(Surface, "grid", staticmethod(all_pixels)):
+            self.tang.batch = 5
+            start = len(self.tang.words)
+            self.client.call(self.desk, *args, data=stream)
+            end = time.monotonic() + 5
+            while self.client.call(self.desk, ABI["SCREEN_DRAW"], window)[0][0] != 1:
+                self.assertLess(time.monotonic(), end, self.tang.failure)
+                time.sleep(0.01)
+            # В очередь отправлены все 8 строк без распаковки. TARGET отсекает последнюю.
+            i = self.tang.words.index(0x13000000, start)
+            self.assertEqual(self.tang.words[i + 1:i + 11], [0, 8 << 16 | 8, *struct.unpack("<8I", stream)])
+            base, src, _, _ = self.tang.video
+            self.assertEqual(src, (8, 7))
+            points = {(x, y): palettes[y // 4 * 2 + x // 4][(x + y) % 4] for y in range(7) for x in range(8)}
+            self.assertEqual(self.tang.buffers[base].points, points)
+        self.assertFalse(self.tang.error or self.tang.overflow, self.tang.failure)
 
     def test_video_tile_stream(self) -> None:
         # Чередуем длины команд в обеих половинах буфера. Две последние

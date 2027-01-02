@@ -8,6 +8,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "tiles.hpp"
+#include "blocks4.hpp"
 
 namespace {
 SemaphoreHandle_t mutex;
@@ -118,7 +119,8 @@ int decode(void*, const os_request* request, os_driver_call* call) {
   const bool reduce = request->arg[0] == 2 && w >= 448 && h >= 2 && h % 2 == 0;
   const uint32_t div = reduce ? 2 : 1;
   const uint32_t visible = (w / div) * (h / div) * 2;
-  if (request->out_size < visible) return OS_E_TOO_BIG;
+  const bool blocks = request->arg[0] == 4 && h % 4 == 0;
+  if (request->out_size < (blocks ? visible / 4 : visible)) return OS_E_TOO_BIG;
   // При 640×360 последняя полоса MCU заканчивается на строке 368.
   const uint32_t padded = w * ((h + 15) & ~15u) * 2;
   if (!output.reserve(padded, JPEG_DEC_ALLOC_OUTPUT_BUFFER)) return OS_E_NO_MEMORY;
@@ -133,6 +135,22 @@ int decode(void*, const os_request* request, os_driver_call* call) {
       decoded != padded) {
     release();
     return OS_E_BAD_VALUE;
+  }
+  if (blocks) {
+    // Полосы по 32 строки, не более 10240 байт, тот же scratch под мьютексом.
+    const auto* rgb = reinterpret_cast<const uint16_t*>(output.data);
+    auto* out = reinterpret_cast<blocks4::Block*>(strip);
+    for (unsigned y = 0; y < h; y += 32) {
+      const unsigned lines = h - y < 32 ? h - y : 32;
+      for (unsigned k = 0; k < lines; k += 4)
+        blocks4::band(rgb + (y + k) * w, w, out + (k / 4) * (w / 4));
+      const unsigned n = lines * w / 2;
+      const int sent = os_driver_store(call, y * w / 2, strip, n);
+      if (sent < 0) return sent;
+      if (unsigned(sent) != n) return OS_E_TOO_BIG;
+    }
+    os_driver_result(call, w, h, 0, 4);
+    return OS_OK;
   }
   if (request->arg[0] == 3 && h % 8 == 0 && visible + visible / 64 <= request->out_size) {
     const auto* rows = reinterpret_cast<const tiles::Row*>(output.data);

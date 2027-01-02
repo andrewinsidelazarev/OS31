@@ -44,6 +44,72 @@ class OwnFoldersTest(FilesTest):
                 self.detach("evo")
                 self.sound(disk.image())
 
+    def test_data_in_bundle(self):
+        """Первая запись создаёт data внутри пакета. Путь /app остаётся доступен только для чтения."""
+        for kind in KINDS:
+            with self.subTest(kind):
+                disk = self.insert(images.make(kind, self.tree))
+                bundle = "/evo/GAMES/Hello.app"
+                app = self.hello(data=bundle + "/data")
+                self.assertEqual(app.list("/data"), {})
+                self.assertNotIn("data", self.app.list(bundle))
+                app.put("/data/level", b"7")
+                app.folder("/data/slots")
+                app.rename("/data/level", "/data/slots/first")
+                self.assertEqual(app.get("/data/slots/first"), b"7")
+                self.assertEqual(self.app.get(bundle + "/data/slots/first"), b"7")
+                self.assertNotIn("data", self.app.list("/evo/GAMES"))
+                self.refuse("READ_ONLY", app.put, "/app/data/slots/first", b"x")
+                self.refuse("READ_ONLY", app.rename, "/data/slots/first", "/app/program.elf")
+                self.assertEqual(app.get("/app/program.elf"), b"ELF")
+                self.app.flush("/evo")
+                self.detach("evo")
+                self.sound(disk.image())
+
+    def test_bundle_neighbours(self):
+        """Пакеты с одинаковыми именами на двух картах сохраняют независимые записи."""
+        for disk in ("evo", "tang"):
+            self.insert(images.make("fat32", self.tree), name=disk)
+        first = self.hello(data="/evo/GAMES/Hello.app/data")
+        second = self.hello("/tang/GAMES/Hello.app", data="/tang/GAMES/Hello.app/data")
+        first.folder("/data/slots")
+        first.put("/data/a", b"1")
+        second.put("/data/a", b"2")
+        self.assertEqual((first.get("/data/a"), second.get("/data/a")), (b"1", b"2"))
+        self.assertEqual(list(second.list("/data")), ["a"])
+        self.refuse("DENIED", first.get, "/tang/GAMES/Hello.app/data/a")
+        self.refuse("DENIED", second.put, "/data/../evo/GAMES/Hello.app/data/a", b"x")
+
+    def test_missing_bundle(self):
+        """Каталог GAMES остался, сам пакет перенесли или заменили карту."""
+        disk = self.insert(images.make("fat32", self.tree))
+        bundle = "/evo/GAMES/Hello.app"
+        app = self.hello(rights="files.write", data=bundle + "/data")
+        self.app.rename(bundle, "/evo/GAMES/Moved.app")
+        self.refuse("NOT_FOUND", app.put, "/data/a", b"1")
+        self.refuse("NOT_FOUND", app.folder, "/data/slots")
+        self.refuse("NOT_FOUND", app.rename, "/evo/GAMES/other.txt", "/data/b")
+        self.assertEqual(sorted(self.app.list("/evo/GAMES")), ["Moved.app", "other.txt"])
+        self.app.flush("/evo")
+        disk.swap(images.make("fat32", {"GAMES": {"Other.app": {}}}))
+        advance(5000)
+        self.app.check("/evo")
+        self.refuse("NOT_FOUND", app.put, "/data/level", b"2")
+        self.assertEqual(list(self.app.list("/evo/GAMES")), ["Other.app"])
+
+    def test_data_link_to_another_bundle(self):
+        """Ссылкой вместо data нельзя дать приложению доступ к записям соседнего пакета."""
+        self.insert(images.make("fat32", self.tree))
+        other = "/evo/GAMES/Other.app"
+        self.app.folder(other)
+        self.app.folder(other + "/data")
+        self.app.put(other + "/data/level", b"9")
+        self.app.link("/evo/GAMES/Hello.app/data", other + "/data")
+        app = self.hello(data="/evo/GAMES/Hello.app/data")
+        self.refuse("DENIED", app.list, "/data")
+        self.refuse("DENIED", app.put, "/data/level", b"1")
+        self.assertEqual(self.app.get(other + "/data/level"), b"9")
+
     def test_first_step_may_be_a_folder(self):
         self.insert(images.make("fat32", self.tree))
         app = self.hello()

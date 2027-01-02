@@ -260,7 +260,8 @@ impl Loader {
         }
         let app = self.last.take().ok_or(Error::IO)?;
         let (bundle, mark, cached, origin) = (app.bundle.clone(), app.mark, app.copy.is_some(), Origin::of(&app));
-        let number = running::start(app, arguments).map_err(|(why, number, word)| Refusal(why, number, word))?;
+        let place = app.place(self.files)?;
+        let number = running::start(app, arguments, &place).map_err(|(why, number, word)| Refusal(why, number, word))?;
         os::info!("{bundle} started, number {number}");
         // Помним ту, что запустилась. Не записалось — не повод её снимать: в следующий раз ОС сравнит с прежней записью.
         let name = origin.name.clone();

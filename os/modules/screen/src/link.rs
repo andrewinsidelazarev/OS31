@@ -81,13 +81,14 @@ pub struct Link {
     /// Команды, которые сейчас уходят: стол отдаёт их сюда и свободен. Память одна и та же, раз за разом.
     pub words: Vec<u32>,
     pub video: bool,
+    pub blocks: bool,
 }
 /// Сколько слов места под команды держим постоянно: больше бывает нужно только в начале, под буквы.
 const SPARE_WORDS: usize = 16 * 1024;
 
 impl Link {
     pub const fn new() -> Link {
-        Link { wire: None, hz: 0, credit: 0, batch: true, number: 0, broken: None, words: Vec::new(), video: false }
+        Link { wire: None, hz: 0, credit: 0, batch: true, number: 0, broken: None, words: Vec::new(), video: false, blocks: false }
     }
 
     // ---- Провод ----
@@ -240,6 +241,7 @@ impl Link {
         nap(2);
         (self.credit, self.broken) = (0, None);
         self.video = version & 0xFFFF >= 0x000B;
+        self.blocks = version & 0xFFFF >= 0x000C;
         Ok(())
     }
     /// Вернуть Tang в TS-Config.

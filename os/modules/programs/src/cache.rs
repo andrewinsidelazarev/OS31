@@ -151,6 +151,10 @@ impl List {
             let mut inside = files.list(&format!("{bundle}{folder}"))?;
             inside.sort_by(|a, b| a.0.cmp(&b.0));
             for (name, info) in inside {
+                // Записи пользователя остаются в самой программе на карте. Файл data и вложенные папки data — ресурсы.
+                if depth == 0 && info.folder && name.eq_ignore_ascii_case("data") && !bundle.starts_with(crate::app::OWN_APPS) {
+                    continue;
+                }
                 let path = format!("{folder}/{name}");
                 let kind = if info.folder {
                     Kind::Folder

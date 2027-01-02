@@ -281,8 +281,8 @@ void Store::serve(Job* job) {
 
 // ---- Пути: ссылки и своя папка приложения ----
 
-// Папки /data у приложения на диске нет, пока оно туда ничего не записало. Завести: сначала data, потом data/<имя программы>.
-// Папку, где лежит само приложение, не создаём: нет её — значит, карту сменили.
+// /data появляется при первой записи. В пакете создаём только Hello.app/data:
+// если пакет удалён или карту сменили, создавать пустую Hello.app нельзя.
 bool Store::make_own(const Job& job) {
   Job folder = {};
   folder.request.code = FILES_FOLDER;
@@ -291,12 +291,15 @@ bool Store::make_own(const Job& job) {
   const char* const path = job.request.code == FILES_RENAME ? job.second : job.path;
   memcpy(scratch_->path, path, job.own);
   scratch_->path[job.own] = 0;
-  char* const name = strrchr(scratch_->path, '/');  // …/data/имя: черта перед именем
+  char* const name = strrchr(scratch_->path, '/');
   uint32_t ret[4] = {};
   bool more = false;
-  *name = 0;
-  with_path(folder, ret, more);                    // data могла остаться от соседней программы: тогда ответ — «уже есть»
-  *name = '/';
+  // У приложений ОС и старых пакетов адрес прежний: …/data/Hello.
+  if (name >= scratch_->path + 5 && !memcmp(name - 5, "/data", 5)) {
+    *name = 0;
+    with_path(folder, ret, more);                  // общую data могла создать соседняя программа
+    *name = '/';
+  }
   return with_path(folder, ret, more) == OS_OK;
 }
 

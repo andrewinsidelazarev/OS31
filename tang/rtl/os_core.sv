@@ -28,7 +28,7 @@
 // КАРТА LINK (номер 32-битного слова; байтовый адрес = номер × 4)
 //   чтение:
 //     0x00 ID          0x56444334 «VDC4», как у всех ядер VDAC4
-//     0x01 VERSION     {личность 0x10 — ядро ОС, протокол LINK 0x01, версия 0x000B (увеличение RGB565
+//     0x01 VERSION     {личность 0x10 — ядро ОС, протокол LINK 0x01, версия 0x000C (UPLOAD4, увеличение RGB565
 //                      на плоскости 1 при развёртке); 0x000A — вывод держит
 //                      SDRAM от ускорителя, пока подкачивает строку, — os_scan m_hold;
 //                      0x0009 — этап 8: порты карты и BL616; 0x0008 — этап 7: плоскости вывода и указатель мыши,
@@ -456,7 +456,7 @@ module os_core #(
         end else if (lk_rd_addr[11:8] == 4'd0) begin
             case (lk_rd_addr[7:0])
                 8'h00: lk_rd_data = 32'h5644_4334;
-                8'h01: lk_rd_data = {8'h10, 8'h01, 16'h000B};
+                8'h01: lk_rd_data = {8'h10, 8'h01, 16'h000C};
                 8'h02: lk_rd_data = {18'd0, evo_armed, evo_msel, 3'd0, und_seen, size, mode60, ovf_seen, b_err, flip_pend,
                                      blit_idle, mem_ready};
                 8'h03: lk_rd_data = b_mark;

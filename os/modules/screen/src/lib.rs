@@ -648,7 +648,12 @@ fn serve(request: &mut Request, data: &[u8]) -> Result<Reply> {
         SCREEN_PIN => desk.pin(client, arg, data)?,
         SCREEN_VIDEO => {
             if !link.video { return Err(Error::NO_OPERATION) }
-            let (src, bands) = if arg[3] >> 31 == 0 {
+            // Пустой вызов снимает плоскость и сообщает, доступен ли UPLOAD4.
+            if arg[3] == 0 && request.in_size() == 0 { ret[0] = u32::from(link.blocks); }
+            let (src, bands) = if arg[3] >> 30 == 1 {
+                if !link.blocks { return Err(Error::NO_OPERATION) }
+                (point(arg[3] & 0x3fff_ffff), usize::MAX)
+            } else if arg[3] >> 31 == 0 {
                 (point(arg[3]), 0)
             } else {
                 let bands = (arg[3] >> 10 & 63) as usize;

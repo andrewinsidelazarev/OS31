@@ -395,7 +395,19 @@ impl Screen {
         let args = [number, two(at.x, at.y), two(at.w, at.h), two(width, height)];
         self.service.call(Call::new(SCREEN_VIDEO).args(args).send(pixels)).map(drop)
     }
-    /// Полный кадр из jpeg.hw в командах 16×8. Нижние строки могут быть закрыты панелью.
+    /// Снимает видеоплоскость окна и возвращает true, если экран принимает блоки 4×4.
+    pub fn begin_video(&self, number: u32) -> Result<bool> {
+        Ok(self.ask(SCREEN_VIDEO, [number, 0, 0, 0])?[0] == 1)
+    }
+    /// Кадр из jpeg.hw в блоках 4×4 (режим 4). Ширина кратна 4, rows — число видимых строк сверху.
+    /// Из data берутся полные полосы по 4 строки. Экран обрежет последнюю полосу до видимой части.
+    pub fn video_blocks(&self, number: u32, at: Rect, width: i32, rows: i32, data: &[u8]) -> Result {
+        let n = (width as usize / 2).checked_mul((rows as usize).next_multiple_of(4)).ok_or(crate::Error::BAD_VALUE)?;
+        let args = [number, two(at.x, at.y), two(at.w, at.h), two(width, rows) | 0x4000_0000];
+        let frame = data.get(..n).ok_or(crate::Error::BAD_VALUE)?;
+        self.service.call(Call::new(SCREEN_VIDEO).args(args).send(frame)).map(drop)
+    }
+    /// Полный кадр из jpeg.hw в плитках 16×8 (режим 3). Нижние строки могут быть закрыты панелью.
     pub fn video_tiles(&self, number: u32, at: Rect, width: i32, rows: i32, height: i32, data: &[u8]) -> Result {
         let size = two(width, rows) | 0x8000_0000 | ((height as u32 / 8) << 10);
         let args = [number, two(at.x, at.y), two(at.w, at.h), size];

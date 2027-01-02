@@ -62,8 +62,9 @@ def main() -> int:
         sys.exit(f"таких проверок нет: {' '.join(lost)}")   # иначе опечатка в имени сошла бы за удачу
     modules = {m for s in suites for m in SUITES[s] if (host.MODULES / m).is_dir()}
     host.build_all(*sorted(modules))                    # один раз, а не каждым процессом
-    outside = sorted({host.OS_ROOT / top / m for s in suites for m in SUITES[s] for top in ("formats", "apps") if (host.OS_ROOT / top / m).is_dir()})
-    with ThreadPoolExecutor(4) as pool:                 # модули форматов и приложения ОС — не в пакете, а в os/formats и os/apps
+    sources = (host.OS_ROOT / "formats", host.OS_ROOT / "apps", host.CARD_APPS)
+    outside = sorted({top / m for s in suites for m in SUITES[s] for top in sources if (top / m / "module.txt").is_file()})
+    with ThreadPoolExecutor(4) as pool:                 # модули форматов, приложения ОС и приложения с карт
         list(pool.map(host.build_module, outside))
     LOGS.mkdir(parents=True, exist_ok=True)
 

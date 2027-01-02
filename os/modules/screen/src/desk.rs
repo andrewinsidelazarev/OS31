@@ -1362,7 +1362,12 @@ impl Desk {
             || size % 4 != 0 {
             return Err(WRONG);
         }
-        if bands != 0 {
+        let blocks = bands == usize::MAX;
+        if blocks {
+            if w % 4 != 0 || size != (w as usize / 2) * (h as usize).next_multiple_of(4) {
+                return Err(WRONG);
+            }
+        } else if bands != 0 {
             let tiles = bands * (w as usize / 16);
             if w % 16 != 0 || h as usize > bands * 8 || !(tiles..=tiles * 65).contains(&(size / 4)) {
                 return Err(WRONG);
@@ -1396,6 +1401,20 @@ impl Desk {
         }
         let m = self.movie.as_mut().unwrap();
         let base = m.buffers.memory + (1 - m.front) * (m.buffers.words / 2);
+        if blocks {
+            // Читается весь кадр. Прежние полукадры и дополнительная копия
+            // в SDRAM не нужны. Неполную последнюю полосу обрежет TARGET.
+            self.commands.0.try_reserve_exact(input.len() + 8).map_err(|_| Error::NO_MEMORY)?;
+            self.commands.surface(VIDEO, base, RGB565, m.buffers.stride, src);
+            self.commands.target(VIDEO);
+            self.commands.put([0x1300_0000, 0, crate::commands::two(w, (h + 3) & !3)]);
+            self.commands.0.extend_from_slice(&input);
+            m.input = input;
+            m.at = at;
+            m.pending = true;
+            self.changed = true;
+            return Ok(());
+        }
         let seed = m.front == 0 && m.frames.iter().all(Vec::is_empty);
         let back = &mut m.frames[(1 - m.front) as usize];
         let start = self.commands.0.len();

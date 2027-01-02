@@ -55,6 +55,7 @@ pub struct Image {
     pub height: i32,
     data: Vec<u8>,
     start: usize,
+    pub blocked: bool,
     pub tiled: usize, // число байт команд вместо линейного RGB565
 }
 impl Image {
@@ -65,6 +66,14 @@ impl Image {
         &self.data[..self.tiled]
     }
     pub fn unpack(&mut self) -> Result {
+        if self.blocked {
+            let stride = self.stride();
+            let mut raw = os::codec::room::<u8>(stride * self.height as usize)?;
+            crate::tiles::expand4(self.tiles(), &mut raw, stride);
+            self.data = raw;
+            self.blocked = false;
+            self.tiled = 0;
+        }
         if self.tiled != 0 {
             if !crate::tiles::unpack(&mut self.data, self.tiled, self.width as usize, self.height as usize) {
                 return Err(Error::BAD_VALUE);
@@ -81,7 +90,7 @@ impl Image {
 }
 impl From<Picture> for Image {
     fn from(p: Picture) -> Image {
-        Image { width: p.width, height: p.height, data: p.pixels, start: 0, tiled: 0 }
+        Image { width: p.width, height: p.height, data: p.pixels, start: 0, blocked: false, tiled: 0 }
     }
 }
 struct Drawn {
@@ -134,7 +143,7 @@ static DRAIN: Worker<(Arc<Service>, u32), ()> = Worker::new();
 fn jpeg(hw: &Service, bytes: &[u8], mode: u32) -> Result<Image> {
     // Учитываем геометрию предыдущего ответа, а не степень его сжатия.
     // Следующий кадр того же размера может состоять целиком из полных плиток.
-    let size = if mode == 3 { TILE_ROOM.load(Ordering::Relaxed) } else { MAX_PIXELS };
+    let size = if mode == 4 { MAX_PIXELS / 4 } else if mode == 3 { TILE_ROOM.load(Ordering::Relaxed) } else { MAX_PIXELS };
     let mut pixels = if let Some(mut buf) = reuse(size) {
         buf.resize(size, 0);
         buf
@@ -156,26 +165,30 @@ fn jpeg(hw: &Service, bytes: &[u8], mode: u32) -> Result<Image> {
     let [width, height, w, h] = reply.ret;
     let half = mode == 2 && w >= 448 && w <= JPEG_HW_WIDTH && h <= JPEG_HW_HEIGHT && w % 16 == 0 && h % 2 == 0
         && (width, height) == (w / 2, h / 2);
+    let blocked = mode == 4 && (w,h) == (0,4);
     let tiled = mode == 3 && (w, h) == (0, 3) && height % 8 == 0;
     if !(1..=JPEG_HW_WIDTH).contains(&width) || !(1..=JPEG_HW_HEIGHT).contains(&height) || (!half && width % 16 != 0)
-        || if tiled {
+        || if blocked { height % 4 != 0 || reply.size != (width * height / 2) as usize } else if tiled {
             let count = (width * height / 128) as usize;
             260 * count > pixels.len() || reply.size % 4 != 0 || !(4 * count..=260 * count).contains(&reply.size)
         } else { reply.size != (width * height * 2) as usize } {
         return Err(Error::BAD_VALUE);
     }
     if mode == 3 {
-        let next = if tiled { (width * height / 128 * 260) as usize } else { MAX_PIXELS };
+        // Драйвер может вернуть линейный RGB565 даже на запрос плиток.
+        // Размер ответа уже проверен. При смене разрешения есть повтор TOO_BIG.
+        let next = if tiled { (width * height / 128 * 260) as usize } else { reply.size };
         TILE_ROOM.store(next, Ordering::Relaxed);
     }
     let (width, height) = (width as i32, height as i32);
-    Ok(Image { width, height, data: pixels, start: 0, tiled: if tiled { reply.size } else { 0 } })
+    Ok(Image { width, height, data: pixels, start: 0, blocked, tiled: if tiled || blocked { reply.size } else { 0 } })
 }
 
 pub fn detail(data: &[u8]) -> Result<Image> {
     jpeg(&Service::open("jpeg.hw")?, data, 0)
 }
 
+pub static BLOCKS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 pub static COMPACT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 pub fn start() -> Result {
@@ -189,9 +202,10 @@ pub fn start() -> Result {
     })?;
     DRAW.start(|(frame, hw, compact), tell| {
         let start = os::clock_us();
-        let fast = hw.and_then(|service| jpeg(&service, &frame.data, if compact { 2 } else { 3 }).ok());
+        let use_blocks = !compact && BLOCKS.load(Ordering::Relaxed);
+        let fast = hw.and_then(|service| jpeg(&service, &frame.data, if compact { 2 } else if use_blocks { 4 } else { 3 }).ok());
         let hardware = fast.is_some();
-        let keep = compact && fast.is_some();
+        let keep = fast.as_ref().is_some_and(|im| compact || im.blocked);
         let picture = fast.map_or_else(|| {
             Picture::from_data(&frame.data, 640, 480, false, 0)
                 .and_then(|picture| if picture.torn { Err(Error::BAD_VALUE) } else { Ok(Image::from(picture)) })
@@ -512,7 +526,7 @@ fn play(order: u32, path: &str, measuring: bool) -> Result {
                 } else {
                     // V31 и TGV уже дали точки. Не будим ещё один поток ради перекладывания указателя.
                     let (width, height) = ((frame.size & 65535) as i32, (frame.size >> 16) as i32);
-                    ready.push_back((frame.at, Image { width, height, data: frame.data, start: frame.start, tiled: 0 }, None));
+                    ready.push_back((frame.at, Image { width, height, data: frame.data, start: frame.start, blocked: false, tiled: 0 }, None));
                 }
             }
         }

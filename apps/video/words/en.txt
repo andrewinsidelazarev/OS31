@@ -1,4 +1,4 @@
-title Video (card)
+title Video
 playlist Playlist
 folder Current folder
 library Video library

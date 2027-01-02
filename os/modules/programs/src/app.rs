@@ -164,13 +164,43 @@ pub fn find(files: &Files, path: &str) -> Result<String> {
     if is_app { Ok(real) } else { Err(Error::BAD_MODULE) }
 }
 
-/// Папка записей приложения — рядом с ним: у /evo/GAMES/Hello.app это /evo/GAMES/data/Hello. Она принадлежит приложению по его месту на
-/// диске, а не по имени, которым оно себя назвало: иначе чужое приложение, назвавшись так же, прочло бы эти записи. У приложений самой ОС
-/// записи не рядом, а в /sys/data: в папке с приложениями обновление ОС оставляет только то, что привезло.
-pub fn data_folder(bundle: &str) -> String {
+/// На карте программа и её данные переезжают вместе. Для /data служба files
+/// создаст каталог внутри .app при первой записи. До разрешения на запуск
+/// (в частности, при чтении паспорта для «Пуска») ничего не перемещаем.
+fn data_folder(files: &Files, bundle: &str) -> Result<String> {
     let (folder, name) = bundle.rsplit_once('/').unwrap_or(("", bundle));
-    let folder = if format!("{folder}/") == OWN_APPS { "/sys" } else { folder };
-    format!("{folder}/data/{}", &name[..name.len() - 4])
+    let stem = &name[..name.len() - 4];
+    // В /sys/SYSTEM31/APPS обновление удаляет всё, чего нет в выпуске.
+    if bundle.starts_with(OWN_APPS) {
+        return Ok(format!("/sys/data/{stem}"));
+    }
+    let inside = format!("{bundle}/data");
+    let parent = format!("{folder}/data");
+    let old = format!("{parent}/{stem}");
+    match files.info_itself(&inside) {
+        Ok(info) if info.folder => return Ok(inside),
+        Ok(_) => return Ok(old), // У старой программы бывает файл ресурсов с именем data.
+        Err(Error::NOT_FOUND) => {}
+        Err(why) => return Err(why),
+    }
+    // Если пользователь перенёс записи ссылкой, сохраняем прежний путь
+    // с обычной проверкой прав службы files. Саму ссылку не перемещаем.
+    for path in [&parent, &old] {
+        match files.info_itself(path) {
+            Ok(info) if info.link => return Ok(old.clone()),
+            Ok(info) if !info.folder => return Ok(inside),
+            Ok(_) => {}
+            Err(Error::NOT_FOUND) => return Ok(inside),
+            Err(why) => return Err(why),
+        }
+    }
+    // Одно переименование на том же диске. При отказе (например, карта
+    // защищена от записи) прежние записи остаются доступны. Ничего не затираем.
+    if let Err(why) = files.rename(&old, &inside) {
+        os::warn!("cannot move data into {bundle}: {why}");
+        return Ok(old);
+    }
+    Ok(inside)
 }
 /// Здесь лежат приложения самой ОС.
 pub const OWN_APPS: &str = "/sys/SYSTEM31/APPS/";
@@ -256,8 +286,8 @@ impl App {
         self.bundle == bundle && self.seen.1 != 0 && files.info(&program(bundle)).is_ok_and(|info| (info.size, info.modified) == self.seen)
     }
     /// Место, по которому служба files откроет приложению /app и /data.
-    pub fn place(&self) -> String {
+    pub fn place(&self, files: &Files) -> Result<String> {
         let copy = self.copy.as_ref().map_or(String::new(), |hold| format!("{}/app", hold.path()));
-        vec![self.bundle.clone(), copy, data_folder(&self.bundle)].join("\0")
+        Ok(vec![self.bundle.clone(), copy, data_folder(files, &self.bundle)?].join("\0"))
     }
 }

@@ -97,10 +97,10 @@ fn main() -> Result {
     let _ = shell.as_ref().map(|shell| shell.files(&files));
     play::start()?;
     playlist::start()?;
-    let volume = settings.get("videocard.volume").ok().and_then(|s| s.parse().ok()).unwrap_or(100);
+    let volume = settings.get("video.volume").ok().and_then(|s| s.parse().ok()).unwrap_or(100);
     play::volume(volume, false);
     let args = os::arguments().ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
-    let compact = args.starts_with("--smooth ") || settings.get("videocard.avi.half").is_ok_and(|s| s == "1");
+    let compact = args.starts_with("--smooth ") || settings.get("video.avi.half").is_ok_and(|s| s == "1");
     play::COMPACT.store(compact, core::sync::atomic::Ordering::Relaxed);
     let args = args.strip_prefix("--smooth ").unwrap_or(&args);
     let (path, full, measuring) = match args.split_once(' ') {
@@ -171,7 +171,7 @@ fn main() -> Result {
     }
     play::open("", false);
     if volume != it.status.volume {
-        let _ = settings.set("videocard.volume", &format!("{}", it.status.volume));
+        let _ = settings.set("video.volume", &format!("{}", it.status.volume));
     }
     Ok(())
 }
@@ -194,6 +194,7 @@ impl Player {
         self.look = self.screen.look();
         self.plane = false;
         self.can_scale = true;
+        play::BLOCKS.store(self.screen.begin_video(self.window).unwrap_or(false), core::sync::atomic::Ordering::Relaxed);
         self.scaled = 0;
         self.repaint = true;
         self.wake();

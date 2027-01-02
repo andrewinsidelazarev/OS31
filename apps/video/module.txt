@@ -1,12 +1,12 @@
-name videocard
-about Видео с карты
+name video
+about Видео
 kind program
-version 0.1.0
+version 0.1.1
 theme media
 genre video-player
-title Видео (карта)
-title.en Video (card)
-title.it Video (scheda)
+title Видео
+title.en Video
+title.it Video
 tags видео, плеер, фильмы, кино, AVI, TGV, V31
 tags.en video, player, movies, AVI, TGV, V31
 tags.it video, lettore, film, AVI, TGV, V31

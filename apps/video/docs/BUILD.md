@@ -9,30 +9,48 @@
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка сборки Video.app' }
 ```
 
-Сборщик создаст `target/card-player/video.app/program.elf`. Скопируйте папку приложения на карту под именем `APPS/Video.app`. Переводы и графика уже входят в исполняемый файл.
+Сборщик создаст `target/card-player/video.app/program.elf`. Скопируйте папку приложения на карту под именем `SYSTEM31/APPS/Video.app`. Переводы и графика уже входят в исполняемый файл.
 
-В [module.txt](../module.txt) и [Cargo.toml](../Cargo.toml) задано внутреннее имя `videocard`. Служба [programs](../../../os/modules/programs/src/loader.rs) резервирует имя `video` за встроенным плеером. При копировании его исполняемого файла на карту запуск завершится с `OS_E_EXISTS`. Ключи параметров внешней версии начинаются с `videocard.`.
+В [module.txt](../module.txt) и [Cargo.toml](../Cargo.toml) задано имя `video`. По этому имени оболочка проверяет плеер в `SYSTEM31/APPS/Video.app`. Сохраняются ключи `video.volume`, `video.output` и `video.avi.half`. Папка с исходниками находится вне `os/apps`, поэтому сборщик прошивки не включает плеер в образ S31.
 
 Сборщик помещает проект рядом с [SDK](../../../os/sdk/rust/) в рабочей копии ОС. Поэтому пути в исходниках разрешаются при вызове `app.ps1`. Проект использует файлы [V31](../../../os/formats/v31/src/), [AVI](../../../os/formats/mjpeg/src/), [MP3](../../../os/formats/mp3/src/), [работы с дорожками](../../../os/formats/common/track.rs) и [элементов управления](../../../os/apps/music/src/depth.rs) из того же репозитория.
 
 ## Проверки на Windows
 
-Сценарии рассчитаны на стенд OS31 с Microsoft C++ и Rust. Выполняйте команды из корня репозитория. Для последней проверки укажите путь к `video.elf` из сборки встроенных приложений. Если каталог сборки изменён, замените путь в переменной `$system`.
+Сценарии рассчитаны на стенд OS31 с Microsoft C++ и Rust. Выполняйте команды из корня репозитория. По умолчанию тест установки берёт готовый ELF из папки `builds` для версии из `module.txt`.
 
 ```powershell
 python -B -X utf8 apps/video/tests/test_playback.py
-$system = 'E:\zx\cache\tmp\s31os\modules\video.elf'
-python -B -X utf8 apps/video/tests/test_video_install.py $system apps/video/builds/0.1.0/Video.app/program.elf
+python -B -X utf8 apps/video/tests/test_video_install.py
+python -B -X utf8 os/tests/host/run.py shell.VideoPlayerTest
 ```
 
 - [Воспроизведение](../tests/test_playback.py) собирает плеер для Windows, открывает медиатеку и ролик с пробелом в имени, проверяет паузу, полный экран и список файлов. Изображение принимает модель Tang.
-- [Установка](../tests/test_video_install.py) передаёт службе ОС оба настоящих ELF, проверяет имя программы, запрос доступа к файлам, параметры запуска и повторный запуск встроенного плеера. Стенд не исполняет машинный код RISC-V.
+- [Установка](../tests/test_video_install.py) проверяет загрузку настоящего ELF с Tang через службы ОС, разрешение на чтение, доступ к файлу на Nemo и защиту от повторного запуска. Стенд не исполняет машинный код RISC-V.
+- [Оболочка](../../../os/tests/shell/test_video_player.py) проверяет выбор программы при открытии ролика на другом диске и поведение без плеера.
 
-## Комплект 0.1.0
+## Комплект 0.1.1
 
-Сборка `9C3B90B9` для ESP32-S31, ABI 8. Размер `program.elf` составляет 245 968 байт. В ZIP один файл с путём `APPS/Video.app/program.elf`.
+Сборка `66B590BF` для ESP32-S31, ABI 8. Размер `program.elf` составляет 249 548 байт. В ZIP один файл с путём `SYSTEM31/APPS/Video.app/program.elf`.
 
 | Файл | SHA-256 |
 |---|---|
-| [program.elf](../builds/0.1.0/Video.app/program.elf) | `5e6769aeeb214bd0e13c6ca3ebc788d0258d4c390da6e661857ca3a51be2d41e` |
-| [Video-0.1.0.zip](../builds/0.1.0/Video-0.1.0.zip) | `b4ab6b9ba85f6f0ac8a5a1c0abde1967780a3afe982e8f89f4f5bbf4d90be157` |
+| [program.elf](../builds/0.1.1/Video.app/program.elf) | `2f1939834e74f0bf1577823c85198e5abca65d43bd8f30b3c3c03a0828a9f312` |
+| [Video-0.1.1.zip](../builds/0.1.1/Video-0.1.1.zip) | `16378b126674235999bfaf89a5ab1b706bfbb6a98545bcb444423adc6e584913` |
+
+## Проверка на ZX Evolution
+
+2 января 2027 года проверили OS31 0.3.4 `710BD1A0`, OS.SPG 0.16 и Tang 000C.
+Системный диск содержит CheckDisk, Music и Viewer. Открытие AVI из «Файлов» запустило
+`/tang/SYSTEM31/APPS/Video.app` версии 0.1.1. Временная запись из прежнего каталога
+данных при запуске перешла в `Video.app/data` без изменения содержимого.
+
+| Ролик с microSD Tang | Показано кадров | Время по журналу |
+|---|---:|---:|
+| V31, 428×240 | 48 из 48 | 2,006 с |
+| AVI MJPEG, 320×240 | 168 из 168 | 7,002 с |
+| TGV, 256×126 | 54 из 54 | 4,424 с |
+| AVI MJPEG с MP3, 640×360 | 120 из 120 | 5,025 с |
+
+Оба AVI декодировались аппаратно. В последнем тесте счётчик `gaps` равен нулю.
+Это короткие синтетические ролики. На длинных записях и динамичных сценах результат может отличаться.

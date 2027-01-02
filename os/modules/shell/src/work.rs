@@ -352,8 +352,8 @@ fn desktop(folder: String, again: bool) -> Option<Done> {
     *seen = Some(Seen { folder: folder.clone(), volumes, change: if programs { change() } else { None }, failed });
     (again || !(failed && told)).then_some(Done::Desktop(folder, items))
 }
-/// «Просмотр» и «Видео» оболочка открывает файлом, у «Музыки» в «Пуске» своя плитка.
-const READERS: [(&str, &str); 3] = [("viewer", "Viewer.app"), ("music", "Music.app"), ("video", "Video.app")];
+/// «Просмотр» оболочка открывает файлом, у «Музыки» в «Пуске» своя плитка.
+const READERS: [(&str, &str); 2] = [("viewer", "Viewer.app"), ("music", "Music.app")];
 
 /// Имя программы для файлов, если по этому пути лежит одна из них.
 fn reader(path: &str) -> Option<&'static str> {
@@ -447,8 +447,7 @@ fn open(path: String, direct: bool) -> Option<Done> {
         return at_disks(Job::With(app, path)).pop();
     }
     // Файл открывает «Просмотр», «Музыка» или «Видео». Что это за файл, знает служба formats — по содержимому, а не по
-    // имени; сами программы лежат приложениями в папке SYSTEM31/APPS — на диске ОС или на любом другом. Список песен внутри — обычный
-    // текст, но открывают его, чтобы слушать.
+    // имени. Список песен внутри — обычный текст, но открывают его, чтобы слушать.
     let kind = || Formats::open()?.of_file(&path).map(|about| about.kind);
     let kind = if playlist::is_list(&path) { Ok(FORMATS_SOUND) } else { kind() };
     let reader = match kind {
@@ -459,7 +458,7 @@ fn open(path: String, direct: bool) -> Option<Done> {
         Err(Error::NO_OPERATION) if packed => return Some(Done::Failed("error.method", name())),
         Ok(FORMATS_PICTURE | FORMATS_TEXT) => Some(READERS[0]),
         Ok(FORMATS_SOUND) => Some(READERS[1]),
-        Ok(FORMATS_VIDEO) => Some(READERS[2]),
+        Ok(FORMATS_VIDEO) => return Some(Done::View { path, name: "video", app: video_player(&files) }),
         _ => None,
     };
     if let Some((name, app)) = reader {
@@ -467,6 +466,19 @@ fn open(path: String, direct: bool) -> Option<Done> {
     }
     // Готовой программы для такого файла нет: спросим человека, чем его открыть.
     Some(Done::With(path))
+}
+/// Плеер на карте лежит в SYSTEM31/APPS. При смене карты заново проверяем
+/// имя программы. Разрешение на чтение файлов спрашиваем при обычном запуске.
+fn video_player(files: &Files) -> Option<String> {
+    let programs = Service::open("programs").ok()?;
+    files.system_folders("APPS").into_iter().filter(|folder| !folder.starts_with("/sys/")).find_map(|folder| {
+        let path = format!("{folder}/Video.app");
+        if !files.info(&format!("{path}/program.elf")).is_ok_and(|info| !info.folder) {
+            return None;
+        }
+        let info = about(&programs, PROGRAMS_ABOUT, &path).ok()?;
+        (word(&info.name) == "video").then_some(path)
+    })
 }
 /// Где лежит программа самой ОС: папка `SYSTEM31/APPS` есть на её диске и может быть на любом другом.
 fn own(files: &Files, app: &str) -> Option<String> {

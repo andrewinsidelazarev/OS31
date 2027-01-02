@@ -167,6 +167,42 @@ class ProgramsTest(FilesTest):
 
 
 class LaunchTest(ProgramsTest):
+    def test_move_data_on_start(self):
+        path = "/evo/SYSTEM31/APPS/Hello.app"
+        old = "/evo/SYSTEM31/APPS/data/Hello"
+        tree = {"Hello.app": {"program.elf": File(program_file(rights=("files",)))},
+                "data": {"Hello": {"deep": {"save": File(b"old")}}, "Other": {"keep": File(b"mine")}}}
+        self.insert(images.make("fat32", {"SYSTEM31": {"APPS": tree}}))
+        about = self.shell.look(path)
+        self.denied("ASKS", "", path)
+        self.assertEqual(self.app.get(old + "/deep/save"), b"old")
+        self.shell.allow(path, about["mark"])
+        first = self.shell.start(path)
+        self.assertEqual(self.last().data, path + "/data")
+        self.assertEqual(self.last().get("/data/deep/save"), b"old")
+        self.refuse("NOT_FOUND", self.app.stat, old)
+        self.assertEqual(self.app.get("/evo/SYSTEM31/APPS/data/Other/keep"), b"mine")
+        self.shell.kill(first)
+        self.app.put(path + "/program.elf", program_file(version="1.2.4"))
+        self.app.rename(path, "/evo/SYSTEM31/APPS/Moved.app")
+        self.shell.start("/evo/SYSTEM31/APPS/Moved.app")
+        self.assertEqual(self.last().get("/data/deep/save"), b"old")
+
+    def test_new_data_takes_priority(self):
+        self.insert(images.make("exfat", {"Hello.app": {"program.elf": File(program_file()), "data": {"save": File(b"new")}},
+                                          "data": {"Hello": {"save": File(b"old")}}}))
+        self.shell.start("/evo/Hello.app")
+        self.assertEqual(self.last().get("/data/save"), b"new")
+        self.assertEqual(self.app.get("/evo/data/Hello/save"), b"old")
+
+    def test_data_link_stays_in_place(self):
+        self.insert(images.make("fat32", {"Hello.app": {"program.elf": File(program_file())}, "data": {},
+                                         "saved": {"data": {"Hello": {"save": File(b"linked")}}}}))
+        self.app.link("/evo/data/Hello", "/evo/saved/data/Hello")
+        self.shell.start("/evo/Hello.app")
+        self.assertEqual(self.last().get("/data/save"), b"linked")
+        self.assertEqual(self.app.real("/evo/data/Hello", F["ITSELF"]), "/evo/saved/data/Hello")
+
     def test_simultaneous_video(self) -> None:
         self.insert(images.make("fat32", {"Video.app": {"program.elf": File(program_file("video"))}}))
         ready = threading.Barrier(2)
@@ -208,12 +244,13 @@ class LaunchTest(ProgramsTest):
         number = self.shell.start("/evo/GAMES/Hello.app", "привет 1 2".encode())
         app = self.last()
         self.assertEqual((app.number, app.name, app.arguments, app.rights, app.image()), (number, "hello", "привет 1 2", "", program_file()))
-        self.assertEqual((app.bundle, app.copy, app.data), ("/evo/GAMES/Hello.app", "", "/evo/GAMES/data/Hello"))
+        self.assertEqual((app.bundle, app.copy, app.data), ("/evo/GAMES/Hello.app", "", "/evo/GAMES/Hello.app/data"))
         self.assertEqual(self.shell.running(), [dict(number=number, version=0x10203, cached=0, name="hello", app="/evo/GAMES/Hello.app")])
-        # Своё ему открыто, чужое — нет, а записи лежат рядом с ним
+        # Своё ему открыто, чужое — нет, записи остаются внутри пакета.
         self.assertEqual(app.get("/app/res/a.txt"), b"aaa")
         app.put("/data/level", b"5")
-        self.assertEqual(self.app.get("/evo/GAMES/data/Hello/level"), b"5")
+        self.assertEqual(self.app.get("/evo/GAMES/Hello.app/data/level"), b"5")
+        self.refuse("NOT_FOUND", self.app.stat, "/evo/GAMES/data")
         self.refuse("DENIED", app.get, "/evo/secret")
         with self.assertRaises(OsError) as caught:
             self.shell.wait(number, timeout=30)
@@ -239,7 +276,7 @@ class LaunchTest(ProgramsTest):
         for path, bundle in (("/evo/Hello.app", "/evo/Hello.app"), ("/evo//./Hello.app/", "/evo/Hello.app"), ("/evo/HELLO.APP", "/evo/HELLO.APP"), ("/evo/GAMES/Ярлык", "/evo/Hello.app"), ("/evo/dir/Ярлык", "/evo/Hello.app")):
             self.shell.start(path)
             self.assertEqual(self.last().bundle, bundle)
-            self.assertEqual(self.last().data.lower(), "/evo/data/hello")
+            self.assertEqual(self.last().data.lower(), "/evo/hello.app/data")
         for path in ("/evo/folder", "/evo/Empty.app", "/evo/Odd.app", "/evo/file.app", "/evo/.app", "/evo/bare.elf", "/evo", "/"):
             for step in (self.shell.start, self.shell.look):
                 self.refuse("BAD_MODULE", step, path)
@@ -952,7 +989,7 @@ class CacheTest(ProgramsTest):
         self.assertEqual(self.app.real(f"{CACHE}/{name}/app/res/link", F["ITSELF"]), "deep/a.txt")
         number = self.shell.start("/evo/GAME.APP")                                      # тот же путь другими буквами
         app = self.last()
-        self.assertEqual((app.copy, self.shell.running()[0]["cached"], app.data), (f"{CACHE}/{name}/app", 1, "/evo/data/GAME"))
+        self.assertEqual((app.copy, self.shell.running()[0]["cached"], app.data), (f"{CACHE}/{name}/app", 1, "/evo/GAME.APP/data"))
         reads = self.evo.counts()["reads"]
         self.assertEqual((app.get("/app/res/link"), len(app.get("/app/res/map")), app.image()), (b"aaa", 150_000, self.elf))
         self.assertEqual(self.evo.counts()["reads"], reads)                             # медленный диск не тронут
@@ -960,6 +997,36 @@ class CacheTest(ProgramsTest):
         self.app.remove(f"{CACHE}/{name}/app/res/map")
         self.assertEqual(len(app.get("/app/res/map")), 150_000)
         self.shell.kill(number)
+
+    def test_data_folder_stays_on_card(self) -> None:
+        """Изменение данных пользователя не влияет на копию. Вложенная res/data остаётся ресурсом."""
+        self.usb()
+        self.app.folder("/evo/Game.app/DaTa")
+        self.app.put("/evo/Game.app/DaTa/save", b"first")
+        self.app.folder("/evo/Game.app/res/data")
+        self.app.put("/evo/Game.app/res/data/map", b"level")
+        self.later()
+        self.play()
+        name, = self.copied()
+        copy = f"{CACHE}/{name}/app"
+        self.assertNotIn("data", {entry.lower() for entry in self.app.list(copy)})
+        self.assertEqual(self.app.get(f"{copy}/res/data/map"), b"level")
+        number = self.shell.start("/evo/Game.app")
+        app = self.last()
+        self.assertEqual((app.copy, app.get("/data/save")), (copy, b"first"))
+        app.put("/data/save", b"second")
+        self.shell.kill(number)
+        self.assertEqual(self.app.get("/evo/Game.app/data/save"), b"second")
+        self.assertEqual(self.play().copy, copy)
+
+    def test_data_file_is_resource(self) -> None:
+        self.usb()
+        self.app.put("/evo/Game.app/data", b"resource")
+        self.later()
+        self.play()
+        name, = self.copied()
+        self.assertEqual(self.app.get(f"{CACHE}/{name}/app/data"), b"resource")
+        self.assertEqual(self.play().data, "/evo/data/Game")
 
     def test_not_needed(self) -> None:
         """Нет быстрого диска, диск не медленный, приложение маленькое, время файлов неизвестно — копии нет."""

@@ -18,6 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OS_ROOT = HERE.parents[1]
+CARD_APPS = OS_ROOT.parent / "apps"
 sys.path[:0] = [str(HERE)]
 from msvc import find_vcvars, short                                                     # noqa: E402
 
@@ -162,8 +163,17 @@ def build_rust(folder: Path) -> Path:
     """Модуль на Rust и библиотека os — для Windows. Cargo пишет рядом с исходниками, поэтому собирается копия."""
     import rust_abi
     name = folder.name
-    place = folder.resolve().relative_to(OS_ROOT) if OS_ROOT in folder.resolve().parents else Path("modules") / name
-    wanted = {place / f.relative_to(folder): f.read_bytes() for f in sorted(folder.rglob("*")) if f.is_file()}
+    root = folder.resolve()
+    if root.parent == CARD_APPS:
+        # Как при сборке app.ps1, приложение с карты видит ../../sdk в рабочей копии ОС.
+        # Готовые пакеты, тесты и кэш Cargo в сборку модуля не входят.
+        place = Path("apps") / name
+        skip = {"app", "builds", "docs", "target", "tests", ".git"}
+        wanted = {place / p: (root / p).read_bytes() for p in sorted(f.relative_to(root) for f in root.rglob("*") if f.is_file())
+                  if not skip.intersection(p.parts[:-1]) and p.name != "Cargo.lock"}
+    else:
+        place = root.relative_to(OS_ROOT) if OS_ROOT in root.parents else Path("modules") / name
+        wanted = {place / f.relative_to(folder): f.read_bytes() for f in sorted(folder.rglob("*")) if f.is_file()}
     # Распаковщик у модулей форматов свой, но нужен он не только им: служба programs читает им архивы.
     packed = [OS_ROOT / "formats/common"] if any(b"formats/common/" in data for path, data in wanted.items() if path.suffix == ".rs") else []
     # У AVI, TGV и V31 тот же декодер MP3, что у модуля песен.

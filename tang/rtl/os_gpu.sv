@@ -171,7 +171,7 @@ module os_gpu (
 );
     localparam logic [7:0] OP_NOP = 8'h00, OP_TARGET = 8'h01, OP_SOURCE = 8'h02, OP_SURFACE = 8'h03,
                            OP_CLIP = 8'h04, OP_FONT = 8'h05,
-                           OP_FILL = 8'h10, OP_COPY = 8'h11, OP_UPLOAD = 8'h12,
+                           OP_FILL = 8'h10, OP_COPY = 8'h11, OP_UPLOAD = 8'h12, OP_BLOCK = 8'h13,
                            OP_FLIP = 8'h20, OP_MARK = 8'h21, OP_PLANE = 8'h22,
                            OP_PAINT = 8'h30, OP_OPACITY = 8'h31, OP_BLEND = 8'h32,
                            OP_GRAD = 8'h33, OP_PGRAD = 8'h34,
@@ -224,7 +224,7 @@ module os_gpu (
             OP_PLANE:                              args_of = w[8] ? 4'd4 : 4'd0;
             OP_SURFACE, OP_FILL, OP_COPY, OP_MASK,
             OP_IMAGE:                              args_of = 4'd3;
-            OP_CLIP, OP_FONT, OP_UPLOAD, OP_TEXT:  args_of = 4'd2;
+            OP_CLIP, OP_FONT, OP_UPLOAD, OP_BLOCK, OP_TEXT:  args_of = 4'd2;
             OP_MARK, OP_PAINT, OP_TILE:            args_of = 4'd1;
             OP_RECT:                               args_of = 4'd4;
             OP_SHAPE:                              args_of = 4'd14;
@@ -672,6 +672,17 @@ module os_gpu (
     wire [3:0]  f_wmask;
     wire        own_f = pst == P_FAST || pst == P_FASTW;
 
+    wire coded = op == OP_BLOCK;
+    wire code_pop, decoded_valid;
+    wire [31:0] decoded_word;
+    os_unpack4 unpack4 (
+        .clk(clk), .rst_n(rst_n), .abort(abort),
+        .start(pst == P_FAST && coded),
+        .columns(a3[9:2]), .groups(a3[27:18]),
+        .in_valid(own_f && coded && q_valid), .in_word(q_data), .in_take(code_pop),
+        .out_valid(decoded_valid), .out_word(decoded_word), .out_take(f_qpop)
+    );
+
     os_fast fast (
         .clk(clk), .rst_n(rst_n), .abort(abort),
         .start(pst == P_FAST), .busy(f_busy),
@@ -679,7 +690,7 @@ module os_gpu (
         .i_rows(o_rows), .i_fill(f_fill),
         .i_srow(o_srow), .i_sstride(s_stride), .i_sxb(o_sx), .i_up(f_upw),
         .i_rw(o_rw), .i_h(f_h), .i_r0(o_r0), .i_uoff(o_uoff),
-        .q_valid(q_valid && own_f), .q_data(q_data), .q_pop(f_qpop),
+        .q_valid(own_f && (coded ? decoded_valid : q_valid)), .q_data(coded ? decoded_word : q_data), .q_pop(f_qpop),
         .m_req(f_req), .m_we(f_we), .m_addr(f_addr), .m_len(f_len),
         .m_ack(m_ack && own_f), .m_wr_take(m_wr_take && own_f),
         .m_wdata(f_wdata), .m_wmask(f_wmask),
@@ -849,7 +860,7 @@ module os_gpu (
     // краску, режим, назначение или параметры фигуры, которыми os_draw и блоки покрытия ещё рисуют
     // (и её аргументы — тоже: у SHAPE они идут прямо в os_sdf).
     wire        op_go = q_valid && (!d_busy || q_data[31:24] == OP_TILE);
-    assign q_pop = own_f ? f_qpop :
+    assign q_pop = own_f ? (coded ? code_pop : f_qpop) :
                    (pst == P_OP && op_go) ||
                    q_valid && (pst == P_ARG || (pst == T_IDX && !t_i[0])) || p_we || g_twe;
     // после TILE разбор ждёт команду, а os_draw ещё может рисовать плитку
@@ -966,7 +977,7 @@ module os_gpu (
             P_OP: if (op_go) begin
                 w0    <= q_data;
                 // UPLOAD: аргументы — в a2, a3 (как у FILL и COPY)
-                if (q_data[31:24] == OP_UPLOAD) begin nargs <= 4'd3; ai <= 4'd1; end
+                if (q_data[31:24] == OP_UPLOAD || q_data[31:24] == OP_BLOCK) begin nargs <= 4'd3; ai <= 4'd1; end
                 else begin nargs <= args_of(q_data); ai <= '0; end
                 if (args_of(q_data) == 4'd0) pst <= P_EXEC; else pst <= P_ARG;
             end
@@ -1046,7 +1057,7 @@ module os_gpu (
                     end
                 end
                 // a2 = {y, x} назначения, a3 = {h, w}; у COPY a1 = {sy, sx}, у FILL a1 = точка
-                OP_FILL, OP_COPY, OP_UPLOAD: begin : rawop
+                OP_FILL, OP_COPY, OP_UPLOAD, OP_BLOCK: begin : rawop
                     logic [2:0]  l;
                     logic        bad;
                     l   = lbits(t_fmt);
@@ -1054,6 +1065,8 @@ module os_gpu (
                           !aligned(a2[15:0], l) || !aligned(a3[15:0], l);
                     if (op == OP_COPY)
                         bad = bad || lbits(s_fmt) != l || !aligned(a1[15:0], l);
+                    if (op == OP_BLOCK)
+                        bad = bad || t_fmt != 3'd0 || a3[11:0] > 12'd640 || a3[1:0] != 0 || a3[17:16] != 0;
                     if (op == OP_UPLOAD)
                         bad = bad || ({5'd0, a3[11:0]} << l) > 17'd65280;   // строка ≤ 8160 байт
                     lb    <= l;

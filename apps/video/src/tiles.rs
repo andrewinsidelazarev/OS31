@@ -49,6 +49,31 @@ pub fn unpack(data: &mut [u8], used: usize, width: usize, height: usize) -> bool
     at == data.len()
 }
 
+// Перекрытую плоскость рисует обычная поверхность.
+pub fn expand4(input: &[u8], image: &mut [u8], stride: usize) {
+    fn lanes(c: u32) -> u32 {
+        ((c & 0xf800) << 7) | ((c & 0x7e0) << 4) | (c & 31)
+    }
+    fn round(v: u32) -> u16 {
+        (((v >> 10) & 0xf800) | ((v >> 7) & 0x7e0) | ((v >> 3) & 31)) as u16
+    }
+    let columns = stride / 8;
+    for (n, src) in input.chunks_exact(8).enumerate() {
+        let a = u16::from_le_bytes([src[0],src[1]]);
+        let b = u16::from_le_bytes([src[2],src[3]]);
+        let (x,y) = (lanes(a.into()),lanes(b.into()));
+        let t = (x+y)*3 + (4<<18) + (4<<9) + 4;
+        let p = [a, round(t+2*x), round(t+2*y), b];
+        for (dy, &byte) in src[4..].iter().enumerate() {
+            let start = (4*(n/columns)+dy)*stride + (n%columns)*8;
+            for k in 0..4 {
+                let i = start+2*k;
+                image[i..i+2].copy_from_slice(&p[((byte>>(k*2))&3) as usize].to_le_bytes());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

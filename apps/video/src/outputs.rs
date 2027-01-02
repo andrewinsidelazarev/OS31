@@ -27,7 +27,7 @@ impl Outputs {
         let changes = Port::new()?;
         let _ = sound.watch(&changes);
         let devices = sound.outputs().unwrap_or_default();
-        let name = settings.get("videocard.output").unwrap_or_default();
+        let name = settings.get("video.output").unwrap_or_default();
         let list = Self { sound, changes, choices: Port::new()?, menu: None, devices, name };
         play::output(list.number(), false);
         Ok(list)
@@ -101,7 +101,7 @@ impl Player {
                 play::output(number, true);
                 if self.outputs.name != dev.name {
                     self.outputs.name = dev.name.clone();
-                    let _ = settings.set("videocard.output", &dev.name);
+                    let _ = settings.set("video.output", &dev.name);
                 }
             }
             None => {}

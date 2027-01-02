@@ -1,4 +1,4 @@
-title Video (scheda)
+title Video
 playlist Elenco di riproduzione
 folder Cartella attuale
 library Raccolta video

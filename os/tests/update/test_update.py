@@ -526,6 +526,18 @@ class FileTest(UpdateTest):
         self.assertEqual(on_disk, wanted | kept)
         self.assertIn("/sys", self.files.flushed)
 
+    def test_video_moves_to_card(self) -> None:
+        """После обновления имя video свободно для плеера с карты. Его файлы остаются на месте."""
+        old = "/sys/SYSTEM31/APPS/Video.app"
+        card = {"/tang/SYSTEM31/APPS/Video.app/program.elf": b"card", "/tang/SYSTEM31/APPS/Video.app/data/list.txt": b"mine"}
+        viewer = "SYSTEM31/APPS/Viewer.app/program.elf"
+        release = make_release(system=system_part({viewer: b"new"}))
+        self.files.files.update(card | {f"{old}/program.elf": b"built-in", "/evo/os.bin": release})
+        self.call("INSTALL", data=b"/evo/os.bin")
+        self.wait_restart()
+        self.assertEqual(self.files.files, card | {f"/sys/{viewer}": b"new", "/evo/os.bin": release})
+        self.assertNotIn(old, self.files.emptied)
+
     def test_no_room_on_the_os_disk(self) -> None:
         """Мало места на диске ОС: известно заранее — отказ сразу, flash не тронута; кончилось посреди дела — ни файлов, ни пустых папок."""
         before = {"/sys/SYSTEM31/APPS/Old.app/program.elf": b"old"}

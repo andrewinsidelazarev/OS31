@@ -2,11 +2,19 @@
 import time
 import unittest
 
-from test_shell import Desk
+from test_shell import Desk, app
 from disks import RealDisks
 from fakes import Audio
 import host
 import movies
+
+
+CARD_VIDEO = "/tang/SYSTEM31/APPS/Video.app"
+
+
+def player_card():
+    video = app(theme="media", name="video", papers="title Видео\ntitle.en Video\ngenre video-player")
+    return {"SYSTEM31": {"APPS": {"Video.app": video}}}
 
 
 class VideoAudio(Audio):
@@ -26,18 +34,25 @@ class VideoAudio(Audio):
 
 
 class VideoPlayerTest(unittest.TestCase):
-    def start(self, tree, formats=("jpeg", "mjpeg", "tgv", "v31"), more=()):
+    def setUp(self):
+        host.forget()
+
+    def desktop(self, tree, formats=("v31",), more=(), **disks):
         self.audio = VideoAudio()
-        self.d = Desk(disks={"evo": tree}, real=RealDisks, pictures=formats,
+        self.d = Desk(disks={"evo": tree, **disks}, real=RealDisks, pictures=formats,
                       extra=("library",), more=(self.audio, *more))
         self.addCleanup(self.d.stop)
         self.d.see("Карта Evo")
-        self.player = host.Module("video", folder=host.OS_ROOT / "apps/video")
-        self.addCleanup(self.stop)
         self.app = host.Client("program", host.PROGRAM, "programs files")
         self.addCleanup(self.app.stop)
         self.shell = self.app.open("shell")
-        self.d.see("Откройте ролик")
+        return self.d
+
+    def start(self, tree, formats=("jpeg", "mjpeg", "tgv", "v31"), more=()):
+        self.desktop(tree, formats, more, tang=player_card())
+        self.player = host.Module("video", folder=host.CARD_APPS / "video", place=(CARD_VIDEO, "", "/tang/SYSTEM31/APPS/Video.app/data"))
+        self.addCleanup(self.stop)
+        self.d.see("Нажмите Enter")
         return self.d
 
     def stop(self):
@@ -47,11 +62,93 @@ class VideoPlayerTest(unittest.TestCase):
     def show(self, path):
         self.app.call(self.shell, host.ABI["SHELL_OPEN"], data=f"/evo/{path}".encode())
 
+    def playing(self, *shown, hidden=()):
+        # У всех тестовых роликов длительность меньше минуты. Пока ролик идёт,
+        # виден таймер с длительностью, но нет подписи состояния.
+        self.d.see(" / 0:", *shown, hidden=("Пауза", "Продолжить", "Сначала", *hidden))
+
     def wait(self, ready, limit=8):
         end = time.monotonic() + limit
         while not ready():
             self.assertLess(time.monotonic(), end, (self.d.tang.lines(), host.journal()))
             time.sleep(0.01)
+
+    def test_open_from_card(self):
+        # Оболочка сама выберет плеер по формату ролика и передаст путь целиком.
+        d = self.desktop(player_card() | {"A sample.v31": movies.stream(audio=False)})
+        d.programs.asks = "files"
+        self.show("A sample.v31")
+        d.see("читать файлы", "Запустить")
+        self.assertEqual(d.programs.started, [])
+        d.click("Запустить")
+        self.wait(lambda: d.programs.started == ["/evo/SYSTEM31/APPS/Video.app\0/evo/A sample.v31"])
+        self.assertEqual(len(d.programs.allowed), 1)
+
+    def test_player_on_tang_movie_on_evo(self):
+        d = self.desktop({"clip.v31": movies.stream(audio=False)}, tang=player_card())
+        self.show("clip.v31")
+        self.wait(lambda: d.programs.started == [CARD_VIDEO + "\0/evo/clip.v31"])
+
+    def test_player_from_start(self):
+        d = self.desktop({}, tang=player_card())
+        d.keyboard.press("win")
+        d.click("Видео")
+        self.wait(lambda: d.programs.started == [CARD_VIDEO])
+
+    def test_root_apps_not_a_system_player(self):
+        # Даже правильный плеер вне SYSTEM31 не запускается автоматически.
+        d = self.desktop({"APPS": {"Другая.app": app()}, "clip.v31": movies.stream(audio=False)},
+                         tang={"apps": player_card()["SYSTEM31"]["APPS"]})
+        self.show("clip.v31")
+        d.see("Открыть с помощью", "Другая")
+        self.assertEqual(d.programs.started, [])
+
+    def test_no_player_on_card(self):
+        d = self.desktop({"APPS": {"Другая.app": app()}, "clip.v31": movies.stream(audio=False)})
+        self.show("clip.v31")
+        d.see("Открыть с помощью", "Другая")
+        self.assertEqual(d.programs.started, [])
+
+    def test_wrong_program_in_video_folder(self):
+        # Одно только имя папки не даёт разрешения на автоматический запуск.
+        d = self.desktop({"APPS": {"Другая.app": app()}, "clip.v31": movies.stream(audio=False)},
+                         tang={"SYSTEM31": {"APPS": {"Video.app": app(name="other")}}})
+        self.show("clip.v31")
+        d.see("Открыть с помощью", "Другая")
+        self.assertEqual(d.programs.started, [])
+
+    def test_name_taken_without_running_player(self):
+        # EXISTS без номера процесса нельзя принять за уже открытое окно.
+        d = self.desktop({"clip.v31": movies.stream(audio=False)}, tang=player_card())
+        d.programs.status = host.ABI["OS_E_EXISTS"]
+        self.show("clip.v31")
+        d.see("именем, которое занято самой", "Video.app")
+        self.assertEqual(d.programs.started, [])
+
+    def test_player_still_starting(self):
+        # Процесс создан, но ещё не успел сообщить оболочке, что принимает файлы.
+        d = self.desktop({"clip.v31": movies.stream(audio=False)}, tang=player_card())
+        player = host.Client("video").placed(CARD_VIDEO)
+        self.addCleanup(player.stop)
+        d.programs.status = host.ABI["OS_E_EXISTS"]
+        d.programs.why = (host.host().host_program_id(player.pointer), b"")
+        attempts = []
+
+        def watch(request, data):
+            if request.code == host.ABI["PROGRAMS_START"]:
+                attempts.append(data)
+            return d.programs.answer(request, data)
+
+        d.programs.handle = watch
+        self.show("clip.v31")
+        self.wait(lambda: attempts)
+        shell, port = player.open("shell"), player.port()
+        player.call(shell, host.ABI["SHELL_FILES"], give=port)
+        event = player.receive(port, timeout=3000)
+        self.assertIsNotNone(event)
+        self.assertEqual(event[0].code, host.ABI["SHELL_EV_FILE"])
+        self.assertEqual(player.call(shell, host.ABI["SHELL_TAKE"], room=256)[1], b"/evo/clip.v31")
+        self.assertEqual(attempts, [(CARD_VIDEO + "\0/evo/clip.v31").encode()])
 
     def test_mjpeg_uses_s31(self):
         clip = movies.avi(2)
@@ -63,10 +160,11 @@ class VideoPlayerTest(unittest.TestCase):
         driver = host.Service("jpegdma", "jpeg.hw", decode)
         d = self.start({"clip.avi": clip}, formats=("mjpeg",), more=(driver,))
         self.show("clip.avi")
-        d.see("0:02", "Пауза")
+        self.playing("clip.avi", "0:02")
         d.see("Сначала", "Текущая папка", timeout=15)
         self.assertGreaterEqual(len(requests), 2)
-        self.assertEqual(set(requests), {(host.ABI["JPEG_HW_DECODE"], b"\xff\xd8", 640 * 480 * 2)})
+        self.assertEqual(requests[0], (host.ABI["JPEG_HW_DECODE"], b"\xff\xd8", 640 * 480 * 2))
+        self.assertEqual(set(requests[1:]), {(host.ABI["JPEG_HW_DECODE"], b"\xff\xd8", 640 * 360 * 2)})
         self.assertNotIn("jpeg", d.runner.started)
         self.assertTrue(any(src == (640, 360) and dst == (800, 450) for _, src, _, dst in d.tang.movies), d.tang.failure)
         self.assertIsNone(d.tang.video)
@@ -84,7 +182,7 @@ class VideoPlayerTest(unittest.TestCase):
         driver = host.Service("jpegdma", "jpeg.hw", decode)
         d = self.start({"clip.avi": clip}, formats=("mjpeg",), more=(driver,))
         self.show("clip.avi")
-        d.see("0:02", "Пауза")
+        self.playing("clip.avi", "0:02")
         d.see("Сначала", "Текущая папка", timeout=15)
         self.assertGreaterEqual(modes.count(3), 3)
         self.assertEqual(set(modes), {3})  # под списком выводим тот же кадр без повторного JPEG
@@ -108,14 +206,14 @@ class VideoPlayerTest(unittest.TestCase):
         d = self.start({"clip.avi": clip}, formats=("mjpeg",), more=(driver,))
         self.player.room(limit)
         self.show("clip.avi")
-        d.see("0:18", "Пауза")
+        self.playing("clip.avi", "0:18")
         self.wait(lambda: len(sizes) >= 12)
         d.keyboard.press(" ")
-        d.see("Продолжить")
+        d.see("Пауза")
         d.keyboard.press("home")
         d.see("0:00 / 0:18")
         d.hand.click(704, 589)
-        d.see("0:10 / 0:18", "Продолжить")
+        d.see("0:10 / 0:18", "Пауза")
         before = len(sizes)
         d.keyboard.press(" ")
         self.wait(lambda: len(sizes) >= before + 12)
@@ -150,7 +248,7 @@ class VideoPlayerTest(unittest.TestCase):
         d = self.start({"clip.v31": movies.stream(still=True, wide=True)}, formats=("v31",))
         self.audio.speed = 0.02
         self.show("clip.v31")
-        d.see("0:02", "Пауза")
+        self.playing("clip.v31", "0:02")
         self.wait(lambda: self.audio.before_start)
         d.hand.click(770, 589)
         d.see("Выход звука", "Без звука", "ЦАП VDAC4")
@@ -159,7 +257,7 @@ class VideoPlayerTest(unittest.TestCase):
         d.see("Волна BT-07 · Bluetooth")
         d.click("Без звука")
         self.wait(lambda: self.audio.level == 0)
-        d.see("Пауза", hidden=["Выход звука"])
+        self.playing("clip.v31", hidden=["Выход звука"])
         d.keyboard.press("o")
         d.see("Выход звука", "Без звука", "ЦАП VDAC4")
         d.click("Волна BT-07")
@@ -185,38 +283,38 @@ class VideoPlayerTest(unittest.TestCase):
         d = self.start({"clip.avi": movies.avi(12, "160x120")})
         self.audio.speed = 0.1
         self.show("clip.avi")
-        d.see("0:12", "Пауза", hidden=["-10", "+10"])
+        self.playing("clip.avi", "0:12", hidden=["-10", "+10"])
         d.keyboard.press(" ")
-        d.see("Продолжить")
+        d.see("Пауза")
         d.keyboard.press("home")
         d.see("0:00 / 0:12")
         # Центры кнопок справа и слева от Play. В обоих режимах остаёмся на паузе.
         for y in (589, 686):
             if y == 686:
                 d.keyboard.press("f11")
-                d.see("Esc", "Продолжить")
+                d.see("Esc", "Пауза")
             d.hand.click(704, y)
-            d.see("0:10 / 0:12", "Продолжить")
+            d.see("0:10 / 0:12", "Пауза")
             d.hand.click(576, y)
-            d.see("0:00 / 0:12", "Продолжить")
+            d.see("0:00 / 0:12", "Пауза")
 
     def test_window_full_pause_and_seek(self):
         d = self.start({"clip.avi": movies.avi(4), "color.tgv": movies.tgv(64, lines=64)})
         self.show("clip.avi")
-        d.see("clip.avi", "0:04", "F11", "Пауза")
+        self.playing("clip.avi", "0:04", "F11")
         self.wait(lambda: self.audio.heard() and len(self.audio.heard()[-1][1]) > 20000)
         self.assertIn("jpeg", d.runner.started)
         self.assertEqual(self.audio.opened[0][:2], (44100, host.ABI["AUDIO_F32"]))
         d.keyboard.press(" ")
-        d.see("Продолжить")
+        d.see("Пауза")
         self.wait(lambda: self.audio.streams[1]["paused"])
         heard = self.audio.heard()
         d.keyboard.press("f11")
-        d.see("Esc", "Продолжить", hidden=["F11"])
+        d.see("Esc", "Пауза", hidden=["F11"])
         d.hand.click(800, 640)
         d.see("0:02 / 0:04")
         d.keyboard.press("esc")
-        d.see("F11", "Продолжить")
+        d.see("F11", "Пауза")
         self.assertEqual(self.audio.heard(), heard)
         d.keyboard.press("right")
         d.see("0:03 / 0:04")
@@ -228,9 +326,9 @@ class VideoPlayerTest(unittest.TestCase):
         self.wait(lambda: self.audio.level == 0)
         d.keyboard.press("m")
         d.keyboard.press(" ")
-        d.see("Пауза")
+        self.playing("clip.avi", "F11")
         self.show("color.tgv")
-        d.see("color.tgv", "0:05")
+        self.playing("color.tgv", "0:05")
         self.wait(lambda: self.audio.opened[-1][0] == 32000)
         d.hand.click(550, 310)
         d.hand.click(550, 310)
@@ -252,21 +350,21 @@ class VideoPlayerTest(unittest.TestCase):
         d.see("Сначала", hidden=["Библиотека видео"])
         self.assertFalse(self.audio.opened)
         d.keyboard.press(" ")
-        d.see("Пауза", hidden=["Сначала"])
+        self.playing("short.tgv", "Нет звука")
         d.see("Сначала", "Текущая папка")
 
     def test_enter_opens_paused_playlist(self):
         d = self.start({"First.v31": movies.stream(), "Second.tgv": movies.tgv(80, audio=False)})
         self.audio.speed = 0.1
         self.show("First.v31")
-        d.see("First.v31", "Пауза")
+        self.playing("First.v31")
         for key in ("INPUT_KEY_ENTER", "INPUT_KEY_PAD_ENTER"):
             for down in (host.ABI["INPUT_PRESSED"], 0):
                 d.keyboard.tell(host.ABI["INPUT_EV_KEY"], 1, host.ABI[key] | down, 0, 0)
-            d.see("Продолжить", "Текущая папка", "Библиотека видео", "Second.tgv", "1 / 2")
+            d.see("Пауза", "Текущая папка", "Библиотека видео", "Second.tgv", "1 / 2")
             self.wait(lambda: any(s.get("paused") for s in self.audio.streams.values()))
             d.keyboard.press("esc")
-            d.see("Пауза", hidden=["Текущая папка"])
+            self.playing("First.v31", hidden=["Текущая папка"])
             if key == "INPUT_KEY_ENTER":
                 d.keyboard.press("f11")
                 d.see("Esc")
@@ -275,13 +373,13 @@ class VideoPlayerTest(unittest.TestCase):
         d = self.start({"First.tgv": movies.tgv(80, audio=False), "Second.v31": movies.stream()})
         self.audio.speed = 0.1
         self.show("First.tgv")
-        d.see("First.tgv", "Пауза")
+        self.playing("First.tgv")
         # Повторный запуск приложения без параметров оставляет ролик на месте.
-        self.app.call(self.shell, host.ABI["SHELL_OPEN"], data=b"/sys/SYSTEM31/APPS/Video.app")
+        self.app.call(self.shell, host.ABI["SHELL_OPEN"], data=CARD_VIDEO.encode())
         self.show("Second.v31")
-        self.app.call(self.shell, host.ABI["SHELL_OPEN"], data=b"/sys/SYSTEM31/APPS/Video.app")
-        d.see("Second.v31", "Пауза", hidden=["First.tgv"])
-        self.assertNotIn("/sys/SYSTEM31/APPS/Video.app", d.programs.started)
+        self.app.call(self.shell, host.ABI["SHELL_OPEN"], data=CARD_VIDEO.encode())
+        self.playing("Second.v31", hidden=["First.tgv"])
+        self.assertEqual(d.programs.started, [])
 
     def test_next_movie_and_library(self):
         tree = {"Films": {"A.avi": movies.avi(1, "160x120"), "B.tgv": movies.tgv(18, audio=False),
@@ -293,7 +391,7 @@ class VideoPlayerTest(unittest.TestCase):
         d.keyboard.press("down")
         d.see("2 / 2")
         d.keyboard.press("\r")
-        d.see("B.tgv", "Нет звука", "Пауза", hidden=["Текущая папка"])
+        self.playing("B.tgv", "Нет звука", hidden=["Текущая папка"])
         d.keyboard.press("f11")
         d.see("Esc", "Текущая папка", "2 / 2")
         d.keyboard.press("\t")
@@ -303,19 +401,19 @@ class VideoPlayerTest(unittest.TestCase):
         # У стенда полноэкранный рисунок на медленном ПК может занять дольше короткого ролика.
         self.audio.speed = 0.1
         d.keyboard.press("\r")
-        d.see("C.v31", "Пауза", "Esc", hidden=["Текущая папка"])
+        self.playing("C.v31", "Esc", hidden=["Текущая папка"])
         self.wait(lambda: self.audio.opened[-1][0] == 48000)
         d.keyboard.press("\r")
-        d.see("Продолжить", "Текущая папка", "1 / 1", hidden=["A.avi"])
+        d.see("Пауза", "Текущая папка", "1 / 1", hidden=["A.avi"])
         d.keyboard.press("esc")
-        d.see("Пауза", "Esc", hidden=["Список воспроизведения"])
+        self.playing("C.v31", "Esc", hidden=["Список воспроизведения"])
 
     def check_scale(self, name, clip, src, window, full, more=()):
         extension = name.split(".")[-1]
         d = self.start({name: clip}, formats=("mjpeg" if extension == "avi" else extension,), more=more)
         self.audio.speed = 0.15
         self.show(name)
-        d.see(name, "Пауза")
+        self.playing(name)
         self.wait(lambda: any(s == src and dst == window for _, s, _, dst in d.tang.movies))
         d.keyboard.press("f11")
         d.see("Esc")
@@ -344,7 +442,7 @@ class VideoPlayerTest(unittest.TestCase):
     def test_v31_without_picture_modules(self):
         d = self.start({"only.v31": movies.stream(still=True, wide=True)}, formats=("v31",))
         self.show("only.v31")
-        d.see("only.v31", "0:02", "Пауза")
+        self.playing("only.v31", "0:02")
         d.keyboard.press("f11")
         d.see("Esc")
         self.wait(lambda: (d.tang.color(640, 300) or (0, 0, 0))[2] > 110)

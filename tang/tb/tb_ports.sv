@@ -306,7 +306,7 @@ module tb_ports;
         do begin #10000; reg_rd(8'h02, v); t = t + 1; end while (v[0] !== 1'b1 && t < 400);
         if (v[0] !== 1'b1) begin err("SDRAM не готова"); $finish; end
         sd_err_train = sdram.errors;
-        reg_rd(8'h01, v); if (v[31:24] !== 8'h10 || v[15:0] !== 16'h000B) err($sformatf("VERSION %08h", v));
+        reg_rd(8'h01, v); if (v[31:24] !== 8'h10 || v[15:0] !== 16'h000C) err($sformatf("VERSION %08h", v));
         reg_rd(8'h3C, v); check("BOOT: слот 4, переход в слот 0", v, 32'hB000_0004);
 
         // ---- 1. MODE после сброса; моста flash нет ----

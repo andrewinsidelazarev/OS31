@@ -31,6 +31,17 @@ def within(at: tuple, x0: float, y0: float, x1: float, y1: float) -> bool:
     return x0 <= at[0] < x1 and y0 <= at[1] < y1
 
 
+def unpack4(colors: int, indices: int, x: int, y: int) -> int:
+    """Точка блока UPLOAD4. Как в os_unpack4.sv, округляем каждый канал RGB565 отдельно."""
+    a, b = colors & 0xFFFF, colors >> 16
+    index = indices >> (8 * (y % 4) + 2 * (x % 4)) & 3
+    if index == 0: return a
+    if index == 3: return b
+    if index == 2: a, b = b, a
+    return sum(((5 * (a >> shift & mask) + 3 * (b >> shift & mask) + 4) // 8) << shift
+               for shift, mask in ((11, 31), (5, 63), (0, 31)))
+
+
 class Letter(str):
     """Нарисованная буква. `dot` — точка её рисунка относительно пера: самая нижняя, но не ниже базовой линии. Перо стоит на строку ниже букв, и
     закрыть или скопировать букву можно, самого пера не задев: служба экрана знает точное место текста."""
@@ -232,7 +243,7 @@ class Tang(Service):
     def execute(self, q: list[int]) -> int:
         """Исполнить первую команду очереди; −1 — пришла ещё не вся."""
         code, low = q[0] >> 24, q[0] & 0xFFFFFF
-        sizes = {0: 1, 1: 1, 2: 1, 3: 4, 4: 3, 5: 3, 0x10: 4, 0x11: 4, 0x12: 3, 0x20: 1, 0x21: 2, 0x22: 5 if low & 0x100 else 1, 0x30: 2, 0x31: 1, 0x32: 1, 0x40: 5, 0x42: 3 + (low + 1) // 2, 0x43: 15, 0x44: 2 + 2 * (low & 0xFFF)}
+        sizes = {0: 1, 1: 1, 2: 1, 3: 4, 4: 3, 5: 3, 0x10: 4, 0x11: 4, 0x12: 3, 0x13: 3, 0x20: 1, 0x21: 2, 0x22: 5 if low & 0x100 else 1, 0x30: 2, 0x31: 1, 0x32: 1, 0x40: 5, 0x42: 3 + (low + 1) // 2, 0x43: 15, 0x44: 2 + 2 * (low & 0xFFF)}
         if code not in sizes: return self.fail(f"неизвестная команда {q[0]:08x}")
         size = sizes[code]
         if len(q) < size: return -1
@@ -299,6 +310,21 @@ class Tang(Service):
             for row in range(h):
                 n = words // h
                 for i in range(n): self.memory[self.target.base + (y + row) * self.target.stride + i] = q[size + row * n + i]
+            return size + words
+        elif code == 0x13:
+            (x, y), (w, h) = signed(a[0]), pair(a[1])
+            if self.revision < 0x01000C or self.target.form or w > 640 or h > 4095 or w % 4 or h % 4:
+                return self.fail("формат UPLOAD4")
+            words = w * h // 8
+            if len(q) < size + words: return -1
+            # В очереди полные полосы по четыре строки, видны только точки в пределах TARGET и CLIP.
+            x0, y0, x1, y1 = max(x, self.clip[0]), max(y, self.clip[1]), min(x + w, self.clip[2]), min(y + h, self.clip[3])
+            self.painted += max(x1 - x0, 0) * max(y1 - y0, 0)
+            self.target.erase(x0, y0, x1, y1)
+            for px, py in Surface.grid(x0, y0, x1, y1):
+                dx, dy = px - x, py - y
+                i = size + 2 * ((dy // 4) * (w // 4) + dx // 4)
+                self.target.points[px, py] = unpack4(q[i], q[i + 1], dx, dy)
             return size + words
         elif code == 0x20: self.flipped = self.surfaces[low]
         elif code == 0x22:                                                              # слой: указатель мыши или окно, которое тащат
