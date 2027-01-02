@@ -10,7 +10,7 @@
 //
 // ТАКТЫ (обе PLL — от кварца 27 МГц):
 //   PLL 1 (fb_pll_xtal, HD): 371,25 МГц — сериализаторы TMDS; ÷5 — точки 74,25 МГц;
-//   PLL 2 (fb_pll_sd):       121,5 МГц — контроллер SDRAM; ÷2 — clk_mem 60,75 МГц; CLKOUTP — клок
+//   PLL 2 (os_pll_sd):       121,5 МГц — контроллер SDRAM; ÷2 — clk_mem 60,75 МГц; CLKOUTP — клок
 //                            микросхемы SDRAM со сдвигом, который после включения подбирает
 //                            sdram_train (схема ядра FT812 1.38+, на плате с 27.10.2026).
 // СЛОТ. Ядро ОС живёт в слоте 4 flash Tang (0x400000; слоты 0–3 заняты: TS-Config, FT812,
@@ -97,7 +97,8 @@ module os_top #(
         .clk_serial(clk_serial), .clk_mem(unused_mem_x), .clk_sd(unused_sd_x), .lock(lock_xtal)
     );
     ts_clkdiv5 clkdiv (.hclkin(clk_serial), .resetn(lock_xtal), .clkout(pixel_clk));
-    fb_pll_sd pll_sd (.clkin(clk27), .phase(sd_phase), .clk_sd(clk_sd), .clk_mem(clk_mem),
+    localparam int SD_MUL = 9, SD_DIV = 2;         // такт SDRAM = 27 МГц × SD_MUL / SD_DIV
+    os_pll_sd #(.MUL(SD_MUL), .DIV(SD_DIV)) pll_sd (.clkin(clk27), .phase(sd_phase), .clk_sd(clk_sd), .clk_mem(clk_mem),
                       .clkoutp(sdram_clk_p), .lock(lock_mem));
 
     // Сброс каждого домена снимается через 4 такта после захвата своей PLL. Начальный ноль — как у
@@ -121,7 +122,7 @@ module os_top #(
     wire [9:0]  t_blue, t_green, t_red;
     wire        boot_req;
 
-    os_core #(.BOOT_SLOT(BOOT_SLOT), .BOOT_NEXT(BOOT_NEXT)) core (
+    os_core #(.SD_KHZ(27_000 * SD_MUL / SD_DIV), .BOOT_SLOT(BOOT_SLOT), .BOOT_NEXT(BOOT_NEXT)) core (
         .clk_mem(clk_mem), .rst_mem_n(rst_mem_sr[3]),
         .clk_sd(clk_sd), .rst_sd_n(rst_sd_sr[3]),
         .pixel_clk(pixel_clk), .rst_pix_n(rst_pix_sr[3]),

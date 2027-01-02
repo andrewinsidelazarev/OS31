@@ -134,7 +134,8 @@ module os_hdmi_tx #(
             dl[0] <= {r, g, b, de, hs, vs};
             for (i = 1; i < D; i = i + 1) dl[i] <= dl[i-1];
         end
-        wire [7:0] dr = dl[D-1][26:19], dg = dl[D-1][18:11], db = dl[D-1][10:3];
+        // Цвет берётся на ступень раньше признаков: последнюю ступень ему заменяет регистр внутри os_tmds
+        wire [7:0] dr = dl[D-2][26:19], dg = dl[D-2][18:11], db = dl[D-2][10:3];
         wire       dde = dl[D-1][2], dhs = dl[D-1][1], dvs = dl[D-1][0];
 
         // ------------------------------------------------------------------
@@ -174,16 +175,16 @@ module os_hdmi_tx #(
 
         // Кодеры TMDS: видео и управляющие символы; CTL каналов 1 и 2 — в преамбулах
         wire [9:0] e_blue, e_green, e_red;
-        tmds_encoder #(.SHORT_PATH(SHORT_TMDS)) enc_blue (
-            .pixel_clk(pixel_clk), .reset_n(reset_n), .video_data(db),
+        os_tmds enc_blue (
+            .pixel_clk(pixel_clk), .reset_n(reset_n), .next_data(db),
             .control_data({dvs, dhs}), .data_enable(dde), .tmds(e_blue)
         );
-        tmds_encoder #(.SHORT_PATH(SHORT_TMDS)) enc_green (
-            .pixel_clk(pixel_clk), .reset_n(reset_n), .video_data(dg),
+        os_tmds enc_green (
+            .pixel_clk(pixel_clk), .reset_n(reset_n), .next_data(dg),
             .control_data((v_pre || d_pre) ? 2'b01 : 2'b00), .data_enable(dde), .tmds(e_green)
         );
-        tmds_encoder #(.SHORT_PATH(SHORT_TMDS)) enc_red (
-            .pixel_clk(pixel_clk), .reset_n(reset_n), .video_data(dr),
+        os_tmds enc_red (
+            .pixel_clk(pixel_clk), .reset_n(reset_n), .next_data(dr),
             .control_data(d_pre ? 2'b01 : 2'b00), .data_enable(dde), .tmds(e_red)
         );
 

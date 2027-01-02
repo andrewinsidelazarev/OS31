@@ -184,7 +184,8 @@ module os_gpu (
         P_EXEC,     // разобрать команду
         P_TBL,      // строка таблицы поверхностей прочитана — применить
         P_PM,       // краска: умножить на альфу и прозрачность (8 тактов)
-        P_SQ1,      // счёт геометрии: первый шаг программы — в регистр шага
+        P_SQ1,      // счёт геометрии: первый шаг программы — из памяти
+        P_SQP,      //   выбор параметра первого шага
         P_SQ0,      //   он — к исполнению, слагаемые — к нему
         P_SEQ,      //   шаги программы
         P_FAST,     // запуск быстрого пути
@@ -519,9 +520,37 @@ module os_gpu (
     wire        f_upw   = k_src && st_same && fl_oyp;            // копирование снизу вверх
     always_ff @(posedge clk) st_same <= s_base == t_base;
 
-    // ---- такт 1: следующий шаг (sq) и его слагаемые ----
-    reg  [34:0] n;                                             // шаг sq программы prog
-    always_ff @(posedge clk) n <= dec(prog, sq);
+    // ---- такт 0: слово шага sq программы prog из памяти ----
+    // Все программы — 8 по 32 слова — лежат в одном блоке BSRAM: расшифровка функцией dec в логике
+    // занимала около 280 ячеек, а свободных в кристалле почти нет. Образ памяти os_gpu_steps.hex
+    // составлен из самой dec стендом tb/gen_gpu_steps.sv (scripts/gen_gpu_steps.sh). Поменялась dec —
+    // запустить сценарий ещё раз: модель сверяет все слова при каждом запуске и со старым
+    // образом останавливается.
+    reg  [35:0] steps [0:255] /* synthesis syn_romstyle = "block_rom" */;
+    initial $readmemh("os_gpu_steps.hex", steps);
+    reg  [34:0] n0;
+    always_ff @(posedge clk) n0 <= steps[{prog, sq}][34:0];
+    // synthesis translate_off
+    integer si;
+    initial begin
+        #1;
+        for (si = 0; si < 256; si = si + 1)
+            if (steps[si] !== {1'b0, dec(si[7:5], si[4:0])}) begin
+                $display("os_gpu_steps.hex: слово %0d не совпадает с dec, нужен scripts/gen_gpu_steps.sh", si);
+                $fatal(1);
+            end
+    end
+    // synthesis translate_on
+
+    // ---- такт 1: какой параметр команды нужен шагу ----
+    // Параметры (a1…a4, размеры и адреса поверхностей, перо) записаны до P_SQ1 и до конца программы не
+    // меняются, поэтому их выбор стоит в своём такте, раньше чтения регистров счёта. Одной цепочкой с
+    // регистрами, сдвигом и переносом это был самый длинный путь ядра.
+    wire [4:0]  n0_a = n0[7:3];
+
+    // ---- такт 2: слагаемые шага ----
+    reg  [34:0] n;
+    always_ff @(posedge clk) n <= n0;
     wire        n_asel = n[8];
     wire [4:0]  n_a    = n[7:3];
     wire [2:0]  n_bsel = n[15:13];
@@ -537,7 +566,7 @@ module os_gpu (
     // ⌊слово / 256⌋ с ограничением ±2^20: дальше 2^20 точек от экрана всё одинаково невидимо
     reg  [31:0] qw;
     always_comb begin
-        case (n_a)
+        case (n0_a)
             I_Q1:    qw = a1;
             I_Q2:    qw = a2;
             I_Q3:    qw = a3;
@@ -554,7 +583,7 @@ module os_gpu (
     wire        fu = prog == PR_GLY;            // у знака a1 = место в атласе, без знака
     reg  signed [21:0] in_v;
     always_comb begin
-        case (n_a)
+        case (n0_a)
             I_A1L:   in_v = fu ? {6'd0, a1[15:0]}  : {{6{a1[15]}}, a1[15:0]};
             I_A1H:   in_v = fu ? {6'd0, a1[31:16]} : {{6{a1[31]}}, a1[31:16]};
             I_A2L:   in_v = {{6{a2[15]}}, a2[15:0]};
@@ -574,7 +603,10 @@ module os_gpu (
             default: in_v = '0;
         endcase
     end
-    wire signed [21:0] a_raw = n_asel ? in_v : rf_a;
+    reg  signed [21:0] in_q;                    // выбранный параметр
+    reg         fr_up, fr_half;                 // дробь формата Q24.8: не ноль; не меньше половины
+    always_ff @(posedge clk) begin in_q <= in_v; fr_up <= |qw[7:0]; fr_half <= qw[7]; end
+    wire signed [21:0] a_raw = n_asel ? in_q : rf_a;
     // точки → байты: у A4 и A1 — с дробью (её добавляет перенос CI_SH, если нужен «вверх»)
     reg  signed [21:0] a_v;
     always_comb begin
@@ -591,8 +623,8 @@ module os_gpu (
     always_comb begin
         case (n_ci)
             2'd1:    cin = lb == 3'd2 ? a_raw[0] : lb == 3'd0 ? |a_raw[2:0] : 1'b0;
-            2'd2:    cin = |qw[7:0];
-            2'd3:    cin = qw[7];
+            2'd2:    cin = fr_up;
+            2'd3:    cin = fr_half;
             default: cin = 1'b0;
         endcase
     end
@@ -609,7 +641,7 @@ module os_gpu (
     reg         op_ci;
     always_ff @(posedge clk) begin op_a <= a_v; op_b <= b_v; op_ci <= cin; end
 
-    // ---- такт 2: один сумматор — A + B + перенос или разность (A − B, у RSUB — B − A) ----
+    // ---- такт 3: один сумматор — A + B + перенос или разность (A − B, у RSUB — B − A) ----
     reg  [23:0] mul_q;                          // произведение
     wire signed [21:0] b_e  = u_bsel == B_MUL ? {1'b0, mul_q[20:0]} : op_b;   // адрес — по модулю 2^21
     wire               rs   = u_op == O_RSUB;
@@ -672,12 +704,15 @@ module os_gpu (
     wire [3:0]  f_wmask;
     wire        own_f = pst == P_FAST || pst == P_FASTW;
 
-    wire coded = op == OP_BLOCK;
+    // «поток сжатый» — в регистре: слово команды стоит на месте задолго до P_FAST, а разбор его восьми
+    // разрядов удлинял бы путь очереди через распаковщик до быстрого пути и обратно
+    reg  coded;
+    always_ff @(posedge clk) coded <= op == OP_BLOCK;
     wire code_pop, decoded_valid;
     wire [31:0] decoded_word;
     os_unpack4 unpack4 (
         .clk(clk), .rst_n(rst_n), .abort(abort),
-        .start(pst == P_FAST && coded),
+        .start(pst == P_FAST && coded), .look(w0[1:0]),
         .columns(a3[9:2]), .groups(a3[27:18]),
         .in_valid(own_f && coded && q_valid), .in_word(q_data), .in_take(code_pop),
         .out_valid(decoded_valid), .out_word(decoded_word), .out_take(f_qpop)
@@ -902,7 +937,7 @@ module os_gpu (
     // abort посреди программы TARGET или CLIP не обрывает её: отсечение не остаётся наполовину
     // новым. Программа дописывается (4 и 8 тактов), затем — то же, что после abort.
     reg         ab_late;
-    wire        tc_run = pst == P_SQ1 || pst == P_SQ0 || pst == P_SEQ;
+    wire        tc_run = pst == P_SQ1 || pst == P_SQP || pst == P_SQ0 || pst == P_SEQ;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             pst <= P_GCLR; w0 <= '0; a1 <= '0; a2 <= '0; a3 <= '0; a4 <= '0; nargs <= '0; ai <= '0;
@@ -1195,6 +1230,10 @@ module os_gpu (
 
             // ---- счёт геометрии ----
             P_SQ1: begin
+                sq  <= sq + 5'd1;
+                pst <= P_SQP;
+            end
+            P_SQP: begin
                 sq  <= sq + 5'd1;
                 pst <= P_SQ0;
             end

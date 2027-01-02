@@ -15,7 +15,7 @@ OS=.
 ARGS=$("$PY" -I "$OS/scripts/demo_scene.py" make "$OUT")
 cp "$OS"/rtl/*.hex "$OUT/"                  # таблицы os_sdf: симулятор читает их из рабочей папки
 "$IV" -g2012 -I "$OS/tb" -s tb_demo -o "$OUT/tb_demo.vvp" \
-    "$OS/rtl/os_cmdq.sv" "$OS/rtl/os_gpu.sv" "$OS/rtl/os_unpack4.sv" "$OS/rtl/os_fast.sv" "$OS/rtl/os_draw.sv" "$OS/rtl/os_sdf.sv" "$OS/rtl/os_path.sv" "$OS/rtl/os_paint.sv" "$OS/tb/tb_demo.sv"
+    "$OS/rtl/os_cmdq.sv" "$OS/rtl/os_gpu.sv" "$OS/rtl/os_unpack4.sv" "$OS/rtl/vp_noise_rom.sv" "$OS/rtl/os_fast.sv" "$OS/rtl/os_draw.sv" "$OS/rtl/os_sdf.sv" "$OS/rtl/os_path.sv" "$OS/rtl/os_paint.sv" "$OS/tb/tb_demo.sv"
 set -- $ARGS
 (cd "$OUT" && "$VVP" -n tb_demo.vvp +dir="$OUT" +$1 +$2)
 "$PY" -I "$OS/scripts/demo_scene.py" png "$OUT"

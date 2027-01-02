@@ -13,7 +13,7 @@ mkdir -p "$OUT"
 OS=.
 cp "$OS"/rtl/*.hex "$OUT/"
 "$IV" -g2012 -I "$OS/tb" -s tb_gpu -o "$OUT/tb_gpu.vvp" \
-    "$OS/rtl/os_cmdq.sv" "$OS/rtl/os_gpu.sv" "$OS/rtl/os_unpack4.sv" "$OS/rtl/os_fast.sv" "$OS/rtl/os_draw.sv" "$OS/rtl/os_sdf.sv" "$OS/rtl/os_path.sv" "$OS/rtl/os_paint.sv" \
+    "$OS/rtl/os_cmdq.sv" "$OS/rtl/os_gpu.sv" "$OS/rtl/os_unpack4.sv" "$OS/rtl/vp_noise_rom.sv" "$OS/rtl/os_fast.sv" "$OS/rtl/os_draw.sv" "$OS/rtl/os_sdf.sv" "$OS/rtl/os_path.sv" "$OS/rtl/os_paint.sv" \
     "$OS/tb/tb_gpu.sv"
 cd "$OUT"
 "$VVP" -n tb_gpu.vvp "$@"

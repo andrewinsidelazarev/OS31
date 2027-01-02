@@ -664,7 +664,7 @@ module tb_os;
         if (v[8] || v[9]) err("подбор SDRAM не нашёл окна или не сошлась сверка");
 
         reg_rd(8'h00, v); if (v !== 32'h5644_4334) err($sformatf("ID %08h", v));
-        reg_rd(8'h01, v); if (v[31:24] !== 8'h10 || v[15:0] !== 16'h000C) err($sformatf("VERSION %08h", v));
+        reg_rd(8'h01, v); if (v[31:24] !== 8'h10 || v[15:0] !== 16'h000D) err($sformatf("VERSION %08h", v));
         reg_wr(8'h0F, 32'hA5C3_0F96); reg_rd(8'h0F, v); if (v !== 32'hA5C3_0F96) err("SCRATCH");
         reg_wr(8'h10, 32'h1);                 // 60 Гц, 100 %
 

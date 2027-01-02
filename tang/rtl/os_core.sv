@@ -28,8 +28,9 @@
 // КАРТА LINK (номер 32-битного слова; байтовый адрес = номер × 4)
 //   чтение:
 //     0x00 ID          0x56444334 «VDC4», как у всех ядер VDAC4
-//     0x01 VERSION     {личность 0x10 — ядро ОС, протокол LINK 0x01, версия 0x000C (UPLOAD4, увеличение RGB565
-//                      на плоскости 1 при развёртке); 0x000A — вывод держит
+//     0x01 VERSION     {личность 0x10 — ядро ОС, протокол LINK 0x01, версия 0x000D — UPLOAD4 сглаживает швы
+//                      блоков, стол под видео не подкачивается; 0x000C — UPLOAD4; 0x000B — увеличение
+//                      RGB565 на плоскости 1 при развёртке; 0x000A — вывод держит
 //                      SDRAM от ускорителя, пока подкачивает строку, — os_scan m_hold;
 //                      0x0009 — этап 8: порты карты и BL616; 0x0008 — этап 7: плоскости вывода и указатель мыши,
 //                      PLANE; 0x0007 — картинка 1 : 1 IMAGE;
@@ -98,6 +99,7 @@
 module os_core #(
     parameter logic [7:0] BOOT_SLOT = 8'd4,
     parameter logic [7:0] BOOT_NEXT = 8'd0,
+    parameter int         SD_KHZ    = 121_500,      // такт контроллера SDRAM, кГц; clk_mem — половина
     parameter int         SDRAM_INIT_US = 200,
     parameter logic [3:0] DEF_SD_PHASE  = 4'd12
 ) (
@@ -142,7 +144,7 @@ module os_core #(
     output wire [31:0] sdram_dq_out,
     output wire        sdram_dq_oe,
     input  wire [31:0] sdram_dq_in,
-    output wire [3:0]  sdram_phase,      // сдвиг клока микросхемы (PSDA fb_pll_sd)
+    output wire [3:0]  sdram_phase,      // сдвиг клока микросхемы (PSDA os_pll_sd)
 
     // TMDS
     output wire [9:0]  tmds_blue,
@@ -318,7 +320,7 @@ module os_core #(
     wire        r_valid, r_ready;
     wire [31:0] r_data;
     wire [31:0] sd_progress, sd_detail;
-    os_sdcard sdspi (
+    os_sdcard #(.CLK_KHZ(SD_KHZ / 2)) sdspi (
         .clk(clk_mem), .rst_n(rst_mem_n),
         .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso),
         .ctrl_we(lk_reg && lk_wr_addr[7:0] == 8'h18), .ptr_we(lk_reg && lk_wr_addr[7:0] == 8'h19),
@@ -434,7 +436,7 @@ module os_core #(
     );
 
     // Такты из паспортных времён на 121,5 МГц, как у ядра FT812: tRCD 2, tRP 2, tWR 2, tRFC 8, CL 3
-    sdram_train #(.TAGW(1), .CLK_KHZ(121_500), .CL(3), .T_RCD(2), .T_RP(2), .T_WR(2), .T_RFC(8),
+    sdram_train #(.TAGW(1), .CLK_KHZ(SD_KHZ), .CL(3), .T_RCD(2), .T_RP(2), .T_WR(2), .T_RFC(8),
                   .INIT_US(SDRAM_INIT_US), .DEF_PHASE(DEF_SD_PHASE)) sdram (
         .clk(clk_sd), .rst_n(rst_sd_n),
         .req(c_req), .we(c_we), .addr(c_addr), .req_len(c_len), .req_tag(c_tag),
@@ -456,7 +458,7 @@ module os_core #(
         end else if (lk_rd_addr[11:8] == 4'd0) begin
             case (lk_rd_addr[7:0])
                 8'h00: lk_rd_data = 32'h5644_4334;
-                8'h01: lk_rd_data = {8'h10, 8'h01, 16'h000C};
+                8'h01: lk_rd_data = {8'h10, 8'h01, 16'h000D};
                 8'h02: lk_rd_data = {18'd0, evo_armed, evo_msel, 3'd0, und_seen, size, mode60, ovf_seen, b_err, flip_pend,
                                      blit_idle, mem_ready};
                 8'h03: lk_rd_data = b_mark;
